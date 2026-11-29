@@ -53,7 +53,7 @@ def cmems_login(username=None, password=None, force_overwrite=False, check=True,
 
 
 def cmems_subset(dataset_id, variables=None, start_datetime=None, end_datetime=None, bbox=None, depth=None,
-                 output_directory="obs_data/cmems", output_filename=None, skip_existing=True, dry_run=False,
+                 output_directory=None, output_filename=None, skip_existing=True, dry_run=False,
                  netcdf_compression_level=1, **kwargs):
     """Download a subset of a Copernicus Marine dataset to netCDF.
 
@@ -68,8 +68,12 @@ def cmems_subset(dataset_id, variables=None, start_datetime=None, end_datetime=N
     **kwargs : any other ``copernicusmarine.subset`` argument (``service``,
         ``coordinates_selection_method``, ``dataset_version``, ``username``...).
 
+    output_directory : default ``<data>/obs/cmems`` (see :mod:`pypisces.paths`).
+
     Returns the path of the netCDF file.
     """
+    from .paths import obs_dir
+    output_directory = obs_dir("cmems") if output_directory is None else os.fspath(output_directory)
     cm = _toolbox()
     args = dict(dataset_id=dataset_id, variables=variables, start_datetime=start_datetime,
                 end_datetime=end_datetime, output_directory=output_directory, output_filename=output_filename,
@@ -88,9 +92,12 @@ def cmems_subset(dataset_id, variables=None, start_datetime=None, end_datetime=N
     return str(path) if path is not None else resp
 
 
-def cmems_get(dataset_id, output_directory="obs_data/cmems", filter=None, skip_existing=True, **kwargs):
+def cmems_get(dataset_id, output_directory=None, filter=None, skip_existing=True, **kwargs):
     """Download original files of a dataset (``copernicusmarine.get``), e.g.
-    with ``filter="*2010*"``."""
+    with ``filter="*2010*"``, into ``output_directory`` (default
+    ``<data>/obs/cmems``)."""
+    from .paths import obs_dir
+    output_directory = obs_dir("cmems") if output_directory is None else os.fspath(output_directory)
     cm = _toolbox()
     return cm.get(dataset_id=dataset_id, output_directory=output_directory, filter=filter,
                   skip_existing=skip_existing, **kwargs)

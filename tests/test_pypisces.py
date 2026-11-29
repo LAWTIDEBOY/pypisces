@@ -137,8 +137,8 @@ def test_plots_run(grid, ds):
 import json
 import os
 
-# path of the RECCAP2 file (tests are skipped if absent)
-RECCAP = os.environ.get("RECCAP2_MASK", "RECCAP2_region_masks_all_v20221025.nc")
+# path of the RECCAP2 file (tests are skipped if absent): $RECCAP2_MASK, else data/masks/
+RECCAP = os.environ.get("RECCAP2_MASK") or pp.masks_dir("RECCAP2_region_masks_all_v20221025.nc", create=False)
 
 
 from pypisces.synthetic import make_fake_meow_ppow as _fake_meow_ppow
@@ -934,3 +934,28 @@ def test_download_nsidc_csv(http_root, nsidc_dir, tmp_path):
     r = pp.download_observations(tmp_path / "o", sources=src, verbose=False)
     assert not r["_failed"]
     assert pp.open_nsidc_daily(r["nsidc_north_daily"]).sizes["time"] > 10000
+
+
+def test_default_data_folder(http_root, nsidc_dir, tmp_path, monkeypatch):
+    import shutil
+    from pypisces import paths
+    root, base = http_root
+    assert pp.data_dir(create=False) == str(paths.repository_root() / "data")      # running from the clone
+    monkeypatch.setenv("PYPISCES_DATA_DIR", str(tmp_path / "env"))
+    assert pp.data_dir(create=False) == str(tmp_path / "env")
+    pp.set_data_dir(tmp_path / "data")
+    try:
+        src = [pp.ObsSource("woa23_n00_01", f"{base}/woa23_all_n00_01.nc", "woa23/woa23_all_n00_01.nc", "WOA23")]
+        r = pp.download_observations(sources=src, verbose=False)                   # no directory given
+        assert r["woa23_n00_01"] == str(tmp_path / "data" / "obs" / "woa23" / "woa23_all_n00_01.nc")
+        assert pp.obs_path("woa23_n00_01") == r["woa23_n00_01"]
+        assert pp.open_woa("woa23_n00_01", "n").dims == ("depth", "lat", "lon")   # catalogue name
+        shutil.copytree(nsidc_dir, tmp_path / "data" / "obs" / "nsidc")
+        assert "extent" in pp.load_nsidc()
+        assert pp.download_reccap2.__defaults__[0] is None
+        with pytest.raises(FileNotFoundError, match="WWF_Arctic.geojson"):
+            pp.wwf_arctic_masks(target=xr.Dataset())
+        with pytest.raises(KeyError):
+            pp.obs_path("not_a_dataset")
+    finally:
+        pp.set_data_dir(None)

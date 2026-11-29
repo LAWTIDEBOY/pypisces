@@ -2,8 +2,11 @@
 End-to-end demonstration of pypisces.
 
 Run with real files:
-    python demo.py --mesh mesh_mask.nc --ptrc "ORCA2_1m_*_ptrc_T.nc" --woa woa23_all_n00_01.nc
-Without arguments it creates synthetic ORCA2-like files in ./demo_data.
+    python demo.py --mesh mesh_mask.nc --ptrc "ORCA2_1m_*_ptrc_T.nc"
+The observations default to the files of pp.download_observations() in
+data/obs/ (WOA23 1-degree climatologies), the region masks to data/masks/.
+Without arguments it creates a synthetic ORCA2-like case in data/synthetic/.
+Figures go to examples/figures/.
 """
 import argparse
 import os
@@ -21,20 +24,40 @@ p.add_argument("--gridT", help="grid_T files (temperature/salinity) for T-S and 
 p.add_argument("--woa_t"); p.add_argument("--woa_s"); p.add_argument("--woa_o")
 p.add_argument("--woa_n_monthly", help="monthly WOA nitrate (12 files or concatenated) for the benchmark")
 p.add_argument("--woa_o_monthly", help="monthly WOA oxygen for the benchmark")
-p.add_argument("--var", default="NO3"); p.add_argument("--out", default="figures")
-p.add_argument("--reccap", help="RECCAP2_region_masks_all_v20221025.nc (downloaded if absent)")
-p.add_argument("--meow", help="MEOW/PPOW GeoJSON or shapefile (downloaded from UNEP-WCMC if absent)")
-p.add_argument("--wwf_arctic", help="WWF_Arctic.geojson (Arctic marine ecoregions incl. central basins)")
+p.add_argument("--var", default="NO3")
+p.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures"))
+p.add_argument("--reccap", help="RECCAP2 mask file (default: data/masks/, downloaded if absent)")
+p.add_argument("--meow", help="MEOW/PPOW GeoJSON or shapefile (default: data/masks/, downloaded if absent)")
+p.add_argument("--wwf_arctic", help="WWF_Arctic.geojson (default: data/masks/WWF_Arctic.geojson if present)")
 p.add_argument("--offline", action="store_true", help="no Natural Earth coastlines (model land mask instead)")
 a = p.parse_args()
+SYN = pp.synthetic_dir()                                   # data/synthetic
+if a.wwf_arctic is None and os.path.exists(pp.masks_dir("WWF_Arctic.geojson")):
+    a.wwf_arctic = pp.masks_dir("WWF_Arctic.geojson")
 if a.mesh is None:
     from pypisces.synthetic import write_demo_files
     import xarray as xr
-    sm = xr.open_dataset(a.reccap).seamask if a.reccap and os.path.exists(a.reccap) else None
-    f = write_demo_files("demo_data", seamask=sm)       # tripolar grid with real coastlines if RECCAP2 given
+    rc = a.reccap or pp.masks_dir("RECCAP2_region_masks_all_v20221025.nc")
+    sm = xr.open_dataset(rc).seamask if os.path.exists(rc) else None
+    f = write_demo_files(SYN, seamask=sm)                # tripolar grid with real coastlines if RECCAP2 is there
     a.mesh, a.ptrc, a.woa = f["mesh"], f["ptrc"], f["woa_n"]
     a.gridT, a.woa_t, a.woa_s, a.woa_o = f["gridT"], f["woa_t"], f["woa_s"], f["woa_o"]
     a.woa_n_monthly, a.woa_o_monthly = f["woa_n_monthly"], f["woa_o_monthly"]
+else:   # real model files: observations from data/obs (pp.download_observations), when downloaded
+    def _obs(*names):
+        paths = [pp.obs_path(n) for n in names]
+        if all(os.path.exists(q) for q in paths):
+            return paths[0] if len(paths) == 1 else paths
+        print("not downloaded (pp.download_observations):", ", ".join(names[:2]), "..." if len(names) > 2 else "")
+        return None
+    a.woa = a.woa or _obs("woa23_n00_01")
+    a.woa_t = a.woa_t or _obs("woa23_t00_01")
+    a.woa_s = a.woa_s or _obs("woa23_s00_01")
+    a.woa_o = a.woa_o or _obs("woa23_o00_01")
+    a.woa_n_monthly = a.woa_n_monthly or _obs(*[f"woa23_n{m:02d}_01" for m in range(1, 13)])
+    a.woa_o_monthly = a.woa_o_monthly or _obs(*[f"woa23_o{m:02d}_01" for m in range(1, 13)])
+    if a.woa is None:
+        raise SystemExit("WOA nitrate needed: run pp.download_observations() once, or pass --woa")
 os.makedirs(a.out, exist_ok=True)
 if a.offline:
     pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")
@@ -172,7 +195,7 @@ print("0-100 m NO3: mean, std, integral(t=0) ->", [float(ts[v].isel(time=0)) for
 
 # ------------------------------------------------------- regional analyses
 try:
-    reccap = a.reccap or pp.download_reccap2("demo_data/RECCAP2_region_masks_all_v20221025.nc")
+    reccap = a.reccap or pp.download_reccap2()
 except Exception as err:  # no network
     reccap = None
     print("RECCAP2 masks unavailable:", err)
@@ -212,14 +235,14 @@ if reccap:
         save(fig, "17c_ts_by_basin.png")
 
 try:
-    meow = a.meow or pp.download_meow_ppow("demo_data/meow_ppow.geojson")
+    meow = a.meow or pp.download_meow_ppow()
 except Exception as err:
     meow = None
     print("MEOW/PPOW polygons unavailable:", err)
 if meow:
     ppow = pp.meow_ppow_masks(meow, grid, level="province", kind="PPOW")
 if meow and ppow.regions:                                       # (a WWF MEOW-only file has no PPOW provinces)
-    ppow.to_netcdf("demo_data/ppow_provinces_on_orca.nc")      # reuse later: RegionMask.from_netcdf
+    ppow.to_netcdf(os.path.join(SYN, "ppow_provinces_on_orca.nc"))      # reuse later: RegionMask.from_netcdf
     fig, ax, _ = ppow.plot(title="PPOW pelagic provinces on the ORCA grid")
     save(fig, "18_ppow_provinces.png")
     biomes = pp.meow_ppow_masks(meow, grid, level="biome", kind="PPOW")
@@ -280,11 +303,11 @@ if "f" in globals() and "gridU" in f:
 if "f" in globals():
     from pypisces import synthetic as _syn
     import xarray as _xr
-    _syn.make_icemod(_xr.open_dataset(f["mesh"]), nyears=10, start="1995-01-01").to_netcdf("demo_data/icemod.nc")
-    _syn.make_nsidc_like("demo_data/nsidc")
-    ice = pp.open_nemo("demo_data/icemod.nc", grid=grid)
+    _syn.make_icemod(_xr.open_dataset(f["mesh"]), nyears=10, start="1995-01-01").to_netcdf(os.path.join(SYN, "icemod.nc"))
+    _syn.make_nsidc_like(os.path.join(SYN, "nsidc"))       # fake NSIDC files, kept apart from data/obs
+    ice = pp.open_nemo(os.path.join(SYN, "icemod.nc"), grid=grid)
     si = pp.sea_ice_area_extent(ice.siconc, grid)
-    nsidc = pp.load_nsidc("demo_data/nsidc")
+    nsidc = pp.load_nsidc(os.path.join(SYN, "nsidc"))
     print(pp.compare_sea_ice(si, nsidc, "extent").to_dataframe().round(2).T)
     fig, axes = pp.plot_sea_ice({"model": si}, nsidc)
     save(fig, "24_sea_ice_vs_nsidc.png")

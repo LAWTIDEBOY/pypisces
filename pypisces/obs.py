@@ -28,7 +28,8 @@ def open_woa(paths, var="n", field="an", month=None):
     ----------
     paths : str or list
         File(s) or glob pattern, e.g. ``"woa23_all_n00_01.nc"`` or the 12
-        monthly files ``"woa23_all_n[01][0-9]_01.nc"``.
+        monthly files ``"woa23_all_n[01][0-9]_01.nc"``, or a catalogue name
+        of a downloaded file (``"woa23_n00_01"``, see :func:`pypisces.obs_path`).
     var : str
         WOA prefix ("t", "s", "o", "n", "p", "i") or full variable name.
     field : str
@@ -39,8 +40,8 @@ def open_woa(paths, var="n", field="an", month=None):
     DataArray with dims ``([time,] depth, lat, lon)``.
     """
     import os
-    if isinstance(paths, os.PathLike):
-        paths = os.fspath(paths)
+    from .paths import resolve_obs
+    paths = resolve_obs(paths)      # catalogue name ("woa23_n00_01") -> <data>/obs/woa23/...
     files = sorted(_glob.glob(paths)) if isinstance(paths, str) else list(paths)
     files = files or [paths]
     # WOA uses "months since 1955-01-01", which is not CF-decodable

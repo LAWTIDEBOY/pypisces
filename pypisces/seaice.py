@@ -184,10 +184,13 @@ def open_nsidc_monthly(paths):
     return out.sortby("time")
 
 
-def load_nsidc(directory, hemispheres=("north", "south")):
-    """All NSIDC series found in ``directory`` (as written by
-    ``download_observations``): Dataset with ``extent_daily`` (daily),
+def load_nsidc(directory=None, hemispheres=("north", "south")):
+    """All NSIDC series found in ``directory`` (default ``<data>/obs/nsidc``,
+    as written by ``download_observations``): Dataset with ``extent_daily`` (daily),
     ``extent`` and ``area`` (monthly), dim ``hemisphere``."""
+    if directory is None:
+        from .paths import obs_dir
+        directory = obs_dir("nsidc", create=False)
     daily, monthly = [], []
     for h in hemispheres:
         H = h[0].upper()

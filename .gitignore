@@ -8,11 +8,14 @@ dist/
 .ipynb_checkpoints/
 
 # data written by the demo / notebook / downloads (not versioned)
+data/*
+!data/README.md
 demo_data/
 examples/demo_data/
 obs_data/
 examples/obs_data/
 figures/
+examples/figures/
 *.nc
 *.nc4
 *.geojson
@@ -21,3 +24,12 @@ figures/
 *.dbf
 *.prj
 *.cpg
+
+# region masks distributed with the repository (data/masks/README.md)
+!data/masks/
+data/masks/*
+!data/masks/README.md
+!data/masks/RECCAP2_region_masks_all_v20221025.nc
+!data/masks/WWF_Arctic.geojson
+!data/masks/meow/
+!data/masks/meow/Marine_Ecoregions_Of_the_World__MEOW_.*

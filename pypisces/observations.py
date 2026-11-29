@@ -257,13 +257,15 @@ def download_file(url, dest, retries=3, timeout=120, chunk=1 << 20, expect_netcd
     raise DownloadError(f"failed after {retries} attempts: {url} ({last})")
 
 
-def download_observations(directory="obs_data", sources=None, overwrite=False, dry_run=False, keep_going=True,
+def download_observations(directory=None, sources=None, overwrite=False, dry_run=False, keep_going=True,
                           cmems=None, verbose=True, **catalog_kwargs):
     """Download (once) all the observational datasets needed for the
     evaluation, into ``directory``.
 
     Parameters
     ----------
+    directory : default ``<data>/obs``, the ``data/`` folder of the
+        repository (see :mod:`pypisces.paths`); no path needs to be given.
     sources : list of :class:`ObsSource`, optional
         Default: :func:`observation_catalog` built from ``catalog_kwargs``
         (``woa_variables``, ``woa_periods``, ``woa_resolution``, ``socat``,
@@ -284,10 +286,12 @@ def download_observations(directory="obs_data", sources=None, overwrite=False, d
 
     Example
     -------
-    >>> files = pp.download_observations("obs_data", woa_periods=("annual", "monthly"),
+    >>> files = pp.download_observations(woa_periods=("annual", "monthly"),
     ...                                  socat=("yearly", "monthly"), glodap=True)
-    >>> woa_no3 = pp.open_woa(files["woa23_n00_01"], "n")
+    >>> woa_no3 = pp.open_woa("woa23_n00_01", "n")      # catalogue name or path
     """
+    from .paths import obs_dir
+    directory = obs_dir() if directory is None else os.fspath(directory)
     sources = observation_catalog(**catalog_kwargs) if sources is None else sources
     os.makedirs(directory, exist_ok=True)
     manifest_path = os.path.join(directory, "manifest.json")
@@ -376,7 +380,10 @@ def open_socat(path, variable=None, weighted=True, lon0=-180.0):
     mean fCO2 in seawater (µatm) (``weighted=False``: unweighted mean of
     all observations), plus the original variables. Use
     :func:`pypisces.carbon.fco2_from_pco2` to compare with model pCO2.
+    ``path`` may also be a catalogue name (``"socat_v2026_monthly"``).
     """
+    from .paths import resolve_obs
+    path = resolve_obs(path)
     from .grid import wrap_lon
     ds = _rename_lonlat_time(xr.open_dataset(path))
     ds = ds.assign_coords(lon=wrap_lon(ds["lon"], lon0)).sortby("lon")
@@ -415,6 +422,8 @@ def open_glodap(path, variables=("temperature", "salinity", "oxygen", "nitrate",
     ``lon``, ``lat``, ``depth`` (m), ``pressure``, ``time`` (when
     year/month/day are present), ``cruise``.
     """
+    from .paths import resolve_obs
+    path = resolve_obs(path)
     raw = xr.open_dataset(path)
     dim = max(raw.dims, key=lambda d: raw.sizes[d])
     prefix = ""

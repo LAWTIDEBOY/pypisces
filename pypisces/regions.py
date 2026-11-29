@@ -423,6 +423,11 @@ def _parse_names(s):
 
 
 # ------------------------------------------------------------------ RECCAP2
+def _need_target(target):
+    if target is None:
+        raise TypeError("target is required: an ORCAGrid or a regular-grid DataArray/Dataset")
+
+
 def _download(url, path):
     if not os.path.exists(path):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -430,9 +435,13 @@ def _download(url, path):
     return path
 
 
-def download_reccap2(path="RECCAP2_region_masks_all_v20221025.nc", url=RECCAP2_URL):
-    """Download the RECCAP2-ocean region mask file (if not already there)."""
-    return _download(url, path)
+def download_reccap2(path=None, url=RECCAP2_URL):
+    """Download the RECCAP2-ocean region mask file (if not already there),
+    by default to ``<data>/masks/`` (see :mod:`pypisces.paths`)."""
+    if path is None:
+        from .paths import masks_dir
+        path = masks_dir(os.path.basename(url))
+    return _download(url, os.fspath(path))
 
 
 def _reccap2_names(da, var):
@@ -444,7 +453,7 @@ def _reccap2_names(da, var):
     return names
 
 
-def reccap2_masks(path, target, variables=("open_ocean",) + RECCAP2_BASINS + ("coast",), fill_coast=True,
+def reccap2_masks(path=None, target=None, variables=("open_ocean",) + RECCAP2_BASINS + ("coast",), fill_coast=True,
                   names=None):
     """RECCAP2-ocean masks mapped on ``target`` (ORCAGrid or regular grid).
 
@@ -460,6 +469,7 @@ def reccap2_masks(path, target, variables=("open_ocean",) + RECCAP2_BASINS + ("c
     are called "Arctic 1" ... "Arctic 10" unless given in ``names``, e.g.
     ``names={"arctic": {1: "...", ...}}``.
     """
+    _need_target(target)
     if path is None:
         path = download_reccap2()
     ds = xr.open_dataset(path)
@@ -474,9 +484,11 @@ def reccap2_masks(path, target, variables=("open_ocean",) + RECCAP2_BASINS + ("c
     return out
 
 
-def reccap2_subregions(path, target, fill_coast=True, names=None):
+def reccap2_subregions(path=None, target=None, fill_coast=True, names=None):
     """All RECCAP2 biomes of the five basins in a single RegionMask, with
-    names like "Atlantic/NA SPSS", "Pacific/PEQU-E", "Southern/SO ICE"."""
+    names like "Atlantic/NA SPSS", "Pacific/PEQU-E", "Southern/SO ICE".
+    ``path=None``: the file in ``<data>/masks/`` (downloaded once)."""
+    _need_target(target)
     if path is None:
         path = download_reccap2()
     ds = xr.open_dataset(path)
@@ -495,10 +507,15 @@ def reccap2_subregions(path, target, fill_coast=True, names=None):
 
 
 # ---------------------------------------------------------------- MEOW/PPOW
-def download_meow_ppow(path="meow_ppow.geojson", url=MEOW_PPOW_URL, page_size=50, timeout=120):
+def download_meow_ppow(path=None, url=MEOW_PPOW_URL, page_size=50, timeout=120):
     """Download the UNEP-WCMC MEOW/PPOW polygons (269 features, WGS84) as a
-    GeoJSON file through the ArcGIS REST API (paginated). Check the
-    UNEP-WCMC General Data License before redistributing."""
+    GeoJSON file through the ArcGIS REST API (paginated), by default to
+    ``<data>/masks/meow_ppow.geojson``. Check the UNEP-WCMC General Data
+    License before redistributing."""
+    if path is None:
+        from .paths import masks_dir
+        path = masks_dir("meow_ppow.geojson")
+    path = os.fspath(path)
     if os.path.exists(path):
         return path
     feats, offset = [], 0
@@ -604,7 +621,7 @@ def read_polygons_native(source, crs=None, layer=None):
 WWF_ARCTIC_CRS = "+proj=laea +lat_0=90 +lon_0=-90 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"
 
 
-def wwf_arctic_masks(source, target, crs=None, name_field="name", fill_coast="coast", max_dist_km=None,
+def wwf_arctic_masks(source=None, target=None, crs=None, name_field="name", fill_coast="coast", max_dist_km=None,
                      select=None, merge=None, realm="Marine"):
     """WWF Arctic marine ecoregions (Arctic-only version including the
     central Arctic basins) on ``target`` (ORCAGrid or regular grid).
@@ -629,7 +646,16 @@ def wwf_arctic_masks(source, target, crs=None, name_field="name", fill_coast="co
         ``{"Central Arctic Ocean": ["Arctic Ocean -- Atlantic Basin",
         "Arctic Ocean -- Pacific Basin"]}`` (see :meth:`RegionMask.merge`).
     realm : keep features of this ``Realm`` attribute ("Marine"); None for all.
+
+    ``source`` defaults to ``<data>/masks/WWF_Arctic.geojson`` (see
+    :mod:`pypisces.paths`): copy the file there once.
     """
+    _need_target(target)
+    if source is None:
+        from .paths import masks_dir
+        source = masks_dir("WWF_Arctic.geojson")
+        if not os.path.exists(source):
+            raise FileNotFoundError(f"WWF Arctic regions not found: copy WWF_Arctic.geojson to {source}")
     try:
         geoms, props, file_crs = read_polygons_native(source, crs=crs)
     except ValueError:
@@ -667,13 +693,14 @@ def _prop(p, names):
     return ""
 
 
-def meow_ppow_masks(source, target, level="province", kind=None, fill_coast=None, max_dist_km=None,
+def meow_ppow_masks(source=None, target=None, level="province", kind=None, fill_coast=None, max_dist_km=None,
                     select=None, realm=None, province=None):
     """MEOW/PPOW regions on ``target`` (ORCAGrid or regular grid).
 
     Parameters
     ----------
-    source : path to the GeoJSON/shapefile (see :func:`download_meow_ppow`)
+    source : path to the GeoJSON/shapefile; default: the UNEP-WCMC layer,
+        downloaded once to ``<data>/masks/`` (:func:`download_meow_ppow`)
     level : "ecoregion", "province", "realm", "biome" or "type"
         Attribute used to group polygons. MEOW features have no biome (they
         are labelled "MEOW shelf"); PPOW features without an ecoregion name
@@ -698,6 +725,9 @@ def meow_ppow_masks(source, target, level="province", kind=None, fill_coast=None
     deep basins beyond that (e.g. the central Arctic Ocean) belong to no
     ecoregion.
     """
+    _need_target(target)
+    if source is None:
+        source = download_meow_ppow()
     geoms, props, native_crs = read_polygons_native(source)
     fields = _MEOW_LEVELS[level]
     realms = None if realm is None else {r.lower() for r in ([realm] if isinstance(realm, str) else realm)}

@@ -56,7 +56,8 @@ from .seaice import (
     sea_ice_area_extent, load_nsidc, open_nsidc_daily, open_nsidc_monthly, compare_sea_ice, plot_sea_ice,
     plot_sea_ice_edge, nsidc_sources,
 )
-from . import cmems, carbon, observations, seaice
+from .paths import data_dir, set_data_dir, obs_dir, masks_dir, synthetic_dir, obs_path
+from . import cmems, carbon, observations, seaice, paths
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.11.0"
+__version__ = "0.12.0"

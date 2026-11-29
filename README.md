@@ -120,6 +120,34 @@ conda activate pypisces
 python -m ipykernel install --user --name pypisces --display-name "Python (pypisces)"
 ```
 
+## Data folder
+
+Everything pypisces downloads or generates goes into `data/` at the root of
+the repository, next to `examples/`, `pypisces/` and `tests/`, so no path has to
+be given in scripts or notebooks:
+
+```
+data/
+  obs/        pp.download_observations(): woa23/, socat/, glodap/, nsidc/, cmems/, manifest.json
+  masks/      RECCAP2, WWF/TNC MEOW shapefile, WWF Arctic GeoJSON (versioned); MEOW/PPOW download
+  synthetic/  synthetic test case (demo, notebook)
+```
+
+```python
+pp.download_observations(nsidc=True)          # -> data/obs
+pp.open_woa("woa23_n00_01", "n")              # downloaded files by catalogue name
+pp.obs_path("glodap_v3_merged")               # path of a downloaded file
+pp.reccap2_subregions(target=grid)            # masks from data/masks
+pp.wwf_arctic_masks(target=grid)
+pp.load_nsidc()
+```
+
+The three region masks (`data/masks/`, see its README for sources and
+citations) are versioned; downloaded observations are not. To keep the data
+elsewhere (shared disk, scratch), set `PYPISCES_DATA_DIR=/path` or call
+`pp.set_data_dir("/path")`. Without a clone (package installed in
+site-packages) the default is `~/pypisces_data`.
+
 ## Quick start
 
 ```python
@@ -153,7 +181,7 @@ pp.plot_hovmoller(pp.lat_time_hovmoller(no3.isel(depth=0), grid), y="lat")
 pp.plot_timeseries(pp.volume_mean(no3, grid, zmin=0, zmax=100))
 
 # Comparison with the World Ocean Atlas
-woa   = pp.open_woa("woa23_all_n00_01.nc", "n")           # n_an, dims (depth, lat, lon)
+woa   = pp.open_woa("woa23_n00_01", "n")                  # downloaded file (data/obs) by name; dims (depth, lat, lon)
 model = pp.regrid_like(clim, grid, woa)                   # horizontal + vertical + WOA mask
 stats = pp.compare(model, woa)                            # bias, rmse, corr, std_ratio per depth
 pp.plot_comparison(model.sel(depth=0), woa.sel(depth=0))
@@ -256,14 +284,14 @@ time steps and levels: about 1 s per ORCA025 level for 180 latitude bins.
 ## Observational data: download once
 
 ```python
-obs = pp.download_observations("obs_data",
+obs = pp.download_observations(                               # -> data/obs/
         woa_variables=("t", "s", "o", "n", "p", "i"),     # WOA23 temperature, salinity, O2, NO3, PO4, Si
         woa_periods=("annual", "monthly"), woa_resolution="1.00",
         socat=("yearly", "monthly"),                        # SOCAT v2026 gridded fCO2
         glodap=True, glodap_mapped=True,                    # GLODAPv3 bottles (+ GLODAPv2.2016b mapped)
         nsidc=True,                                         # NSIDC sea-ice extent/area (Arctic, Antarctic)
         cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # Copernicus Marine (after pp.cmems_login())
-woa_no3 = pp.open_woa(obs["woa23_n00_01"], "n")
+woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or obs["woa23_n00_01"]
 ```
 
 | source | URL / access | content |
@@ -293,10 +321,10 @@ woa_no3 = pp.open_woa(obs["woa23_n00_01"], "n")
 ### SOCAT, CO2 fluxes and GLODAP
 
 ```python
-soc = pp.open_socat("obs_data/socat/SOCATv2026_tracks_gridded_monthly.nc")   # lat/lon/time, fco2 (µatm)
+soc = pp.open_socat("socat_v2026_monthly")                # lat/lon/time, fco2 (µatm)
 fco2_model = pp.fco2_from_pco2(pco2_model, sst)          # PISCES/CMIP pCO2 -> fugacity (Weiss 1974)
 flux = pp.co2_flux(fco2_sea, fco2_air, sst, sss, wind, sign="uptake")   # Wanninkhof (2014), mol m-2 s-1
-gl = pp.open_glodap("obs_data/glodap/GLODAPv3_Merged_Master_File.nc")   # samples, WOCE flag 2 only
+gl = pp.open_glodap("glodap_v3_merged")                   # samples, WOCE flag 2 only
 m = pp.sample_model_at(pp.climatology(dic_umolkg), grid, gl.lon, gl.lat, gl.depth, time=gl.time)
 pp.taylor_stats(m, gl.tco2, weights=None, dims=("sample",))
 grd = pp.glodap_to_grid(gl, "tco2", dlon=1, dlat=1)     # bin means on WOA levels
@@ -317,7 +345,7 @@ converts PISCES `DIC` and `Alkalini` (mol/L) to µmol/kg.
 ```python
 ice = pp.open_nemo("ORCA2_1m_*_icemod.nc", grid=grid)
 si = pp.sea_ice_area_extent(ice.siconc, grid)              # area, extent (10^6 km2) per hemisphere
-obs = pp.load_nsidc("obs_data/nsidc")                       # NSIDC Sea Ice Index v4 (download_observations)
+obs = pp.load_nsidc()                                       # NSIDC Sea Ice Index v4 in data/obs/nsidc
 pp.compare_sea_ice(si, obs, "extent")                       # bias, rmse, corr, anomaly corr, cycle, trends
 pp.plot_sea_ice({"run A": si, "run B": si_b}, obs)          # series, seasonal cycle, anomalies
 pp.plot_sea_ice_edge(ice.siconc.sel(time="2000-09"), grid, "north")    # polar map + 15 % edge
@@ -334,7 +362,7 @@ pp.sea_ice_area_extent(ice.siconc, grid, regions=wwf)       # per region (any Re
     20 Aug 1987, no data 3 Dec 1987 – 13 Jan 1988;
   * `N/S_MM_extent_v4.0.csv`: monthly extent **and area**.
 
-  `load_nsidc(dir)` returns `extent`, `area` (monthly) and `extent_daily`.
+  `load_nsidc()` (default folder `data/obs/nsidc`) returns `extent`, `area` (monthly) and `extent_daily`.
 * **Comparison** (`compare_sea_ice`), over the common months: means, bias,
   RMSE, correlation of the monthly series and of the anomalies, seasonal
   amplitude, months of the minimum and maximum, March and September means,
@@ -357,7 +385,7 @@ conversions use the GSW toolbox (`gsw`).
 ```python
 T  = pp.open_nemo("ORCA2_1m_*_grid_T.nc", grid=grid)
 ts = pp.to_teos10(T.votemper.mean("time"), T.vosaline.mean("time"))   # -> Dataset SA, CT, p
-obs = pp.to_teos10(pp.open_woa("woa23_decav_t00_01.nc", "t"), pp.open_woa("woa23_decav_s00_01.nc", "s"))
+obs = pp.to_teos10(pp.open_woa("woa23_t00_01", "t"), pp.open_woa("woa23_s00_01", "s"))
 
 pp.plot_ts([ts, obs], labels=["model", "WOA"])                        # σ0 isolines + freezing line
 pp.plot_ts(ts, weights=grid.volume, kind="hist", p_ref=2000,          # volume-weighted census, σ2
@@ -413,9 +441,9 @@ circle when a negative correlation occurs.
 
 ```python
 # RECCAP2-ocean (1° netCDF, downloaded from GitHub if path=None)
-reg  = pp.reccap2_masks("RECCAP2_region_masks_all_v20221025.nc", grid)
+reg  = pp.reccap2_masks(target=grid)                      # file shipped in data/masks/
 # -> dict: open_ocean (5 basins), atlantic, pacific, indian, arctic, southern (biomes), coast
-sub  = pp.reccap2_subregions("RECCAP2_region_masks_all_v20221025.nc", grid)   # 29 biomes, e.g. "Pacific/PEQU-E"
+sub  = pp.reccap2_subregions(target=grid)                 # 29 biomes, e.g. "Pacific/PEQU-E"
 sub.plot()
 
 no3_eqpac = sub.where(clim, "PEQU-E")                     # mask data (NaN outside)
@@ -429,12 +457,12 @@ zm   = sub.apply(pp.zonal_stat, clim, grid, regions=["Atlantic/NA SPSS"], stat="
 pp.horizontal_mean(clim, grid, region=reg["coast"].mask())                 # coastal ocean only
 
 # same regions on the WOA grid -> model/obs profiles and statistics per biome
-sub_obs = pp.reccap2_subregions("RECCAP2_region_masks_all_v20221025.nc", woa)
+sub_obs = pp.reccap2_subregions(target=woa)
 prof_obs = sub_obs.stat(woa, None, ["mean", "std"])       # cos(lat)-weighted on the regular grid
 pp.compare(model, woa, region=sub_obs.mask("PEQU-E"))
 
 # MEOW / PPOW (UNEP-WCMC WCMC036): 269 polygons, downloaded once as GeoJSON
-src  = pp.download_meow_ppow("meow_ppow.geojson")         # or a shapefile/GeoPackage (needs geopandas)
+src  = pp.download_meow_ppow()                            # -> data/masks/meow_ppow.geojson (or any shapefile/GeoPackage)
 prov = pp.meow_ppow_masks(src, grid, level="province", kind="PPOW")   # 37 pelagic provinces
 eco  = pp.meow_ppow_masks(src, grid, level="ecoregion", kind="MEOW")  # 232 coastal ecoregions (shelf)
 biom = pp.meow_ppow_masks(src, grid, level="biome", kind="PPOW")      # 7 pelagic biomes
@@ -469,8 +497,8 @@ How the masks are mapped:
 
 ```python
 pp.plot_map(clim.isel(depth=0), polar="north", lat_limit=50)      # also polar="south"
-arctic = pp.meow_ppow_masks("Marine_Ecoregions_Of_the_World__MEOW_.shp", grid,
-                            level="ecoregion", realm="Arctic")    # 19 ecoregions
+MEOW = pp.masks_dir("meow", "Marine_Ecoregions_Of_the_World__MEOW_.shp")   # WWF/TNC MEOW, shipped in data/masks/
+arctic = pp.meow_ppow_masks(MEOW, grid, level="ecoregion", realm="Arctic")   # 19 ecoregions
 arctic.plot(polar="north", lat_limit=45)                         # categorical polar map
 arctic.stat(clim, grid, ["mean", "std"])                          # any statistic per ecoregion
 pp.plot_map(arctic.where(clim.isel(depth=0)), polar="north")
@@ -486,14 +514,14 @@ are no wrap-around artefacts at the pole or along the tripolar fold.
 
 ### WWF Arctic marine ecoregions (central basins included)
 
-A second WWF regionalisation (`WWF_Arctic.geojson`, 27 regions, fields `name`,
+A second WWF regionalisation (`data/masks/WWF_Arctic.geojson`, shipped with the repository, 27 regions, fields `name`,
 `Unique_ID`, `Realm`) covers the whole Arctic Ocean: the shelf ecoregions plus
 the deep basins and gateways missing from MEOW ("Arctic Ocean -- Atlantic
 Basin", "Arctic Ocean -- Pacific Basin", "Fram Strait", "Norwegian Sea",
 "Labrador Sea Basin", "Western Bering Sea"...).
 
 ```python
-wwf = pp.wwf_arctic_masks("WWF_Arctic.geojson", grid)           # 27 regions on the ORCA grid
+wwf = pp.wwf_arctic_masks(target=grid)                         # 27 regions on the ORCA grid
 wwf.plot(polar="north", lat_limit=48)
 wwf = wwf.merge({"Central Arctic Ocean": ["Arctic Ocean -- Atlantic Basin", "Arctic Ocean -- Pacific Basin"]})
 wwf.stat(clim, grid, ["median", "q10", "q90"])                  # any statistic per region
@@ -635,6 +663,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | module | content |
 |---|---|
 | `grid.py` | `ORCAGrid` (mesh mask, halo, masks, areas, volumes, regions, nearest point) |
+| `paths.py` | default data folder: `data_dir`, `obs_dir`, `masks_dir`, `obs_path`, `set_data_dir` |
 | `io.py` | `open_nemo` (XIOS files → standard dims `time, depth, y, x`, land masked; lazy multi-file loading with dask) |
 | `stats.py` | weighted statistics kernels (mean, integral, std, quantiles…) used by every reduction |
 | `diagnostics.py` | horizontal/volume/vertical/zonal/meridional/time statistics, profiles, Hovmöller |
@@ -676,9 +705,8 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 ## Demo and tests
 
 ```bash
-python examples/demo.py                       # synthetic data -> figures/
-python examples/demo.py --mesh mesh_mask.nc --ptrc "ORCA2_1m_*_ptrc_T.nc" --woa woa23_all_n00_01.nc \
-        [--gridT "ORCA2_1m_*_grid_T.nc" --woa_t woa23_decav_t00_01.nc --woa_s woa23_decav_s00_01.nc --woa_o woa23_all_o00_01.nc] \
-        [--reccap RECCAP2_region_masks_all_v20221025.nc] [--meow meow_ppow.geojson]
-RECCAP2_MASK=/path/to/RECCAP2_region_masks_all_v20221025.nc pytest tests   # RECCAP2 tests skipped without it
+python examples/demo.py                       # synthetic case (data/synthetic) -> examples/figures/
+python examples/demo.py --mesh mesh_mask.nc --ptrc "ORCA2_1m_*_ptrc_T.nc" [--gridT "ORCA2_1m_*_grid_T.nc"]
+                                              # observations from data/obs, masks from data/masks
+pytest tests
 ```
