@@ -26,19 +26,28 @@ p.add_argument("--woa_n_monthly", help="monthly WOA nitrate (12 files or concate
 p.add_argument("--woa_o_monthly", help="monthly WOA oxygen for the benchmark")
 p.add_argument("--var", default="NO3")
 p.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures"))
-p.add_argument("--reccap", help="RECCAP2 mask file (default: data/masks/, downloaded if absent)")
-p.add_argument("--meow", help="MEOW/PPOW GeoJSON or shapefile (default: data/masks/, downloaded if absent)")
-p.add_argument("--wwf_arctic", help="WWF_Arctic.geojson (default: data/masks/WWF_Arctic.geojson if present)")
+p.add_argument("--reccap", help="RECCAP2 mask file (default: data/masks/, downloaded the first time)")
+p.add_argument("--meow", help="MEOW/PPOW GeoJSON or shapefile (default: UNEP-WCMC layer in data/masks/, downloaded)")
+p.add_argument("--meow_wwf", help="WWF/TNC MEOW shapefile (default: data/masks/meow/, downloaded the first time)")
+p.add_argument("--wwf_arctic", help="Arctic WWF GeoJSON (default: data/masks/WWF_Arctic.geojson, in the repository)")
 p.add_argument("--offline", action="store_true", help="no Natural Earth coastlines (model land mask instead)")
 a = p.parse_args()
 SYN = pp.synthetic_dir()                                   # data/synthetic
-if a.wwf_arctic is None and os.path.exists(pp.masks_dir("WWF_Arctic.geojson")):
-    a.wwf_arctic = pp.masks_dir("WWF_Arctic.geojson")
+# region masks: RECCAP2 and WWF/TNC MEOW downloaded into data/masks the first time (then reused)
+try:
+    a.reccap = a.reccap or pp.download_reccap2()
+except Exception as err:   # no network
+    print("RECCAP2 masks unavailable:", err)
+try:
+    a.meow_wwf = a.meow_wwf or pp.download_meow_wwf()
+except Exception as err:
+    print("WWF MEOW shapefile unavailable:", err)
+if a.wwf_arctic is None and os.path.exists(pp.mask_path("wwf_arctic")):
+    a.wwf_arctic = pp.mask_path("wwf_arctic")              # custom Arctic WWF mask, part of the repository
 if a.mesh is None:
     from pypisces.synthetic import write_demo_files
     import xarray as xr
-    rc = a.reccap or pp.masks_dir("RECCAP2_region_masks_all_v20221025.nc")
-    sm = xr.open_dataset(rc).seamask if os.path.exists(rc) else None
+    sm = xr.open_dataset(a.reccap).seamask if a.reccap else None
     f = write_demo_files(SYN, seamask=sm)                # tripolar grid with real coastlines if RECCAP2 is there
     a.mesh, a.ptrc, a.woa = f["mesh"], f["ptrc"], f["woa_n"]
     a.gridT, a.woa_t, a.woa_s, a.woa_o = f["gridT"], f["woa_t"], f["woa_s"], f["woa_o"]
@@ -194,11 +203,7 @@ ts = pp.volume_stat(no3, grid, ["mean", "std", "integral"], zmin=0, zmax=100)
 print("0-100 m NO3: mean, std, integral(t=0) ->", [float(ts[v].isel(time=0)) for v in ts.data_vars])
 
 # ------------------------------------------------------- regional analyses
-try:
-    reccap = a.reccap or pp.download_reccap2()
-except Exception as err:  # no network
-    reccap = None
-    print("RECCAP2 masks unavailable:", err)
+reccap = a.reccap
 if reccap:
     sub = pp.reccap2_subregions(reccap, grid)                 # 29 biomes on the ORCA grid
     fig, ax, _ = sub.plot(title="RECCAP2 biomes on the ORCA grid")
@@ -256,8 +261,8 @@ if meow and ppow.regions:                                       # (a WWF MEOW-on
 # ------------------------------------------- polar maps, MEOW Arctic realm
 fig, ax, _ = pp.plot_map(no3_clim.isel(depth=0), polar="north", lat_limit=50, title="Surface NO3 north of 50°N")
 save(fig, "20_polar_map.png")
-if meow:
-    arctic = pp.meow_ppow_masks(meow, grid, level="ecoregion", realm="Arctic", kind="MEOW")
+if a.meow_wwf or meow:
+    arctic = pp.meow_ppow_masks(a.meow_wwf or meow, grid, level="ecoregion", realm="Arctic", kind="MEOW")
     if arctic.regions:
         fig, ax, _ = arctic.plot(polar="north", lat_limit=45, figsize=(12, 9), title="MEOW Arctic realm on the ORCA grid")
         save(fig, "21_meow_arctic_realm.png")

@@ -129,11 +129,14 @@ be given in scripts or notebooks:
 ```
 data/
   obs/        pp.download_observations(): woa23/, socat/, glodap/, nsidc/, cmems/, manifest.json
-  masks/      RECCAP2, WWF/TNC MEOW shapefile, WWF Arctic GeoJSON (versioned); MEOW/PPOW download
+  masks/      WWF_Arctic.geojson (versioned); RECCAP2, WWF/TNC MEOW, MEOW/PPOW (downloaded)
   synthetic/  synthetic test case (demo, notebook)
 ```
 
+First session (files already present are skipped later):
+
 ```python
+pp.download_masks()                           # RECCAP2 + WWF/TNC MEOW -> data/masks
 pp.download_observations(nsidc=True)          # -> data/obs
 pp.open_woa("woa23_n00_01", "n")              # downloaded files by catalogue name
 pp.obs_path("glodap_v3_merged")               # path of a downloaded file
@@ -142,8 +145,11 @@ pp.wwf_arctic_masks(target=grid)
 pp.load_nsidc()
 ```
 
-The three region masks (`data/masks/`, see its README for sources and
-citations) are versioned; downloaded observations are not. To keep the data
+Only the custom Arctic WWF mask (`data/masks/WWF_Arctic.geojson`) is versioned;
+the official masks and the observations are downloaded (sources and citations
+in `data/masks/README.md`). Every location is defined once in
+`pypisces/paths.py` (`pp.obs_path(name)`, `pp.mask_path(name)`); functions
+that need a missing mask download it on first use. To keep the data
 elsewhere (shared disk, scratch), set `PYPISCES_DATA_DIR=/path` or call
 `pp.set_data_dir("/path")`. Without a clone (package installed in
 site-packages) the default is `~/pypisces_data`.
@@ -441,7 +447,7 @@ circle when a negative correlation occurs.
 
 ```python
 # RECCAP2-ocean (1° netCDF, downloaded from GitHub if path=None)
-reg  = pp.reccap2_masks(target=grid)                      # file shipped in data/masks/
+reg  = pp.reccap2_masks(target=grid)                      # data/masks/, downloaded the first time
 # -> dict: open_ocean (5 basins), atlantic, pacific, indian, arctic, southern (biomes), coast
 sub  = pp.reccap2_subregions(target=grid)                 # 29 biomes, e.g. "Pacific/PEQU-E"
 sub.plot()
@@ -497,8 +503,7 @@ How the masks are mapped:
 
 ```python
 pp.plot_map(clim.isel(depth=0), polar="north", lat_limit=50)      # also polar="south"
-MEOW = pp.masks_dir("meow", "Marine_Ecoregions_Of_the_World__MEOW_.shp")   # WWF/TNC MEOW, shipped in data/masks/
-arctic = pp.meow_ppow_masks(MEOW, grid, level="ecoregion", realm="Arctic")   # 19 ecoregions
+arctic = pp.meow_ppow_masks("wwf", grid, level="ecoregion", realm="Arctic")  # WWF/TNC MEOW (downloaded once): 19 ecoregions
 arctic.plot(polar="north", lat_limit=45)                         # categorical polar map
 arctic.stat(clim, grid, ["mean", "std"])                          # any statistic per ecoregion
 pp.plot_map(arctic.where(clim.isel(depth=0)), polar="north")
@@ -663,7 +668,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | module | content |
 |---|---|
 | `grid.py` | `ORCAGrid` (mesh mask, halo, masks, areas, volumes, regions, nearest point) |
-| `paths.py` | default data folder: `data_dir`, `obs_dir`, `masks_dir`, `obs_path`, `set_data_dir` |
+| `paths.py` | default data folder and file locations: `data_dir`, `obs_dir`, `masks_dir`, `obs_path`, `mask_path`, `MASK_FILES`, `set_data_dir` |
 | `io.py` | `open_nemo` (XIOS files → standard dims `time, depth, y, x`, land masked; lazy multi-file loading with dask) |
 | `stats.py` | weighted statistics kernels (mean, integral, std, quantiles…) used by every reduction |
 | `diagnostics.py` | horizontal/volume/vertical/zonal/meridional/time statistics, profiles, Hovmöller |

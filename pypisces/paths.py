@@ -5,7 +5,8 @@ given anywhere::
 
     data/
       obs/        World Ocean Atlas, SOCAT, GLODAP, NSIDC, cmems/, manifest.json
-      masks/      RECCAP2 regions, MEOW/PPOW polygons, WWF_Arctic.geojson
+      masks/      WWF_Arctic.geojson (versioned); RECCAP2, MEOW and MEOW/PPOW
+                  (downloaded automatically the first time they are needed)
       synthetic/  synthetic test case written by the demo, notebook and tests
 
 The data folder is, in this order:
@@ -68,6 +69,28 @@ def obs_dir(*parts, create=True):
 def masks_dir(*parts, create=True):
     """``<data>/masks``: region masks (RECCAP2, MEOW/PPOW, WWF Arctic)."""
     return data_dir("masks", *parts, create=create)
+
+
+#: Location of each region mask inside ``<data>/masks`` (single definition,
+#: used by every function that needs a mask).
+MASK_FILES = {
+    "reccap2": "RECCAP2_region_masks_all_v20221025.nc",                 # downloaded (GitHub, RECCAP2-ocean)
+    "meow_wwf": os.path.join("meow", "Marine_Ecoregions_Of_the_World__MEOW_.shp"),   # downloaded (WWF/TNC MEOW)
+    "meow_ppow": "meow_ppow.geojson",                                   # downloaded (UNEP-WCMC MEOW/PPOW)
+    "wwf_arctic": "WWF_Arctic.geojson",                                 # versioned with pypisces
+}
+
+
+def mask_path(name, create=True):
+    """Path of a region mask file in ``<data>/masks``: ``"reccap2"``,
+    ``"meow_wwf"``, ``"meow_ppow"`` or ``"wwf_arctic"`` (see
+    :data:`MASK_FILES`). The file may not exist yet: the ``download_*``
+    functions and :func:`pypisces.download_masks` fetch it."""
+    try:
+        rel = MASK_FILES[name]
+    except KeyError:
+        raise KeyError(f"unknown mask {name!r}; one of {sorted(MASK_FILES)}") from None
+    return masks_dir(rel, create=create)
 
 
 def synthetic_dir(*parts, create=True):

@@ -137,8 +137,17 @@ def test_plots_run(grid, ds):
 import json
 import os
 
-# path of the RECCAP2 file (tests are skipped if absent): $RECCAP2_MASK, else data/masks/
-RECCAP = os.environ.get("RECCAP2_MASK") or pp.masks_dir("RECCAP2_region_masks_all_v20221025.nc", create=False)
+# RECCAP2 file: $RECCAP2_MASK, else data/masks/ (downloaded once; the tests are skipped without network)
+def _reccap_path():
+    if os.environ.get("RECCAP2_MASK"):
+        return os.environ["RECCAP2_MASK"]
+    try:
+        return pp.download_reccap2()
+    except Exception:
+        return pp.mask_path("reccap2", create=False)
+
+
+RECCAP = _reccap_path()
 
 
 from pypisces.synthetic import make_fake_meow_ppow as _fake_meow_ppow
@@ -953,9 +962,19 @@ def test_default_data_folder(http_root, nsidc_dir, tmp_path, monkeypatch):
         shutil.copytree(nsidc_dir, tmp_path / "data" / "obs" / "nsidc")
         assert "extent" in pp.load_nsidc()
         assert pp.download_reccap2.__defaults__[0] is None
+        assert pp.mask_path("reccap2") == str(tmp_path / "data" / "masks" / "RECCAP2_region_masks_all_v20221025.nc")
+        assert pp.mask_path("meow_wwf").endswith(os.path.join("masks", "meow", "Marine_Ecoregions_Of_the_World__MEOW_.shp"))
         with pytest.raises(FileNotFoundError, match="WWF_Arctic.geojson"):
             pp.wwf_arctic_masks(target=xr.Dataset())
         with pytest.raises(KeyError):
             pp.obs_path("not_a_dataset")
     finally:
         pp.set_data_dir(None)
+
+
+def test_versioned_wwf_arctic_mask():
+    """The custom Arctic WWF mask ships with the repository and is used by default."""
+    from pypisces import paths
+    path = paths.repository_root() / "data" / "masks" / "WWF_Arctic.geojson"
+    assert path.is_file()
+    assert pp.mask_path("wwf_arctic", create=False) == str(path)

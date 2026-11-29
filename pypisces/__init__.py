@@ -37,7 +37,7 @@ from .plotting import (
 )
 from .regions import (
     RegionMask, reccap2_masks, reccap2_subregions, download_reccap2, meow_ppow_masks, download_meow_ppow,
-    read_polygons, read_polygons_native, wwf_arctic_masks, WWF_ARCTIC_CRS,
+    download_meow_wwf, download_masks, read_polygons, read_polygons_native, wwf_arctic_masks, WWF_ARCTIC_CRS,
 )
 
 from .teos10 import to_teos10, sigma, pressure, freezing_temperature, plot_ts
@@ -56,8 +56,8 @@ from .seaice import (
     sea_ice_area_extent, load_nsidc, open_nsidc_daily, open_nsidc_monthly, compare_sea_ice, plot_sea_ice,
     plot_sea_ice_edge, nsidc_sources,
 )
-from .paths import data_dir, set_data_dir, obs_dir, masks_dir, synthetic_dir, obs_path
+from .paths import data_dir, set_data_dir, obs_dir, masks_dir, synthetic_dir, obs_path, mask_path
 from . import cmems, carbon, observations, seaice, paths
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.12.0"
+__version__ = "0.13.0"

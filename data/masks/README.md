@@ -1,15 +1,27 @@
 # data/masks/
 
-Region masks distributed with pypisces, used by default (no path needed).
+Region masks. Their locations are defined once in `pypisces/paths.py`
+(`MASK_FILES`, `pp.mask_path(name)`), so no path has to be given.
 
-| file | used by | source |
-|---|---|---|
-| `RECCAP2_region_masks_all_v20221025.nc` | `pp.reccap2_masks(target=grid)`, `pp.reccap2_subregions(target=grid)` | RECCAP2-ocean shared resources, <https://github.com/RECCAP2-ocean/R2-shared-resources> (`data/regions/`). Biomes from Fay & McKinley (2014), ESSD 6, 273-284. |
-| `meow/Marine_Ecoregions_Of_the_World__MEOW_.*` | `pp.meow_ppow_masks(pp.masks_dir("meow", "Marine_Ecoregions_Of_the_World__MEOW_.shp"), grid, ...)` | WWF/TNC Marine Ecoregions of the World. Spalding et al. (2007), BioScience 57, 573-583. |
-| `WWF_Arctic.geojson` | `pp.wwf_arctic_masks(target=grid)` | Arctic-only adaptation of the WWF marine ecoregions, including the central Arctic basins (27 regions). Coordinates in metres, north-polar Lambert azimuthal equal-area centred on 90°W (`pp.WWF_ARCTIC_CRS`). |
+| name | file | in git? | used by |
+|---|---|---|---|
+| `wwf_arctic` | `WWF_Arctic.geojson` | **yes** (custom Arctic-only WWF mask) | `pp.wwf_arctic_masks(target=grid)` |
+| `reccap2` | `RECCAP2_region_masks_all_v20221025.nc` | no, downloaded the first time | `pp.reccap2_masks(target=grid)`, `pp.reccap2_subregions(target=grid)` |
+| `meow_wwf` | `meow/Marine_Ecoregions_Of_the_World__MEOW_.*` | no, downloaded the first time | `pp.meow_ppow_masks("wwf", grid, ...)` |
+| `meow_ppow` | `meow_ppow.geojson` | no, downloaded when first used | `pp.meow_ppow_masks(target=grid, ...)` |
 
-Files downloaded on demand are also written here but not versioned, for
-example `meow_ppow.geojson` (UNEP-WCMC MEOW/PPOW, `pp.download_meow_ppow()`,
-UNEP-WCMC General Data License).
+`pp.download_masks()` fetches the official masks at the start of a first
+session (files already present are skipped); the functions above also
+download them on first use.
 
-Cite the original sources when you use these masks.
+Sources (cite them when you use the masks):
+* **WWF_Arctic.geojson**: Arctic-only adaptation of the WWF marine ecoregions,
+  including the central Arctic basins (27 regions). Coordinates in metres,
+  north-polar Lambert azimuthal equal-area centred on 90°W (`pp.WWF_ARCTIC_CRS`).
+* **RECCAP2**: RECCAP2-ocean shared resources,
+  <https://github.com/RECCAP2-ocean/R2-shared-resources> (`data/regions/`);
+  biomes from Fay & McKinley (2014), ESSD 6, 273-284.
+* **MEOW (WWF/TNC)**: Spalding et al. (2007), BioScience 57, 573-583. Downloaded
+  from a public GitHub copy (GCRMN/gcrmn_regions, fixed commit).
+* **MEOW/PPOW (UNEP-WCMC WCMC036)**: Spalding et al. (2007, 2012), UNEP-WCMC
+  General Data License.

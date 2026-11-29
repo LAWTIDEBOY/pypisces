@@ -19,7 +19,7 @@ md(r"""
 
 | # | Section | Main functions |
 |---|---|---|
-| 1 | Setup and data | `synthetic.write_demo_files`, `download_reccap2`, `download_meow_ppow` |
+| 1 | Setup and data | `synthetic.write_demo_files`, `download_masks`, `download_meow_ppow`, `data_dir` |
 | 1b | Download the observational atlases once | `download_observations`, `observation_catalog`, `cmems_login`, `cmems_subset` |
 | 2 | Grid geometry | `ORCAGrid` (halo, area, volume, masks, nearest point, regions) |
 | 3 | Reading outputs | `open_nemo` |
@@ -68,9 +68,12 @@ OFFLINE = True           # True: no Natural Earth download (land drawn from the 
 #   data/obs (observations), data/masks (region masks), data/synthetic (this synthetic case)
 print("data folder:", pp.data_dir())
 SYN = pp.synthetic_dir()
-RECCAP = pp.download_reccap2()                       # data/masks/RECCAP2_region_masks_all_v20221025.nc (GitHub, once)
-MEOW_WWF = pp.masks_dir("meow", "Marine_Ecoregions_Of_the_World__MEOW_.shp")  # WWF/TNC MEOW shapefile (optional)
-WWF_ARCTIC = pp.masks_dir("WWF_Arctic.geojson")      # WWF Arctic-only ecoregions incl. central basins (optional)
+# Region masks: downloaded into data/masks the first time only (then reused), except the custom Arctic WWF
+# mask which is part of the repository. Paths come from pp.mask_path(...): nothing to set here.
+mask_files = pp.download_masks()
+RECCAP = mask_files["reccap2"]          # RECCAP2-ocean regions (GitHub)
+MEOW_WWF = mask_files["meow_wwf"]       # WWF/TNC Marine Ecoregions of the World shapefile
+WWF_ARCTIC = mask_files["wwf_arctic"]   # Arctic-only WWF ecoregions incl. central basins (data/masks, versioned)
 
 if USE_SYNTHETIC:   # tripolar ORCA2-like grid with the real land/sea mask of the RECCAP2 file
     f = synthetic.write_demo_files(SYN, seamask=xr.open_dataset(RECCAP).seamask)
@@ -509,9 +512,8 @@ md(r"""
 `plot_map(..., polar="north")` (or `"south"`) draws a polar stereographic map poleward of `lat_limit`, with a
 round boundary. The ORCA cells are drawn in projected coordinates, which are continuous across the pole and the
 north fold of the tripolar grid. `meow_ppow_masks(..., realm="Arctic")` keeps the 19 ecoregions of the MEOW
-Arctic realm (Spalding et al. 2007). It reads the WWF/TNC shapefile (download it from
-[WWF](https://www.worldwildlife.org/publications/marine-ecoregions-of-the-world-a-bioregionalization-of-coastal-and-shelf-areas)
-and unzip it under `data/masks/meow/`) or the UNEP-WCMC MEOW/PPOW layer (MEOW features).
+Arctic realm (Spalding et al. 2007). It reads the WWF/TNC shapefile (`pp.download_meow_wwf()`, downloaded once
+into `data/masks/meow/`, or `meow_ppow_masks("wwf", ...)`) or the UNEP-WCMC MEOW/PPOW layer (MEOW features).
 MEOW polygons extend about 200 nautical miles offshore: the central Arctic basin belongs to no ecoregion (light blue).
 """)
 code(r"""
@@ -522,7 +524,7 @@ pp.plot_map(grid.bathymetry, ax=axes[1], polar="south", lat_limit=-50, cmap="Blu
 code(r"""
 src = MEOW_WWF if os.path.exists(MEOW_WWF) else (MEOW if MEOW_IS_REAL else None)
 if src is None:
-    print("No MEOW file available: download the WWF MEOW shapefile (see above) to run this cell.")
+    print("No MEOW file available: run pp.download_meow_wwf() with network access.")
 else:
     arctic = pp.meow_ppow_masks(src, grid, level="ecoregion", realm="Arctic", kind="MEOW")
     print(arctic)

@@ -1,7 +1,8 @@
 # data/
 
 Default folder for everything pypisces downloads or generates. Its contents
-are not versioned (see `.gitignore`); only this file is.
+are not versioned (see `.gitignore`), except these READMEs and the custom
+Arctic WWF mask `masks/WWF_Arctic.geojson`.
 
 ```
 data/
@@ -12,19 +13,22 @@ data/
     nsidc/      NSIDC Sea Ice Index v4 (CSV)
     cmems/      Copernicus Marine subsets (pp.cmems_subset)
     manifest.json
-  masks/      region masks
-    RECCAP2_region_masks_all_v20221025.nc   pp.download_reccap2() (automatic)
-    meow_ppow.geojson                       pp.download_meow_ppow() (automatic)
-    WWF_Arctic.geojson                      copy it here yourself
-    meow/                                   optional WWF/TNC MEOW shapefile
+  masks/      region masks (see masks/README.md)
+    WWF_Arctic.geojson                      custom Arctic WWF mask, versioned
+    RECCAP2_region_masks_all_v20221025.nc   downloaded the first time (pp.download_masks)
+    meow/                                   WWF/TNC MEOW shapefile, downloaded the first time
+    meow_ppow.geojson                       UNEP-WCMC MEOW/PPOW, downloaded when first used
   synthetic/  synthetic test case written by the demo and the notebook
 ```
 
 Every function uses these locations by default, so no path needs to be
 given: `pp.download_observations(...)`, `pp.open_woa("woa23_n00_01", "n")`,
 `pp.load_nsidc()`, `pp.reccap2_subregions(target=grid)`,
-`pp.wwf_arctic_masks(target=grid)`. `pp.obs_path(name)` gives the path of a
-downloaded file.
+`pp.wwf_arctic_masks(target=grid)`. `pp.obs_path(name)` and
+`pp.mask_path(name)` give the path of a file; all locations are defined in
+`pypisces/paths.py`.
+
+First session: `pp.download_masks()` and `pp.download_observations(...)`.
 
 To put the data somewhere else (shared disk, scratch), set the environment
 variable `PYPISCES_DATA_DIR`, or call `pp.set_data_dir("/path")` at the start
