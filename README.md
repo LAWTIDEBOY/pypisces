@@ -103,7 +103,7 @@ pip install -e .
 
 ```bash
 pip install -e .            # core: numpy pandas scipy xarray netCDF4 matplotlib cartopy shapely pyproj gsw
-pip install -e ".[dask]"    # lazy loading of large multi-file datasets
+pip install -e ".[dask]"    # dask + dask.distributed: lazy loading and parallel processing of large datasets
 pip install -e ".[cmems]"   # Copernicus Marine toolbox (copernicusmarine)
 pip install -e ".[gis]"     # geopandas to read shapefiles (e.g. WWF MEOW) / GeoPackages; GeoJSON needs nothing
 pip install -e ".[esmf]"    # xESMF bilinear/patch regridding (install esmpy from conda-forge first)
@@ -126,7 +126,7 @@ python -m ipykernel install --user --name pypisces --display-name "Python (pypis
 import pypisces as pp
 
 grid = pp.ORCAGrid.from_meshmask("mesh_mask.nc")          # halo detected automatically
-ds   = pp.open_nemo("ORCA2_1m_*_ptrc_T.nc", grid=grid, chunks={"time": 12})
+ds   = pp.open_nemo("ORCA2_1m_*_ptrc_T.nc", grid=grid)       # several files: lazy (dask)
 no3  = pp.to_obs_units(ds.NO3, "NO3")                      # mol/L -> umol/kg
 clim = no3.mean("time")
 
@@ -159,6 +159,49 @@ stats = pp.compare(model, woa)                            # bias, rmse, corr, st
 pp.plot_comparison(model.sel(depth=0), woa.sel(depth=0))
 pp.plot_comparison(model.mean("lon"), woa.mean("lon"))    # zonal-mean model/obs/bias
 ```
+
+## Large and multi-file datasets (dask)
+
+`open_nemo` opens a glob pattern or a list of files with
+`xarray.open_mfdataset`, lazily through dask. Nothing is read until a result is
+computed (`.compute()`, `.load()`, a plot), and every diagnostic (horizontal,
+volume, vertical, zonal and meridional statistics, quantiles, regions,
+regridding) works chunk by chunk, so datasets larger than memory stream through.
+
+```python
+from dask.distributed import Client
+client = Client(n_workers=8, threads_per_worker=1, memory_limit="4GB")   # optional, recommended for big jobs
+
+ds = pp.open_nemo("ORCA025_1d_*_ptrc_T.nc", grid=grid, variables=["NO3", "O2"])
+o2 = pp.volume_stat(ds.O2, grid, "integral", zmax=1000)      # lazy
+o2 = o2.compute()                                             # reads and reduces file by file
+```
+
+* **Automatic chunks.** With several files, or one file larger than
+  `pp.io.LAZY_THRESHOLD` (512 MB), `chunks="auto"` is used: the time and depth
+  dimensions are split into chunks of about `pp.io.AUTO_CHUNK_SIZE` (128 MiB),
+  never across files, and each horizontal field stays in one chunk (what the
+  horizontal diagnostics and the regridder need). A small single file is opened
+  without dask.
+* **Explicit chunks** accept the standard names, e.g. `chunks={"time": 12,
+  "depth": 25}`, or the file's own (`time_counter`, `deptht`). `chunks={}` gives
+  one chunk per file and variable.
+* **Only the needed variables.** `variables=[...]` is applied to each file as it
+  is opened. The time bounds are kept until `time_centered` has been used as
+  the time axis.
+* **Fast joining.** Files are concatenated along time without comparing their
+  coordinates or attributes (taken from the first file), the slow part of
+  opening many NEMO files.
+* **Parallel opening.** With a `dask.distributed` client running, from
+  `pp.io.PARALLEL_MIN_FILES` (8) files on, file metadata are read in parallel by
+  the workers. Without a client it stays serial: the netCDF4/HDF5 library is not
+  thread-safe, and `parallel=True` with the default threaded scheduler can
+  crash. Force it with `parallel=True/False`.
+* Other `open_mfdataset` arguments pass through (`engine="h5netcdf"`,
+  `preprocess=...`).
+* Chunk sizes of 50–200 MB work well. A whole ORCA025 3-D field (75 levels) is
+  about 440 MB per time step, so automatic chunking splits it over depth;
+  ORCA2 monthly files usually fit in one chunk.
 
 ## Statistics: `stat=`
 
@@ -592,7 +635,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | module | content |
 |---|---|
 | `grid.py` | `ORCAGrid` (mesh mask, halo, masks, areas, volumes, regions, nearest point) |
-| `io.py` | `open_nemo` (XIOS files → standard dims `time, depth, y, x`, land masked) |
+| `io.py` | `open_nemo` (XIOS files → standard dims `time, depth, y, x`, land masked; lazy multi-file loading with dask) |
 | `stats.py` | weighted statistics kernels (mean, integral, std, quantiles…) used by every reduction |
 | `diagnostics.py` | horizontal/volume/vertical/zonal/meridional/time statistics, profiles, Hovmöller |
 | `sections.py` | great-circle sections, zonal/meridional sections |

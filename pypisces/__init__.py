@@ -59,4 +59,4 @@ from .seaice import (
 from . import cmems, carbon, observations, seaice
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"

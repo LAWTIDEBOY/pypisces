@@ -99,6 +99,29 @@ def test_noleap_calendar_and_dask(files, grid, tmp_path):
     assert zm.dims == ("time", "lat")
 
 
+
+def test_open_nemo_multifile_lazy(files, grid, ds, tmp_path, monkeypatch):
+    import dask
+    import pypisces.io as pio
+    raw = xr.open_dataset(files["ptrc"])
+    paths = []
+    for i in range(0, raw.sizes["time_counter"], 3):
+        p = tmp_path / f"f{i:02d}_ptrc_T.nc"
+        raw.isel(time_counter=slice(i, i + 3)).to_netcdf(p)
+        paths.append(p)
+    m = pp.open_nemo(str(tmp_path / "f*_ptrc_T.nc"), grid=grid)          # default: lazy, auto chunks
+    assert dask.is_dask_collection(m.NO3)
+    assert (m.time.values == ds.time.values).all()
+    np.testing.assert_allclose(pp.volume_mean(m.NO3, grid).compute(), pp.volume_mean(ds.NO3, grid))
+    o = pp.open_nemo(paths, grid=grid, chunks={"time": 1, "depth": 10}, variables=["O2"])
+    assert list(o.data_vars) == ["O2"] and o.O2.data.chunks[1][0] == 10 and o.O2.data.chunks[0][0] == 1
+    np.testing.assert_allclose(o.O2.values, ds.O2.values)
+    with pytest.raises(KeyError):
+        pp.open_nemo(paths, variables=["nope"])
+    assert not dask.is_dask_collection(ds.NO3)                             # small single file: eager
+    monkeypatch.setattr(pio, "LAZY_THRESHOLD", 1)
+    assert dask.is_dask_collection(pp.open_nemo(files["ptrc"], grid=grid).NO3)   # large single file: lazy
+
 def test_plots_run(grid, ds):
     pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")
     clim = ds.NO3.mean("time")

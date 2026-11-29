@@ -33,9 +33,82 @@ def _detect_point(ds, files, grid):
     return "T"
 
 
-def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, point=None, **kwargs):
+#: Files larger than this (bytes) are opened with dask even when ``chunks`` is
+#: not given, so that diagnostics stream through them chunk by chunk.
+LAZY_THRESHOLD = 512 * 2**20
+#: From this number of files on, metadata are read in parallel (``parallel=True``)
+#: when a dask distributed client is running.
+PARALLEL_MIN_FILES = 8
+#: Target size of the automatic dask chunks (dask's ``array.chunk-size``).
+AUTO_CHUNK_SIZE = "128MiB"
+
+_STD_KEEP = ("time_centered", "time_centered_bounds", "time_counter_bounds")
+
+
+def _distributed_client():
+    """True when a dask.distributed client is active (workers are processes)."""
+    try:
+        from distributed import get_client
+        get_client()
+        return True
+    except Exception:
+        return False
+
+
+def _file_dims(path, **kwargs):
+    """Dimensions of a netCDF file (metadata only)."""
+    kw = {k: v for k, v in kwargs.items() if k in ("engine", "group", "backend_kwargs")}
+    with xr.open_dataset(path, decode_times=False, decode_coords=False, **kw) as d:
+        return dict(d.sizes)
+
+
+def _std_name(dim):
+    from .grid import DIM_ALIASES
+    for std, aliases in DIM_ALIASES.items():
+        if dim == std or dim in aliases:
+            return std
+    return dim
+
+
+def _resolve_chunks(chunks, file_dims):
+    """Translate a chunk spec using standard names (``time``, ``depth``, ``y``,
+    ``x``) into the file's own dimension names (``time_counter``, ``deptht``...).
+
+    ``"auto"`` chunks the time and depth dimensions automatically (target size
+    :data:`AUTO_CHUNK_SIZE`) and keeps each horizontal field in one chunk, which
+    is what the horizontal diagnostics and the regridder need.
+    """
+    if chunks is None:
+        return None
+    if isinstance(chunks, str):
+        if chunks != "auto":
+            raise ValueError("chunks must be a dict, {}, 'auto' or None")
+        out = {}
+        for d in file_dims:
+            std = _std_name(d)
+            out[d] = -1 if std in ("y", "x") else "auto"
+        return out
+    out = {}
+    for k, v in dict(chunks).items():
+        if k in file_dims:
+            out[k] = v
+            continue
+        match = [d for d in file_dims if _std_name(d) == k]
+        if match:
+            for d in match:
+                out[d] = v
+        # unknown names are ignored (e.g. depth chunks for a 2-D file)
+    return out
+
+
+def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, point=None,
+              parallel=None, **kwargs):
     """Open one or several NEMO/XIOS output files (``*_ptrc_T.nc``,
     ``*_diad_T.nc``, ``*_grid_T.nc``...).
+
+    Several files are opened lazily with :func:`xarray.open_mfdataset` (dask)
+    and joined along time without comparing their coordinates. Nothing is read
+    until a result is computed or plotted.
 
     Parameters
     ----------
@@ -44,10 +117,17 @@ def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, poi
     grid : ORCAGrid, optional
         If given, the dataset is aligned on the grid: halo removed, 2-D
         ``lon``/``lat`` coordinates from the mesh mask, 1-D ``depth``.
-    chunks : dict, optional
-        Dask chunks, e.g. ``{"time": 12}``. Requires dask.
+    chunks : dict, "auto", {} or None
+        Dask chunks. Keys may be the file's names (``time_counter``,
+        ``deptht``) or the standard ones (``time``, ``depth``, ``y``, ``x``).
+        ``"auto"``: time and depth chunked to about :data:`AUTO_CHUNK_SIZE`,
+        horizontal fields kept whole. ``{}``: one chunk per file and variable.
+        ``None`` (default): ``"auto"`` for several files or for a file larger
+        than :data:`LAZY_THRESHOLD`; a small single file is opened without
+        dask.
     variables : list of str, optional
-        Keep only these variables.
+        Keep only these variables. They are selected in each file as it is
+        opened, so the other variables are never handled.
     mask_land : bool
         With a grid, set land points to NaN using the mask of the grid point
         type (``tmask``, ``umask`` or ``vmask``).
@@ -55,6 +135,15 @@ def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, poi
         Grid point type of the file. Default: detected from the depth
         dimension (``depthu``/``depthv``), the file name (``grid_U``...) or
         ``nav_lon``. U/V files get the U/V longitudes/latitudes and masks.
+    parallel : bool, optional
+        Open the files in parallel with dask. Default: True from
+        :data:`PARALLEL_MIN_FILES` files on when a ``dask.distributed``
+        client is running, else False. The netCDF4/HDF5 library is not
+        thread-safe, so forcing ``parallel=True`` with the default threaded
+        scheduler can crash: start a ``Client()`` first.
+    **kwargs
+        Passed to :func:`xarray.open_dataset` / :func:`xarray.open_mfdataset`
+        (``engine="h5netcdf"``, ``preprocess``...).
 
     Returns
     -------
@@ -66,21 +155,68 @@ def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, poi
     if isinstance(paths, str):
         files = sorted(_glob.glob(paths)) or [paths]
     else:
-        files = list(paths)
-    if len(files) == 1 and chunks is None:
-        ds = xr.open_dataset(files[0], **kwargs)
-    else:
-        ds = xr.open_mfdataset(files, combine="nested", concat_dim="time_counter",
-                               data_vars="minimal", coords="minimal", compat="override",
-                               chunks=chunks or {}, **kwargs)
+        files = [os.fspath(f) if isinstance(f, os.PathLike) else f for f in paths]
+    if not files:
+        raise FileNotFoundError(f"no file matches {paths!r}")
+
+    def _size(f):
+        try:
+            return os.path.getsize(f)
+        except (OSError, TypeError):
+            return 0
+
+    single = len(files) == 1
+    if chunks is None and (not single or _size(files[0]) > LAZY_THRESHOLD):
+        chunks = "auto"
+    file_dims = _file_dims(files[0], **kwargs) if chunks is not None else {}
+    chunks = _resolve_chunks(chunks, file_dims)
+
+    user_pre = kwargs.pop("preprocess", None)
+    pre = user_pre
     if variables is not None:
-        ds = ds[list(variables)]
+        keep = list(variables)
+
+        def pre(d, _user=user_pre):
+            if _user is not None:
+                d = _user(d)
+            names = [v for v in keep if v in d.variables]
+            missing = set(keep) - set(names)
+            if missing:
+                raise KeyError(f"variables not found in {d.encoding.get('source', 'file')}: {sorted(missing)}")
+            names += [v for v in _STD_KEEP if v in d.data_vars and v not in names]
+            return d[names]
+
+    def _open():
+        if single and chunks is None:
+            d = xr.open_dataset(files[0], **kwargs)
+            return pre(d) if pre is not None else d
+        if single:
+            d = xr.open_dataset(files[0], chunks=chunks, **kwargs)
+            return pre(d) if pre is not None else d
+        time_dim = next((d for d in file_dims if _std_name(d) == "time"), "time_counter")
+        par = (len(files) >= PARALLEL_MIN_FILES and _distributed_client()) if parallel is None else parallel
+        return xr.open_mfdataset(files, combine="nested", concat_dim=time_dim,
+                                 data_vars="minimal", coords="minimal", compat="override",
+                                 join="override", combine_attrs="override",
+                                 chunks=chunks, parallel=par, preprocess=pre, **kwargs)
+
+    try:
+        import dask
+        with dask.config.set({"array.chunk-size": AUTO_CHUNK_SIZE}):
+            ds = _open()
+    except ImportError:
+        if chunks is not None:
+            raise ImportError("opening several or large files lazily needs dask: pip install 'dask[array]'")
+        ds = _open()
+
     point = (point or _detect_point(ds, files, grid)).upper()
     ds = standardize_dims(ds)
-    if "time_centered" in ds.coords and "time" in ds.dims:
+    if "time_centered" in ds.variables and "time" in ds.dims and ds["time_centered"].dims == ("time",):
         # XIOS: time_counter may be the start of the averaging period;
         # time_centered is what we want to plot against.
-        ds = ds.assign_coords(time=ds["time_centered"].values).drop_vars("time_centered")
+        ds = ds.assign_coords(time=np.asarray(ds["time_centered"].values)).drop_vars("time_centered")
+    if variables is not None:   # bounds kept by the per-file selection
+        ds = ds.drop_vars([v for v in _STD_KEEP if v in ds.variables])
     if grid is not None:
         ds = grid.align(ds, point=point)
         if mask_land:  # NEMO often writes 0 (not _FillValue) on land
