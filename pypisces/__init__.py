@@ -1,0 +1,62 @@
+"""
+pypisces - post-processing of NEMO-PISCES outputs on the native ORCA grid.
+
+Quick start
+-----------
+>>> import pypisces as pp
+>>> grid = pp.ORCAGrid.from_meshmask("mesh_mask.nc")
+>>> ds = pp.open_nemo("ORCA2_1m_*_ptrc_T.nc", grid=grid)
+>>> pp.plot_map(ds.NO3.isel(time=0, depth=0))
+>>> sec = pp.section(ds.O2.mean("time"), grid, [(-30, -60), (-30, 60)])
+>>> pp.plot_section(sec, x="lat")
+>>> zm = pp.zonal_mean(ds.NO3.mean("time"), grid)
+>>> woa = pp.open_woa("woa23_all_n00_01.nc", "n")
+>>> no3_obs_grid = pp.regrid_like(pp.to_obs_units(ds.NO3.mean("time")), grid, woa)
+>>> pp.compare(no3_obs_grid, woa)
+>>> reg = pp.reccap2_subregions("RECCAP2_region_masks_all_v20221025.nc", grid)
+>>> prof = reg.mean(ds.NO3.mean("time"), grid)          # mean profile of every biome
+>>> pp.plot_profile(prof.sel(region="Pacific/PEQU-E"))
+"""
+from .grid import ORCAGrid, standardize_dims, wrap_lon
+from .io import open_nemo
+from .diagnostics import (
+    area_weights, volume_weights, layer_thickness, regular_area,
+    horizontal_stat, volume_stat, vertical_stat, zonal_stat, meridional_stat, time_stat,
+    horizontal_mean, volume_mean, vertical_integral, vertical_mean, total, zonal_mean, meridional_mean,
+    profile, hovmoller, lat_time_hovmoller, climatology, anomaly, annual_mean,
+)
+from .stats import BASIC_STATS
+from .sections import section, zonal_section, meridional_section, great_circle_path
+from .regrid import (
+    WOA_DEPTHS, PointInterpolator, RegularRegridder, regrid_to_regular, regrid_like, interp_depth, regular_axes,
+)
+from .obs import open_woa, to_obs_units, compare, PISCES_TO_WOA
+from .plotting import (
+    plot_map, plot_depth_section, plot_section, plot_zonal_mean, plot_meridional_mean, plot_hovmoller,
+    plot_profile, plot_timeseries, plot_comparison, plot_regions,
+)
+from .regions import (
+    RegionMask, reccap2_masks, reccap2_subregions, download_reccap2, meow_ppow_masks, download_meow_ppow,
+    read_polygons, read_polygons_native, wwf_arctic_masks, WWF_ARCTIC_CRS,
+)
+
+from .teos10 import to_teos10, sigma, pressure, freezing_temperature, plot_ts
+from .taylor import taylor_stats, taylor_diagram, TaylorDiagram
+from .currents import (
+    uv_to_t, rotate_to_geo, rotate_to_grid, geo_currents, geostrophic_from_ssh, geostrophic_from_adt, open_altimetry,
+    regrid_vectors, kinetic_energy, vector_stats, plot_currents,
+)
+from .observations import (
+    download_observations, observation_catalog, woa23_sources, download_file, ObsSource, open_socat, open_glodap,
+    glodap_to_grid, sample_model_at,
+)
+from .carbon import co2_flux, fco2_from_pco2, pco2_from_fco2, schmidt_co2, k0_weiss, gas_transfer_velocity
+from .cmems import cmems_login, cmems_subset, cmems_open, cmems_get, cmems_find
+from .seaice import (
+    sea_ice_area_extent, load_nsidc, open_nsidc_daily, open_nsidc_monthly, compare_sea_ice, plot_sea_ice,
+    plot_sea_ice_edge, nsidc_sources,
+)
+from . import cmems, carbon, observations, seaice
+from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
+
+__version__ = "0.10.0"

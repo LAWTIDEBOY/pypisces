@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pypisces"
+version = "0.10.0"
+description = "Post-processing of NEMO-PISCES outputs on the native curvilinear ORCA grid"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy", "pandas", "scipy", "xarray", "netCDF4", "matplotlib", "cartopy", "shapely>=2", "gsw", "pyproj"]
+
+[project.optional-dependencies]
+dask = ["dask[array]"]
+esmf = ["xesmf"]
+gis = ["geopandas"]
+cmems = ["copernicusmarine"]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["pypisces"]

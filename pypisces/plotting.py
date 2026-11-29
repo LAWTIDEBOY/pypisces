@@ -1,0 +1,473 @@
+"""
+Plotting helpers: maps (native curvilinear or regular grids), vertical
+sections, profiles, Hovmoller diagrams, time series, model-obs panels.
+
+Every function accepts an optional ``ax`` and returns ``(fig, ax)`` (plus the
+mappable when relevant) so plots can be combined into custom figures.
+"""
+from __future__ import annotations
+
+import matplotlib.colors as mcolors
+import matplotlib.pyplot as plt
+import numpy as np
+import xarray as xr
+
+try:
+    import cartopy.crs as ccrs
+    import cartopy.feature as cfeature
+except ImportError:  # pragma: no cover
+    ccrs = None
+
+
+def _replace_axes(ax, fig, projection):
+    spec = ax.get_subplotspec()
+    pos = ax.get_position()
+    ax.remove()
+    return fig.add_subplot(spec, projection=projection) if spec is not None else fig.add_axes(pos, projection=projection)
+
+
+def get_fig_ax(ax=None, fig=None, figsize=None, projection=None, polar=False):
+    """Return ``(fig, ax)`` for a plot.
+
+    * ``ax=None, fig=None``: a new figure with a single axes;
+    * ``ax=None, fig=Figure``: a single new axes filling that figure;
+    * ``ax=Axes``: draw into it (subplot of an existing figure). If the plot
+      needs a map (cartopy ``projection``) or a ``polar`` axes and ``ax`` is a
+      plain axes, it is replaced in place by one of the right kind at the
+      same position (same ``SubplotSpec``), so ``plt.subplots`` grids can mix
+      maps, sections, profiles, T-S and Taylor diagrams.
+    """
+    kind = "polar" if polar else projection
+    if ax is None:
+        if fig is None:
+            fig = plt.figure(figsize=figsize)
+        return fig, fig.add_subplot(111, projection=kind)
+    fig = fig or ax.figure
+    if kind is None:
+        return fig, ax
+    if polar:
+        ok = ax.name == "polar"
+    else:  # any cartopy GeoAxes is kept (with its own projection)
+        ok = ccrs is not None and isinstance(getattr(ax, "projection", None), ccrs.Projection)
+    if ok:
+        return fig, ax
+    return fig, _replace_axes(ax, fig, kind)
+
+
+#: Default options of :func:`plot_map`; change them once for a session, e.g.
+#: ``pypisces.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")``
+#: on a machine without access to the Natural Earth data.
+MAP_DEFAULTS = {"coastlines": True, "land": True, "land_color": "0.8"}
+
+
+def _label(da, label=None):
+    if label is not None:
+        return label
+    name = da.attrs.get("long_name", da.attrs.get("standard_name", da.name or ""))
+    units = da.attrs.get("units")
+    return f"{name} [{units}]" if units else str(name)
+
+
+def _norm(cmap, levels, vmin, vmax, extend):
+    cmap = plt.get_cmap(cmap)
+    if levels is None:
+        return cmap, None
+    levels = np.asarray(levels) if np.ndim(levels) else np.linspace(vmin, vmax, int(levels) + 1)
+    return cmap, mcolors.BoundaryNorm(levels, cmap.N, extend=extend)
+
+
+def _robust_limits(data, vmin, vmax, robust):
+    if robust and (vmin is None or vmax is None):
+        v = np.asarray(data)[np.isfinite(data)]
+        if v.size:
+            vmin = np.percentile(v, 2) if vmin is None else vmin
+            vmax = np.percentile(v, 98) if vmax is None else vmax
+    return vmin, vmax
+
+
+def _time_axis(t):
+    """Matplotlib-friendly time values (handles cftime calendars)."""
+    vals = np.asarray(t)
+    if np.issubdtype(vals.dtype, np.datetime64):
+        return vals
+    try:
+        import warnings
+        with warnings.catch_warnings():  # only used for the axis: calendar shift is harmless
+            warnings.simplefilter("ignore", RuntimeWarning)
+            return xr.CFTimeIndex(vals).to_datetimeindex(time_unit="ns")
+    except Exception:  # decimal years as a last resort
+        return np.array([v.year + (v.dayofyr - 0.5) / v.daysinyear for v in vals])
+
+
+def _format_time_axis(ax, values):
+    """Concise date labels (readable in small subplots)."""
+    import matplotlib.dates as mdates
+    if np.issubdtype(np.asarray(values).dtype, np.datetime64):
+        loc = mdates.AutoDateLocator(minticks=3, maxticks=7)
+        ax.xaxis.set_major_locator(loc)
+        ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(loc))
+
+
+# --------------------------------------------------------------------- maps
+def _polar_setup(polar, lat_limit, central_longitude):
+    """Projection, extent and data latitude limit for ``polar="north"/"south"``."""
+    if polar == "north":
+        lat_limit = 50.0 if lat_limit is None else lat_limit
+        return ccrs.NorthPolarStereo(central_longitude=central_longitude), [-180, 180, lat_limit, 90], lat_limit
+    if polar == "south":
+        lat_limit = -50.0 if lat_limit is None else lat_limit
+        return ccrs.SouthPolarStereo(central_longitude=central_longitude), [-180, 180, -90, lat_limit], lat_limit
+    raise ValueError("polar must be 'north' or 'south'")
+
+
+def _circular_boundary(ax):
+    import matplotlib.path as mpath
+    t = np.linspace(0, 2 * np.pi, 200)
+    circle = mpath.Path(np.vstack([np.sin(t), np.cos(t)]).T * 0.5 + 0.5)
+    ax.set_boundary(circle, transform=ax.transAxes)
+
+
+_AZIMUTHAL = ("NorthPolarStereo", "SouthPolarStereo", "Stereographic", "Orthographic", "LambertAzimuthalEqualArea",
+              "AzimuthalEquidistant", "NearsidePerspective", "Gnomonic")
+
+
+def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap="viridis", vmin=None, vmax=None,
+             levels=None, extend="both", robust=True, coastlines=None, land=None, gridlines=True,
+             extent=None, colorbar=True, cbar_label=None, title=None, figsize=(10, 5), polar=None, lat_limit=None,
+             circular=None, **kwargs):
+    """Map of a 2-D field on the native ORCA grid (2-D lon/lat) or on a
+    regular grid (1-D lon/lat).
+
+    ``land``: True draws Natural Earth land, ``"mask"`` shows the model land
+    (masked cells) in grey without any external data, False draws nothing.
+
+    ``polar="north"`` / ``"south"``: polar stereographic map poleward of
+    ``lat_limit`` (default ±50°) with a round boundary. On azimuthal
+    projections the cells are drawn in projected coordinates, which are
+    continuous across the pole and the ORCA north fold (no wrapping
+    artefacts).
+
+    The ORCA longitudes are made continuous along ``x`` so that cartopy
+    handles the cells that cross the map edge; ``pcolormesh`` is used so
+    each model cell is drawn with its true footprint.
+    """
+    if ccrs is None:
+        raise ImportError("plot_map requires cartopy")
+    da = da.squeeze()
+    if da.ndim != 2:
+        raise ValueError(f"plot_map needs a 2-D field, got dims {da.dims}")
+    if polar is not None:
+        proj_p, extent_p, lat_limit = _polar_setup(polar, lat_limit, central_longitude)
+        projection = projection or proj_p
+        extent = extent or extent_p
+        circular = True if circular is None else circular
+    if projection is None:
+        current = getattr(ax, "projection", None)
+        projection = current if isinstance(current, ccrs.Projection) else ccrs.Robinson(central_longitude=central_longitude)
+    fig, ax = get_fig_ax(ax, fig, figsize, projection=projection)
+    if polar is not None and type(ax.projection).__name__ != type(projection).__name__:
+        ax = _replace_axes(ax, fig, projection)          # an existing non-polar map is turned polar
+    lon, lat = da["lon"].values, da["lat"].values
+    values = da.values
+    if lon.ndim == 1:
+        lon, lat = np.meshgrid(lon, lat)
+    azimuthal = type(ax.projection).__name__ in _AZIMUTHAL
+    if polar is not None:  # keep only the rows that reach the plotted cap (+ margin)
+        cap = (lat >= lat_limit - 10) if polar == "north" else (lat <= lat_limit + 10)
+        rows = np.flatnonzero(cap.any(axis=1))
+        lon, lat, values = lon[rows], lat[rows], values[rows]
+        values = np.where(cap[rows], values, np.nan)
+    data = np.ma.masked_invalid(values)
+    if azimuthal:  # draw in projected coordinates: continuous across the pole / north fold
+        # close the periodic seam (last column -> first column) when the grid is global in x
+        from .grid import lonlat_to_xyz
+        p0, p1, p2 = (lonlat_to_xyz(lon[:, k], lat[:, k]) for k in (0, -1, 1))
+        seam = np.nanmedian(np.linalg.norm(p0 - p1, axis=-1))
+        step = np.nanmedian(np.linalg.norm(p0 - p2, axis=-1))
+        if np.isfinite(seam) and seam < 2.5 * step:
+            lon = np.concatenate([lon, lon[:, :1]], axis=1)
+            lat = np.concatenate([lat, lat[:, :1]], axis=1)
+            data = np.ma.concatenate([data, data[:, :1]], axis=1)
+            values = np.concatenate([values, values[:, :1]], axis=1)
+        xyz = ax.projection.transform_points(ccrs.PlateCarree(), lon, lat)
+        X, Y = xyz[..., 0], xyz[..., 1]
+        bad = ~np.isfinite(X) | ~np.isfinite(Y)
+        X, Y = np.where(bad, 0.0, X), np.where(bad, 0.0, Y)
+        data = np.ma.masked_where(bad | np.ma.getmaskarray(data), data)
+        transform = ax.projection
+    else:  # curvilinear: unwrap longitudes along rows, cartopy handles the wrap
+        X, Y = np.rad2deg(np.unwrap(np.deg2rad(lon), axis=-1)), lat
+        transform = ccrs.PlateCarree()
+    vmin, vmax = _robust_limits(values, vmin, vmax, robust)
+    cmap, norm = _norm(cmap, levels, vmin, vmax, extend)
+    kw = dict(transform=transform, cmap=cmap, shading="auto", rasterized=True)
+    kw.update(dict(norm=norm) if norm is not None else dict(vmin=vmin, vmax=vmax))
+    kw.update(kwargs)
+    pm = ax.pcolormesh(X, Y, data, **kw)
+    coastlines = MAP_DEFAULTS["coastlines"] if coastlines is None else coastlines
+    land = MAP_DEFAULTS["land"] if land is None else land
+    if land == "mask":
+        ax.set_facecolor(MAP_DEFAULTS["land_color"])
+    elif land:
+        ax.add_feature(cfeature.LAND, facecolor=MAP_DEFAULTS["land_color"], zorder=1)
+    if coastlines:
+        ax.coastlines(linewidth=0.5, zorder=2)
+    if gridlines:
+        gkw = dict(xlocs=np.arange(-180, 180, 30 if polar else 60)) if (polar or azimuthal) else {}
+        ax.gridlines(linewidth=0.3, color="0.5", alpha=0.6, draw_labels=False, **gkw)
+    if extent is not None:
+        ax.set_extent(extent, crs=ccrs.PlateCarree())
+    else:
+        ax.set_global()
+    if circular:
+        _circular_boundary(ax)
+    if colorbar:
+        fig.colorbar(pm, ax=ax, orientation="vertical" if polar else "horizontal", shrink=0.6 if not polar else 0.8,
+                     pad=0.05, extend=extend, label=_label(da, cbar_label))
+    ax.set_title(title if title is not None else (da.name or ""))
+    return fig, ax, pm
+
+
+# ---------------------------------------------------- depth vs x diagrams
+def plot_depth_section(da, x=None, ax=None, fig=None, cmap="viridis", vmin=None, vmax=None, levels=None,
+                       extend="both", robust=True, contours=None, depth_max=None, kind="pcolormesh",
+                       colorbar=True, cbar_label=None, title=None, xlabel=None, figsize=(10, 4.5),
+                       land_color="0.6", **kwargs):
+    """Generic depth-vs-X diagram: transect (X = distance/lon/lat), zonal or
+    meridional mean (X = lat or lon) or Hovmoller (X = time).
+
+    ``contours`` : list of values for black contour lines on top.
+    Missing values (bathymetry) are drawn in ``land_color``.
+    """
+    da = da.squeeze()
+    if x is None:
+        x = [d for d in da.dims if d != "depth"][0]
+    da = da.transpose("depth", ...)
+    fig, ax = get_fig_ax(ax, fig, figsize)
+    xv = da[x].values
+    if x == "time":
+        xv = _time_axis(xv)
+    elif x == "lon" and np.ndim(xv) == 1:
+        xv = np.rad2deg(np.unwrap(np.deg2rad(xv)))
+    z = da["depth"].values
+    data = np.ma.masked_invalid(da.values)
+    vmin, vmax = _robust_limits(da.values, vmin, vmax, robust)
+    cmap, norm = _norm(cmap, levels, vmin, vmax, extend)
+    kw = dict(cmap=cmap)
+    kw.update(dict(norm=norm) if norm is not None else dict(vmin=vmin, vmax=vmax))
+    kw.update(kwargs)
+    if kind == "contourf":
+        from matplotlib.ticker import MaxNLocator
+        lev = norm.boundaries if norm is not None else MaxNLocator(20).tick_values(vmin, vmax)
+        kw.pop("norm", None); kw.pop("vmin", None); kw.pop("vmax", None)
+        pm = ax.contourf(xv, z, data, levels=lev, extend=extend, **kw)
+    else:
+        pm = ax.pcolormesh(xv, z, data, shading="auto", rasterized=True, **kw)
+    if contours is not None:
+        cs = ax.contour(xv, z, data, levels=contours, colors="k", linewidths=0.6)
+        ax.clabel(cs, fontsize=7, fmt="%g")
+    ax.set_facecolor(land_color)
+    if x == "time":
+        _format_time_axis(ax, xv)
+    ax.set_ylim(depth_max if depth_max is not None else np.nanmax(z), 0)
+    ax.set_ylabel("Depth [m]")
+    ax.set_xlabel(xlabel or {"lat": "Latitude [°N]", "lon": "Longitude [°E]", "distance": "Distance [km]",
+                             "time": "Time"}.get(x, x))
+    if colorbar:
+        fig.colorbar(pm, ax=ax, extend=extend, label=_label(da, cbar_label))
+    ax.set_title(title if title is not None else (da.name or ""))
+    return fig, ax, pm
+
+
+def plot_section(sec, x="distance", **kwargs):
+    """Plot a transect from :func:`pypisces.sections.section`. ``x`` can be
+    "distance", "lon" or "lat" (the along-track coordinates)."""
+    if x != "distance":
+        sec = sec.swap_dims(distance=x)
+    return plot_depth_section(sec, x=x, **kwargs)
+
+
+def plot_zonal_mean(zm, **kwargs):
+    """Latitude-depth diagram of a zonal mean (from ``zonal_mean``)."""
+    return plot_depth_section(zm, x="lat", **kwargs)
+
+
+def plot_meridional_mean(mm, **kwargs):
+    """Longitude-depth diagram of a meridional mean (from ``meridional_mean``)."""
+    return plot_depth_section(mm, x="lon", **kwargs)
+
+
+def plot_hovmoller(da, y="depth", **kwargs):
+    """Hovmoller diagram: time on X, depth (or latitude) on Y, variable as
+    colours. For ``y="lat"`` the latitude axis is not inverted."""
+    if y == "depth":
+        return plot_depth_section(da, x="time", **kwargs)
+    da = da.squeeze().transpose(y, "time")
+    fig, ax = get_fig_ax(kwargs.pop("ax", None), kwargs.pop("fig", None), kwargs.pop("figsize", (10, 4.5)))
+    vmin, vmax = _robust_limits(da.values, kwargs.pop("vmin", None), kwargs.pop("vmax", None),
+                                kwargs.pop("robust", True))
+    cbar_label, title = kwargs.pop("cbar_label", None), kwargs.pop("title", None)
+    tv = _time_axis(da["time"].values)
+    pm = ax.pcolormesh(tv, da[y].values, np.ma.masked_invalid(da.values), shading="auto", vmin=vmin, vmax=vmax,
+                       **kwargs)
+    _format_time_axis(ax, tv)
+    fig.colorbar(pm, ax=ax, label=_label(da, cbar_label))
+    ax.set_ylabel({"lat": "Latitude [°N]", "lon": "Longitude [°E]"}.get(y, y))
+    ax.set_title(title if title is not None else (da.name or ""))
+    return fig, ax, pm
+
+
+# --------------------------------------------------------------- profiles
+def plot_profile(profiles, labels=None, ax=None, fig=None, depth_max=None, xlabel=None, title=None,
+                 figsize=(4.5, 6), styles=None, envelopes=None, alpha=0.25, **kwargs):
+    """Vertical profile(s): variable on X, depth (downward) on Y.
+
+    ``profiles`` : a DataArray with a ``depth`` dim, or a list of them (e.g.
+    model and WOA on different depth levels).
+    ``envelopes`` : list (one per profile, or None) of ``(low, high)``
+    profiles shaded around each line, e.g. the ``q10``/``q90`` or
+    ``mean -/+ std`` from ``horizontal_stat`` / ``RegionMask.stat``.
+    """
+    if isinstance(profiles, xr.DataArray):
+        profiles = [profiles]
+    labels = labels or [None] * len(profiles)
+    styles = styles or [{}] * len(profiles)
+    envelopes = envelopes or [None] * len(profiles)
+    fig, ax = get_fig_ax(ax, fig, figsize)
+    for p, lab, st, env in zip(profiles, labels, styles, envelopes):
+        p = p.squeeze()
+        (line,) = ax.plot(p.values, p["depth"].values, label=lab, **{**kwargs, **st})
+        if env is not None:
+            lo, hi = (e.squeeze() for e in env)
+            ax.fill_betweenx(lo["depth"].values, lo.values, hi.values, color=line.get_color(), alpha=alpha,
+                             linewidth=0)
+    ax.set_ylim(depth_max if depth_max is not None else max(float(p["depth"].max()) for p in profiles), 0)
+    ax.set_ylabel("Depth [m]")
+    ax.set_xlabel(xlabel or _label(profiles[0]))
+    ax.grid(alpha=0.3)
+    if any(labels):
+        ax.legend()
+    if title:
+        ax.set_title(title)
+    return fig, ax
+
+
+def plot_timeseries(series, labels=None, ax=None, fig=None, ylabel=None, title=None, figsize=(9, 3.5), **kwargs):
+    """Time series (one DataArray or a list)."""
+    if isinstance(series, xr.DataArray):
+        series = [series]
+    labels = labels or [None] * len(series)
+    fig, ax = get_fig_ax(ax, fig, figsize)
+    for s, lab in zip(series, labels):
+        tv = _time_axis(s["time"].values)
+        ax.plot(tv, s.values, label=lab, **kwargs)
+    _format_time_axis(ax, tv)
+    ax.set_ylabel(ylabel or _label(series[0]))
+    ax.grid(alpha=0.3)
+    if any(labels):
+        ax.legend()
+    if title:
+        ax.set_title(title)
+    return fig, ax
+
+
+# ------------------------------------------------------ model vs observations
+def plot_comparison(model, obs, cmap="viridis", bias_cmap="RdBu_r", vmin=None, vmax=None, bias_max=None,
+                    titles=("Model", "Observations", "Model - Obs"), cbar_label=None, projection=None,
+                    figsize=(16, 4.2), axes=None, fig=None):
+    """Three maps (model, obs, bias) on a common regular grid; for 2-D
+    lat-depth fields (e.g. zonal means) depth sections are drawn instead.
+
+    ``axes``: three existing axes (e.g. one row of a larger ``plt.subplots``
+    grid; plain axes are turned into maps when needed). Default: a new
+    1 x 3 figure (or three panels of ``fig``).
+    """
+    bias = model - obs
+    if vmin is None or vmax is None:
+        both = np.concatenate([np.ravel(model.values), np.ravel(obs.values)])
+        vmin, vmax = _robust_limits(both, vmin, vmax, True)
+    if bias_max is None:
+        b = np.abs(bias.values[np.isfinite(bias.values)])
+        bias_max = np.percentile(b, 98) if b.size else 1.0
+    is_map = "depth" not in model.squeeze().dims
+    if is_map:
+        projection = projection or ccrs.Robinson()
+        f = plot_map
+    else:
+        projection = None
+        f = plot_depth_section
+    if axes is None:
+        fig = fig or plt.figure(figsize=figsize, constrained_layout=not is_map)
+        axes = [fig.add_subplot(1, 3, k + 1, projection=projection) for k in range(3)]
+    else:
+        axes = list(np.ravel(axes))
+        fig = fig or axes[0].figure
+        axes = [get_fig_ax(a, fig, projection=projection)[1] for a in axes]
+    lab = _label(obs if cbar_label is None else model, cbar_label)
+    f(model, ax=axes[0], cmap=cmap, vmin=vmin, vmax=vmax, title=titles[0], cbar_label=lab, robust=False)
+    f(obs, ax=axes[1], cmap=cmap, vmin=vmin, vmax=vmax, title=titles[1], cbar_label=lab, robust=False)
+    f(bias, ax=axes[2], cmap=bias_cmap, vmin=-bias_max, vmax=bias_max, title=titles[2], cbar_label=lab,
+      robust=False)
+    return fig, axes
+
+
+# ------------------------------------------------------------------ regions
+def plot_regions(rmask, ax=None, fig=None, labels=True, cmap="tab20", fontsize=7, colorbar=None, title=None,
+                 ocean_color="#e6f0f7", **kwargs):
+    """Categorical map of a :class:`pypisces.regions.RegionMask`.
+
+    With ``labels`` each region name (or its code, when a colour bar lists
+    the names) is written at its most central cell; a colour bar with the
+    names is added when there are <= 30 regions. Ocean cells outside every
+    region are drawn in ``ocean_color`` (land stays grey). Any
+    :func:`plot_map` option applies, e.g. ``polar="north", lat_limit=55``.
+    """
+    from .grid import lonlat_to_xyz
+
+    codes = rmask.codes
+    n = max(rmask.names) if rmask.names else 1
+    base = plt.get_cmap(cmap)
+    pool = list(base.colors) if hasattr(base, "colors") else [base(k / max(n - 1, 1)) for k in range(n)]
+    if n > len(pool) - 2 and cmap == "tab20":
+        pool += list(plt.get_cmap("tab20b").colors) + list(plt.get_cmap("tab20c").colors)
+
+    def _greyish(c):
+        r, g, b = mcolors.to_rgb(c)
+        return max(r, g, b) - min(r, g, b) < 0.08          # would look like land
+
+    pool = [c for c in pool if not _greyish(c)]
+    colors = [pool[k % len(pool)] for k in range(n)]
+    ocean = getattr(rmask, "ocean", None)
+    if ocean is not None and ocean_color:
+        cm = mcolors.ListedColormap([ocean_color] + colors)
+        da = codes.where(ocean | (codes > 0)).astype(float).rename(rmask.name)
+        levels = np.arange(-0.5, n + 1)
+    else:
+        cm = mcolors.ListedColormap(colors)
+        da = codes.where(codes > 0).astype(float).rename(rmask.name)
+        levels = np.arange(0.5, n + 1)
+    fig, ax, pm = plot_map(da, ax=ax, fig=fig, cmap=cm, levels=levels, extend="neither", robust=False,
+                           colorbar=False, title=title if title is not None else rmask.name, **kwargs)
+    if colorbar is None:
+        colorbar = len(rmask.names) <= 30
+    if colorbar:
+        cb = fig.colorbar(pm, ax=ax, orientation="vertical", shrink=0.8, pad=0.02,
+                          ticks=list(rmask.names), boundaries=np.arange(0.5, n + 1), values=np.arange(1, n + 1))
+        cb.ax.set_yticklabels([f"{c}. {nm}" for c, nm in rmask.names.items()], fontsize=fontsize)
+    if labels:
+        lon2, lat2 = codes["lon"].values, codes["lat"].values
+        if lon2.ndim == 1:
+            lon2, lat2 = np.meshgrid(lon2, lat2)
+        xyz = lonlat_to_xyz(lon2, lat2)
+        c = codes.values
+        for code, name in rmask.names.items():
+            sel = c == code
+            if not sel.any():
+                continue
+            pts = xyz[sel]
+            centre = pts.mean(0)
+            k = np.argmax(pts @ centre)  # cell closest to the region's centre of mass
+            ax.text(lon2[sel][k], lat2[sel][k], name if not colorbar else str(code),
+                    transform=ccrs.PlateCarree(), fontsize=fontsize, ha="center", va="center",
+                    bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.7))
+    return fig, ax, pm

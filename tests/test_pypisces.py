@@ -1,0 +1,913 @@
+import matplotlib
+matplotlib.use("Agg")
+import numpy as np
+import pytest
+import pandas as pd
+import xarray as xr
+
+import pypisces as pp
+from pypisces import synthetic
+
+
+@pytest.fixture(scope="module")
+def files(tmp_path_factory):
+    return synthetic.write_demo_files(tmp_path_factory.mktemp("data"))
+
+
+@pytest.fixture(scope="module")
+def grid(files):
+    return pp.ORCAGrid.from_meshmask(files["mesh"])
+
+
+@pytest.fixture(scope="module")
+def ds(files, grid):
+    return pp.open_nemo(files["ptrc"], grid=grid)
+
+
+def test_grid_halo_and_dims(grid, ds):
+    assert grid.ds.sizes["x"] == 180                      # 182 - 2 halo columns
+    assert set(ds.NO3.dims) == {"time", "depth", "y", "x"}
+    assert "lon" in ds.coords and ds.lon.ndim == 2
+    assert np.isnan(ds.NO3.isel(time=0, depth=0).where(~grid.mask2d)).all()  # land masked
+
+
+def test_horizontal_mean_constant(grid):
+    one = xr.ones_like(grid.mask, dtype=float).assign_coords(lon=grid.lon, lat=grid.lat)
+    hm = pp.horizontal_mean(one, grid)
+    assert np.allclose(hm.dropna("depth"), 1.0)
+    assert np.isclose(float(pp.volume_mean(one, grid, zmin=10, zmax=250)), 1.0)
+
+
+def test_layer_thickness_partial(grid):
+    th = pp.layer_thickness(grid, 0, 100).where(grid.mask2d).sum("depth")
+    assert np.allclose(th.values[grid.mask2d.values], 100.0)
+
+
+def test_zonal_mean_of_latitude(grid):
+    lat3 = (grid.lat * xr.ones_like(grid.mask, dtype=float)).where(grid.mask)
+    zm = pp.zonal_mean(lat3.isel(depth=0), grid, dlat=5)
+    ok = zm.notnull()
+    assert np.all(np.abs(zm.values[ok] - zm.lat.values[ok]) < 2.6)
+
+
+def test_nearest_and_section(grid, ds):
+    j, i, d = grid.nearest(-140, 0)
+    assert d < 200
+    sec = pp.section(ds.NO3.isel(time=0), grid, [(150, 0), (-100, 0)], npts=100)
+    assert sec.dims == ("depth", "distance")
+    assert 12000 < float(sec.distance[-1]) < 12400        # 110 deg of great circle
+    assert np.isnan(sec.isel(depth=0)[-1])                 # ends on the American continent
+
+
+def test_regrid_recovers_analytic(grid, ds):
+    m = pp.to_obs_units(ds.NO3.isel(time=slice(0, 12)).mean("time"), "NO3")
+    r = pp.regrid_to_regular(m.isel(depth=slice(0, 3)), grid, dlon=2, dlat=2)
+    assert r.dims == ("depth", "lat", "lon") and r.sizes["lon"] == 180
+    LON, LAT = np.meshgrid(r.lon, r.lat)
+    ref = np.mean([synthetic.analytic_no3(LON, LAT, float(r.depth[0]), mm + 0.5) for mm in range(1, 13)], 0) / 1.025
+    err = np.abs(r.isel(depth=0).values - ref)
+    assert np.nanmedian(err) < 0.5
+
+
+def test_compare_with_woa(files, grid, ds):
+    woa = pp.open_woa(files["woa_n"], "n")
+    assert woa.dims == ("depth", "lat", "lon")
+    m = pp.regrid_like(pp.to_obs_units(ds.NO3.mean("time"), "NO3"), grid, woa)
+    st = pp.compare(m, woa)
+    assert np.isclose(float(st.bias.sel(depth=1000)), -2.0, atol=0.3)   # synthetic WOA has +2 bias
+    assert float(st.corr.sel(depth=1000)) > 0.9
+
+
+def test_interp_depth_surface():
+    da = xr.DataArray([1.0, 2.0, 3.0], dims="depth", coords={"depth": [5.0, 15.0, 25.0]})
+    out = pp.interp_depth(da, [0, 10, 30])
+    assert out.values[0] == 1.0 and out.values[1] == 1.5 and np.isnan(out.values[2])
+
+
+def test_noleap_calendar_and_dask(files, grid, tmp_path):
+    raw = xr.open_dataset(files["ptrc"]).isel(time_counter=slice(0, 6))
+    raw = raw.drop_vars("time_centered")
+    raw["time_counter"] = xr.date_range("2000-01-16", periods=6, freq="MS", calendar="noleap", use_cftime=True)
+    p1, p2 = tmp_path / "a.nc", tmp_path / "b.nc"
+    raw.isel(time_counter=slice(0, 3)).to_netcdf(p1)
+    raw.isel(time_counter=slice(3, 6)).to_netcdf(p2)
+    ds = pp.open_nemo([p1, p2], grid=grid, chunks={"time_counter": 3})
+    assert ds.sizes["time"] == 6
+    hov = pp.hovmoller(ds.NO3, grid, region=grid.region_mask(-50, -10, 45, 65)).compute()
+    fig, ax, _ = pp.plot_hovmoller(hov, depth_max=500)
+    zm = pp.zonal_mean(ds.NO3.isel(depth=0), grid).compute()
+    assert zm.dims == ("time", "lat")
+
+
+def test_plots_run(grid, ds):
+    pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")
+    clim = ds.NO3.mean("time")
+    pp.plot_map(clim.isel(depth=0), levels=np.linspace(0, 30e-6, 11))
+    pp.plot_zonal_mean(pp.zonal_mean(clim, grid), kind="contourf")
+    pp.plot_meridional_mean(pp.meridional_mean(clim, grid, region=grid.region_mask(lat_min=-5, lat_max=5)))
+    pp.plot_section(pp.meridional_section(clim, grid, lon=-150), x="lat")
+    pp.plot_profile([pp.profile(clim, grid, lon=0, lat=-50)])
+    pp.plot_timeseries(pp.volume_mean(ds.O2, grid))
+
+
+# ------------------------------------------------------------------ regions
+import json
+import os
+
+# path of the RECCAP2 file (tests are skipped if absent)
+RECCAP = os.environ.get("RECCAP2_MASK", "RECCAP2_region_masks_all_v20221025.nc")
+
+
+from pypisces.synthetic import make_fake_meow_ppow as _fake_meow_ppow
+
+
+@pytest.mark.skipif(not os.path.exists(RECCAP), reason="RECCAP2 file not available")
+def test_reccap2_roundtrip_on_own_grid():
+    src = xr.open_dataset(RECCAP)
+    # target = same 1deg grid but with -180..180 longitudes and an all-ocean mask
+    tgt = xr.DataArray(np.ones((180, 360)), dims=("lat", "lon"),
+                       coords={"lat": src.lat.values, "lon": pp.wrap_lon(src.lon.values)}).sortby("lon")
+    m = pp.reccap2_masks(RECCAP, tgt, variables=("pacific",), fill_coast=False)["pacific"]
+    ref = src.pacific.assign_coords(lon=pp.wrap_lon(src.lon.values)).sortby("lon")
+    assert (m.codes.values == ref.values).all()
+    assert m.names[5] == "PEQU-E"
+
+
+@pytest.mark.skipif(not os.path.exists(RECCAP), reason="RECCAP2 file not available")
+def test_reccap2_on_orca(grid, ds):
+    sub = pp.reccap2_subregions(RECCAP, grid)
+    assert len(sub.regions) == 29 and "Southern/SO ICE" in sub.regions
+    assert not (sub.codes.values > 0)[~grid.mask2d.values].any()          # never on land
+    prof = sub.mean(ds.NO3.mean("time"), grid, regions=["Pacific/PEQU-E", "Southern/SO ICE"])
+    assert prof.dims == ("region", "depth")
+    # equatorial surface NO3 lower than in the Southern Ocean
+    assert float(prof.isel(depth=0)[0]) < float(prof.isel(depth=0)[1])
+    one = xr.ones_like(grid.mask, dtype=float).assign_coords(lon=grid.lon, lat=grid.lat)
+    vm = sub.volume_mean(one, grid, zmax=500).values
+    assert np.allclose(vm[np.isfinite(vm)], 1.0)            # empty regions (fake continents) -> NaN
+    oo = pp.reccap2_masks(RECCAP, grid, variables=("open_ocean",))["open_ocean"]
+    assert oo.regions == ["Atlantic", "Pacific", "Indian", "Arctic", "Southern"]
+    ts = oo.total(ds.O2, grid)
+    assert ts.dims == ("region", "time")
+
+
+def test_meow_ppow_polygons(grid, ds, tmp_path):
+    path = _fake_meow_ppow(tmp_path / "meow_ppow.geojson")
+    prov = pp.meow_ppow_masks(path, grid, level="province", kind="PPOW")
+    assert prov.regions == ["Antarctic", "Equatorial Pacific", "North Atlantic Subtropical Gyre"]
+    eq = prov.mask("equatorial pacific")
+    lon = pp.wrap_lon(grid.lon.values[eq.values])
+    assert lon.min() < -150 and lon.max() > 165             # both sides of the dateline
+    biome = pp.meow_ppow_masks(path, grid, level="biome")
+    assert "MEOW shelf" in biome.regions and "Polar" in biome.regions
+    eco = pp.meow_ppow_masks(path, grid, level="ecoregion")
+    assert "Bahamian" in eco.regions and "Antarctic" in eco.regions        # PPOW falls back to province
+    prof = prov.profiles(ds.NO3.mean("time"), grid)
+    assert prof.sizes["region"] == 3
+    # same polygons on a regular grid (e.g. to compare with WOA)
+    woa_like = xr.DataArray(np.ones((90, 180)), dims=("lat", "lon"),
+                            coords={"lat": np.arange(-89, 90, 2.0), "lon": np.arange(-179, 180, 2.0)})
+    pr = pp.meow_ppow_masks(path, woa_like, kind="PPOW")
+    assert pr.codes.dims == ("lat", "lon")
+    assert pr.area().sel(region="Antarctic") > 1e7
+
+
+def test_regionmask_save_load_and_plot(grid, tmp_path):
+    path = _fake_meow_ppow(tmp_path / "m.geojson")
+    rm = pp.meow_ppow_masks(path, grid, kind="PPOW")
+    rm.to_netcdf(tmp_path / "rm.nc")
+    rm2 = pp.RegionMask.from_netcdf(tmp_path / "rm.nc", grid)
+    assert rm2.names == rm.names and (rm2.codes.values == rm.codes.values).all()
+    pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")
+    rm2.plot()
+    assert rm2.code("pacific") == rm2.code("Equatorial Pacific")    # unique sub-string
+    with pytest.raises(KeyError):
+        rm2.code("Indian")
+
+
+# ------------------------------------------------------------- statistics
+from pypisces import stats as st
+
+
+def _ref_wquantile(x, w, q):
+    o = np.argsort(x)
+    x, w = x[o], w[o]
+    p = (np.cumsum(w) - w / 2) / w.sum()
+    return np.interp(q, p, x)
+
+
+def test_axis_kernel_against_numpy():
+    rng = np.random.default_rng(3)
+    v = rng.normal(size=(4, 500))
+    v[0, :50] = np.nan
+    w = rng.uniform(0.1, 2, size=(4, 500))
+    w[1, :100] = 0
+    r = st.axis_stats(v, w, ["mean", "std", "var", "integral", "sum", "min", "max", "median", "q90", "count",
+                             "weight", "rms"])
+    for i in range(4):
+        m = np.isfinite(v[i]) & (w[i] > 0)
+        x, ww = v[i, m], w[i, m]
+        mu = np.average(x, weights=ww)
+        assert np.isclose(r["mean"][i], mu)
+        assert np.isclose(r["var"][i], np.average((x - mu) ** 2, weights=ww))
+        assert np.isclose(r["std"][i], np.sqrt(r["var"][i]))
+        assert np.isclose(r["integral"][i], (x * ww).sum()) and np.isclose(r["sum"][i], x.sum())
+        assert r["min"][i] == x.min() and r["max"][i] == x.max() and r["count"][i] == m.sum()
+        assert np.isclose(r["weight"][i], ww.sum())
+        assert np.isclose(r["rms"][i], np.sqrt(np.average(x**2, weights=ww)))
+        assert np.isclose(r["median"][i], _ref_wquantile(x, ww, 0.5))
+        assert np.isclose(r["q90"][i], _ref_wquantile(x, ww, 0.9))
+    # equal weights: same as numpy "hazen" percentiles
+    x = rng.normal(size=101)
+    r = st.axis_stats(x[None], np.ones((1, 101)), ["median", "q25"])
+    assert np.isclose(r["median"][0], np.median(x))
+    assert np.isclose(r["q25"][0], np.percentile(x, 25, method="hazen"))
+
+
+def test_group_kernel_matches_axis_kernel():
+    rng = np.random.default_rng(4)
+    v = rng.normal(size=(3, 400))
+    v[2, ::7] = np.nan
+    w = rng.uniform(0, 2, size=(3, 400))
+    g = rng.integers(-1, 5, size=400)
+    names = ["mean", "std", "integral", "sum", "min", "max", "median", "q10", "count", "weight"]
+    rg = st.group_stats(v, w, g, 6, names)            # group 5 is empty
+    for k in range(5):
+        sel = g == k
+        ra = st.axis_stats(v[:, sel], w[:, sel], names)
+        for s in names:
+            assert np.allclose(rg[s][:, k], ra[s], equal_nan=True), s
+    assert np.isnan(rg["mean"][:, 5]).all() and (rg["count"][:, 5] == 0).all()
+
+
+def test_stats_on_grid(grid, ds):
+    clim = ds.NO3.mean("time").assign_attrs(units="mol/L", long_name="Nitrate")
+    h = pp.horizontal_stat(clim, grid, ["mean", "std", "min", "max", "q10", "q90", "integral", "weight"])
+    assert isinstance(h, xr.Dataset) and h["mean"].dims == ("depth",)
+    assert (h["min"] <= h["q10"]).all() and (h["q10"] <= h["mean"] + 1e-12).all() and (h["q90"] <= h["max"]).all()
+    assert np.allclose(h["integral"], h["mean"] * h["weight"])
+    assert h["integral"].attrs["units"] == "mol/L m2"
+    assert np.allclose(pp.horizontal_mean(clim, grid), h["mean"])
+    # area of the ocean surface = weight at the first level
+    assert np.isclose(float(h["weight"].isel(depth=0)), float(grid.area.where(grid.mask2d).sum()))
+    v = pp.volume_stat(clim, grid, ["mean", "integral", "weight", "median"], zmax=1000)
+    assert np.isclose(float(v["integral"]), float(pp.total(clim, grid, zmax=1000)))
+    vs = pp.vertical_stat(clim, grid, ["mean", "max", "integral"], zmax=200)
+    assert vs["max"].dims == ("y", "x") and np.isnan(vs["max"].where(~grid.mask2d)).all()
+    assert np.allclose(vs["integral"], pp.vertical_integral(clim, grid, zmax=200), equal_nan=True)
+    z = pp.zonal_stat(clim, grid, ["mean", "std", "count"], dlat=5)
+    assert z["std"].dims == ("depth", "lat") and float(z["count"].sum()) == float(grid.mask.sum())
+    m = pp.meridional_stat(clim.isel(depth=0), grid, "max", dlon=10)
+    assert m.dims == ("lon",) and m.sizes["lon"] == 36
+    prof = pp.profile(clim, grid, region=grid.region_mask(-50, -10, 45, 65), stat=["q10", "median", "q90"])
+    assert set(prof.data_vars) == {"q10", "median", "q90"}
+    hov = pp.hovmoller(ds.NO3, grid, region=grid.region_mask(-50, -10, 45, 65), stat="std")
+    assert hov.dims == ("depth", "time")
+    c = pp.climatology(ds.NO3.isel(depth=0), stat=["mean", "std", "q90"])
+    assert c["std"].dims == ("month", "y", "x")
+
+
+def test_stats_regular_grid(files):
+    woa = pp.open_woa(files["woa_n"], "n")
+    h = pp.horizontal_stat(woa, None, ["mean", "weight"])
+    ocean = float(h["weight"].isel(depth=0)) / 1e12
+    assert 200 < ocean < 400                                  # 10^6 km2, fake continents
+    z = pp.zonal_stat(woa, None, ["mean", "std"], dlat=2)
+    assert z["mean"].dims == ("depth", "lat")
+    assert np.allclose(z["mean"].isel(depth=0).values[10],
+                       woa.isel(depth=0).sel(lat=slice(-70, -68)).mean().values, rtol=1e-3)
+    vs = pp.vertical_stat(woa, None, "integral", zmax=100)
+    assert vs.dims == ("lat", "lon")
+
+
+@pytest.mark.skipif(not os.path.exists(RECCAP), reason="RECCAP2 file not available")
+def test_region_stats(grid, ds, files):
+    sub = pp.reccap2_subregions(RECCAP, grid)
+    clim = ds.NO3.mean("time")
+    r = sub.stat(clim, grid, ["mean", "std", "median", "max", "count"])
+    assert r["mean"].dims == ("region", "depth")
+    # single-pass group result == per-region horizontal_stat
+    for name in ["Pacific/PEQU-E", "Southern/SO ICE"]:
+        ref = pp.horizontal_stat(clim, grid, ["mean", "std", "median", "max"], region=sub.mask(name))
+        for s in ["mean", "std", "median", "max"]:
+            assert np.allclose(r[s].sel(region=name), ref[s], equal_nan=True)
+    vol = sub.stat(ds.O2, grid, ["mean", "integral"], kind="volume", zmax=500)
+    assert vol["integral"].dims == ("region", "time")
+    assert np.allclose(sub.total(ds.O2, grid, zmax=500), vol["integral"], equal_nan=True)
+    woa = pp.open_woa(files["woa_n"], "n")
+    sw = pp.reccap2_subregions(RECCAP, woa)
+    rw = sw.stat(woa, None, ["mean", "q90"])
+    assert rw["q90"].dims == ("region", "depth")
+    zs = sub.apply(pp.zonal_stat, clim, grid, regions=["Atlantic/NA SPSS"], stat="max", dlat=5)
+    assert zs.dims == ("region", "depth", "lat")
+
+
+# ----------------------------------------------------------- TEOS-10 / Taylor
+import gsw
+
+
+def test_teos10_conversions(files, grid):
+    T = pp.open_nemo(files["gridT"], grid=grid)
+    pt, sp = T.votemper.isel(time=0), T.vosaline.isel(time=0)
+    ts = pp.to_teos10(pt, sp)                                     # auto: potential T, practical S
+    assert "potential temperature and practical salinity" in ts.attrs["conversion"]
+    j, i, _ = grid.nearest(-150, 10)
+    j, i, k = int(j), int(i), 5
+    p = gsw.p_from_z(-float(pt.depth[k]), float(grid.lat[j, i]))
+    sa = gsw.SA_from_SP(float(sp[k, j, i]), p, float(grid.lon[j, i]), float(grid.lat[j, i]))
+    assert np.isclose(float(ts.SA[k, j, i]), sa) and np.isclose(float(ts.CT[k, j, i]), gsw.CT_from_pt(sa, float(pt[k, j, i])))
+    assert ts.SA.attrs["units"] == "g/kg" and ts.CT.attrs["standard_name"] == "sea_water_conservative_temperature"
+    assert np.isnan(ts.CT.where(~grid.mask)).all()
+    # explicit kinds: conservative/absolute are passed through
+    same = pp.to_teos10(ts.CT, ts.SA, "conservative", "absolute")
+    assert np.allclose(same.CT, ts.CT, equal_nan=True)
+    s0 = pp.sigma(ts.SA, ts.CT)
+    assert np.isclose(float(s0[k, j, i]), gsw.sigma0(float(ts.SA[k, j, i]), float(ts.CT[k, j, i])))
+    s2 = pp.sigma(ts.SA, ts.CT, 2000)
+    assert float(s2[k, j, i]) > float(s0[k, j, i])
+    tf = pp.freezing_temperature(ts.SA.isel(depth=0), 0)
+    assert -2.2 < float(tf.mean()) < -1.6
+
+
+def test_teos10_woa_insitu_roundtrip(files):
+    wt, ws = pp.open_woa(files["woa_t"], "t"), pp.open_woa(files["woa_s"], "s")
+    ts = pp.to_teos10(wt, ws)                                     # WOA: in-situ T (standard_name)
+    assert "insitu" in ts.attrs["conversion"]
+    from pypisces.synthetic import analytic_pt
+    LON, LAT = np.meshgrid(wt.lon, wt.lat)
+    z = 1000.0
+    pt = np.mean([analytic_pt(LON, LAT, z, m + 0.5) for m in range(1, 13)], 0) + 0.3
+    ct_ref = gsw.CT_from_pt(ts.SA.sel(depth=z).values, pt)
+    err = np.abs(ts.CT.sel(depth=z).values - ct_ref)
+    assert np.nanmean(err) < 0.1                                  # = noise added to the synthetic WOA
+
+
+def test_taylor_stats_identities(files):
+    ref = pp.open_woa(files["woa_n"], "n")
+    st = pp.taylor_stats(ref, ref, weights="volume")
+    assert np.isclose(float(st.corr), 1) and np.isclose(float(st.crmse), 0, atol=1e-6)
+    st = pp.taylor_stats(2 * ref + 3, ref)
+    assert np.isclose(float(st.std_n), 2) and np.isclose(float(st.corr), 1) and float(st.bias) > 3
+    noisy = ref + np.random.default_rng(0).normal(0, 3, ref.shape)
+    st = pp.taylor_stats(noisy, ref, weights="area")
+    assert np.isclose(float(st.crmse) ** 2, float(st["std"] ** 2 + st.std_ref ** 2 - 2 * st["std"] * st.std_ref * st.corr))
+    per_level = pp.taylor_stats(noisy, ref, dims=("lat", "lon"))
+    assert per_level.corr.dims == ("depth",)
+
+
+def test_taylor_and_ts_plots(files, grid, ds):
+    ref = pp.open_woa(files["woa_n"], "n").isel(depth=slice(0, 20))
+    a = ref + np.random.default_rng(1).normal(0, 2, ref.shape)
+    fig, dia, st = pp.taylor_diagram({"A": a, "B": 0.5 * a}, ref, title="t")
+    assert st.sizes["model"] == 2 and float(st.std_n.sel(model="B")) < 0.6
+    fig, dia, st = pp.taylor_diagram({"A": {"x": a, "y": -a}}, {"x": ref, "y": ref})
+    assert st.corr.dims == ("model", "variable") and float(st.corr.sel(model="A", variable="y")) < 0
+    assert dia.ax.get_thetamax() == 180                          # negative correlations shown
+    T = pp.open_nemo(files["gridT"], grid=grid)
+    ts = pp.to_teos10(T.votemper.mean("time"), T.vosaline.mean("time"))
+    pp.plot_ts(ts, weights=grid.volume, kind="hist", p_ref=2000, freezing_pressures=(0, 500))
+    pp.plot_ts([ts, ts.isel(depth=slice(0, 5))], labels=["all", "top"],
+               color_by=[None, None], max_points=1000)
+    pp.plot_ts(ts, color_by=ts.depth)
+
+
+# ------------------------------------------------------- figure composition
+def test_all_plots_in_one_figure(files, grid, ds):
+    """Every plot can be drawn into a subplot of an existing figure; plain
+    axes are converted to map / polar axes in place."""
+    import matplotlib.pyplot as plt
+    pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")
+    clim = ds.NO3.mean("time")
+    woa = pp.open_woa(files["woa_n"], "n")
+    T = pp.open_nemo(files["gridT"], grid=grid)
+    ts = pp.to_teos10(T.votemper.mean("time"), T.vosaline.mean("time"))
+    fig, axes = plt.subplots(3, 4, figsize=(20, 14))
+    ax = axes.ravel()
+    f, a, _ = pp.plot_map(clim.isel(depth=0), ax=ax[0])
+    assert f is fig and a.name == "cartopy.geoaxes"
+    pp.plot_section(pp.meridional_section(clim, grid, -30), x="lat", ax=ax[1])
+    pp.plot_zonal_mean(pp.zonal_mean(clim, grid), ax=ax[2])
+    pp.plot_meridional_mean(pp.meridional_mean(clim, grid), ax=ax[3])
+    pp.plot_profile(pp.profile(clim, grid), ax=ax[4])
+    pp.plot_hovmoller(pp.hovmoller(ds.NO3, grid), ax=ax[5], depth_max=500)
+    pp.plot_hovmoller(pp.lat_time_hovmoller(ds.NO3.isel(depth=0), grid), y="lat", ax=ax[6])
+    pp.plot_timeseries(pp.volume_mean(ds.NO3, grid), ax=ax[7])
+    pp.plot_ts(ts, ax=ax[8], max_points=2000)
+    _, dia, _ = pp.taylor_diagram({"m": woa + 1}, woa, ax=ax[9], legend=False)
+    assert dia.ax.name == "polar" and dia.fig is fig
+    rm = pp.meow_ppow_masks(_fake_meow_ppow(files["mesh"] + ".geojson"), grid, kind="PPOW")
+    pp.plot_regions(rm, ax=ax[10])
+    pp.plot_map(woa.isel(depth=0), ax=ax[11], projection=pp.plotting.ccrs.PlateCarree())
+    assert len(fig.axes) >= 12
+    # comparison panels into an existing row
+    fig2, row = plt.subplots(2, 3, figsize=(15, 8))
+    pp.plot_comparison(woa.isel(depth=0) + 1, woa.isel(depth=0), axes=row[0])
+    pp.plot_comparison(woa.mean("lon") + 1, woa.mean("lon"), axes=row[1])
+    # a new single figure when nothing is given; a single axes in a given figure
+    f3, a3, _ = pp.plot_depth_section(pp.zonal_mean(clim, grid))
+    assert len(f3.axes) == 2                                         # axes + colorbar
+    f4 = plt.figure()
+    f5, a5 = pp.plot_profile(pp.profile(clim, grid), fig=f4)
+    assert f5 is f4
+    plt.close("all")
+
+
+# ------------------------------------------------- tripolar grid, polar maps, MEOW realm
+@pytest.fixture(scope="module")
+def tri(tmp_path_factory):
+    d = tmp_path_factory.mktemp("tri")
+    sm = xr.open_dataset(RECCAP).seamask if os.path.exists(RECCAP) else None
+    mesh = synthetic.make_tripolar_meshmask(seamask=sm)
+    mesh.to_netcdf(d / "mesh.nc")
+    return pp.ORCAGrid.from_meshmask(d / "mesh.nc")
+
+
+def test_tripolar_grid(tri):
+    lon, lat = synthetic.tripolar_lonlat()
+    assert lat.max() > 89 and np.isclose(lat[:, 0].min(), -77, atol=2)
+    assert tri.ds.sizes["x"] == 180                                   # halo removed
+    # cell areas sum to the sphere area (within discretisation error)
+    total = float(tri.area.sum()) / (4 * np.pi * 6371e3 ** 2)
+    assert 0.93 < total < 1.02
+    j, i, d = tri.nearest(0, 89.5)                                   # cells near the pole exist
+    assert d < 200
+
+
+def test_polar_map_and_meow_realm(tri, tmp_path):
+    import matplotlib.pyplot as plt
+    pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")
+    fig, ax, _ = pp.plot_map(tri.bathymetry, polar="north", lat_limit=60)
+    assert type(ax.projection).__name__ == "NorthPolarStereo"
+    fig2, axes = plt.subplots(1, 2)
+    f, a, _ = pp.plot_map(tri.bathymetry, ax=axes[0], polar="south")       # plain axes -> polar map
+    assert f is fig2 and type(a.projection).__name__ == "SouthPolarStereo"
+    # WWF-style MEOW file: PROVINCE (not PROVINC), no TYPE field
+    import json
+    def box(x0, x1, y0, y1):
+        return {"type": "Polygon", "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]}
+    feats = [{"type": "Feature", "geometry": box(-180, -150, 66, 75),
+              "properties": {"ECO_CODE": 1, "ECOREGION": "Chukchi Sea", "PROVINCE": "Arctic", "REALM": "Arctic"}},
+             {"type": "Feature", "geometry": box(30, 60, 68, 80),
+              "properties": {"ECO_CODE": 2, "ECOREGION": "Barents Sea", "PROVINCE": "Arctic", "REALM": "Arctic"}},
+             {"type": "Feature", "geometry": box(-10, 10, 40, 50),
+              "properties": {"ECO_CODE": 3, "ECOREGION": "Bay", "PROVINCE": "Lusitanian", "REALM": "Temperate"}}]
+    path = tmp_path / "wwf.geojson"
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
+    arc = pp.meow_ppow_masks(path, tri, level="ecoregion", realm="Arctic")
+    assert arc.regions == ["Barents Sea", "Chukchi Sea"] and arc.ocean is not None
+    assert pp.meow_ppow_masks(path, tri, level="province", kind="MEOW").regions == ["Arctic", "Lusitanian"]
+    fig, ax, _ = arc.plot(polar="north", lat_limit=55)
+    arc.to_netcdf(tmp_path / "arc.nc")
+    assert pp.RegionMask.from_netcdf(tmp_path / "arc.nc", tri).ocean is not None
+    plt.close("all")
+
+
+# --------------------------------------------------------------------- benchmark
+def test_benchmark(files):
+    import matplotlib.pyplot as plt
+    ref = pp.open_woa(files["woa_n_monthly"], "n").sel(depth=[0, 100, 500])
+    assert ref.dims == ("month", "depth", "lat", "lon")
+    rng = np.random.default_rng(0)
+    models = {"perfect": ref, "biased": ref + 2, "noisy": ref + rng.normal(0, 3, ref.shape),
+              "shifted": ref.roll(month=3)}
+    sc = pp.benchmark(models, ref, modes=("space", "time", "time_local", "spacetime"),
+                      metrics=("corr", "std_n", "crmse_n", "nrmse", "nbias", "mae"))
+    assert sc.dims == ("model", "variable", "mode", "metric")
+    p = sc.sel(model="perfect", variable="n_an")
+    assert np.allclose(p.sel(metric="corr"), 1) and np.allclose(p.sel(metric=["nrmse", "nbias", "mae"]), 0, atol=1e-6)
+    b = sc.sel(model="biased", variable="n_an")
+    assert np.allclose(b.sel(metric="corr"), 1) and (b.sel(metric="nbias") > 0).all()
+    assert np.allclose(b.sel(metric="nbias"), b.sel(metric="nrmse"))       # pure bias: rmse = bias
+    assert np.allclose(b.sel(metric="mae"), 2)
+    s = sc.sel(model="shifted", variable="n_an")
+    assert float(s.sel(mode="space", metric="corr")) > 0.999                 # same time mean
+    assert float(s.sel(mode="time", metric="corr")) < 0.5                    # wrong phase
+    rk = pp.rank_models(sc)
+    assert float(rk.sel(model="perfect", mode="space", metric="corr").squeeze()) == 1
+    rel = pp.relative_error(sc)
+    assert rel.dims == sc.dims
+    tab = pp.benchmark_table(sc)
+    assert list(tab.columns) == list(sc.model.values)
+    fig, ax = pp.plot_benchmark(sc)
+    fig, ax = pp.plot_benchmark(sc, color="rank", rows=("mode", "metric"))
+    _, axes = plt.subplots(1, 2)
+    f, a = pp.plot_benchmark(sc.sel(mode="space"), ax=axes[1], color="value")
+    assert a is axes[1]
+    # several variables and regions
+    regions = {"north": ref.lat > 0, "south": ref.lat < 0}
+    sc2 = pp.benchmark({"a": {"x": ref, "y": ref * 2}, "b": {"x": ref + 1, "y": ref}}, {"x": ref, "y": ref},
+                       modes=("space", "time"), regions=regions)
+    assert sc2.dims == ("model", "variable", "region", "mode", "metric")
+    plt.close("all")
+
+
+# ------------------------------------------------ WWF Arctic (projected GeoJSON)
+def _wwf_like(path, declared="urn:ogc:def:crs:EPSG::9001"):
+    """GeoJSON in the WWF Arctic layout: north-polar LAEA (90°W) metres, a
+    misleading 'EPSG::9001' CRS tag, fields name / Unique_ID / Realm."""
+    import json
+    from pyproj import Transformer
+    t = Transformer.from_crs("EPSG:4326", pp.WWF_ARCTIC_CRS, always_xy=True)
+    th = np.linspace(0, 2 * np.pi, 73)
+    pole = [[float(1.2e6 * np.cos(a)), float(1.2e6 * np.sin(a))] for a in th]          # disc around the pole
+    lo, la = np.r_[np.linspace(160, 200, 20), np.linspace(200, 160, 20), 160], np.r_[[58] * 20, [64] * 20, 58]
+    x, y = t.transform(pp.wrap_lon(lo, -180), la)                                     # crosses the dateline
+    bering = [[float(a), float(b)] for a, b in zip(x, y)]
+    feats = [{"type": "Feature", "properties": {"name": "Arctic Ocean -- Pacific Basin", "Unique_ID": 25, "Realm": "Marine"},
+              "geometry": {"type": "Polygon", "coordinates": [pole]}},
+             {"type": "Feature", "properties": {"name": "Western Bering Sea", "Unique_ID": 49, "Realm": "Marine"},
+              "geometry": {"type": "Polygon", "coordinates": [bering]}},
+             {"type": "Feature", "properties": {"name": "Some land", "Unique_ID": 1, "Realm": "Terrestrial"},
+              "geometry": {"type": "Polygon", "coordinates": [[[0, -3e6], [1e5, -3e6], [1e5, -2.9e6], [0, -3e6]]]}}]
+    fc = {"type": "FeatureCollection", "crs": {"type": "name", "properties": {"name": declared}}, "features": feats}
+    path.write_text(json.dumps(fc))
+    return path
+
+
+def test_wwf_arctic(tri, tmp_path):
+    src = _wwf_like(tmp_path / "wwf.geojson")
+    with pytest.raises(ValueError, match="crs"):                 # EPSG::9001 is not a usable projection
+        pp.read_polygons_native(src)
+    w = pp.wwf_arctic_masks(src, tri)                             # falls back to WWF_ARCTIC_CRS
+    assert w.regions == ["Arctic Ocean -- Pacific Basin", "Western Bering Sea"]   # Realm filter drops land
+    lat, lon = tri.lat.values, pp.wrap_lon(tri.lon.values)
+    basin = w.mask("Pacific Basin").values
+    assert lat[basin].min() > 75 and lat[basin].max() > 88       # polygon containing the pole
+    ber = w.mask("Bering").values
+    assert (lon[ber] > 150).any() and (lon[ber] < -150).any()    # both sides of the dateline
+    assert not (w.codes.values > 0)[lat < 40].any()              # no mirrored southern cells
+    m = w.merge({"Central Arctic Ocean": ["Arctic Ocean -- Pacific Basin"]})
+    assert m.regions[0] == "Central Arctic Ocean" and (m.mask("Central").values == basin).all()
+    assert m.regions[1] == "Western Bering Sea"
+    # explicit crs and lon/lat reading
+    g, props = pp.read_polygons(src, crs=pp.WWF_ARCTIC_CRS)
+    assert g[0].bounds[1] > 70                                   # reprojected to degrees
+    # a projected file with a valid declared CRS needs no crs=
+    src2 = _wwf_like(tmp_path / "wwf2.geojson", declared="urn:ogc:def:crs:EPSG::3573")
+    assert pp.read_polygons_native(src2)[2] is not None
+
+
+# ---------------------------------------------------------------- currents (U/V grid)
+@pytest.fixture(scope="module")
+def tri_currents(tmp_path_factory):
+    d = tmp_path_factory.mktemp("cur")
+    sm = xr.open_dataset(RECCAP).seamask if os.path.exists(RECCAP) else None
+    mesh = synthetic.make_tripolar_meshmask(seamask=sm)
+    mesh.to_netcdf(d / "mesh.nc")
+    gu, gv, ssh = synthetic.make_currents(mesh, nyears=1)
+    gu.to_netcdf(d / "run_grid_U.nc"); gv.to_netcdf(d / "run_grid_V.nc"); ssh.to_netcdf(d / "run_SSH.nc")
+    synthetic.make_altimetry(nyears=1, dres=2.0, seamask=sm).to_netcdf(d / "alt.nc")
+    return d, pp.ORCAGrid.from_meshmask(d / "mesh.nc")
+
+
+def test_uv_detection_and_rotation(tri_currents):
+    d, g = tri_currents
+    U = pp.open_nemo(d / "run_grid_U.nc", grid=g)
+    V = pp.open_nemo(d / "run_grid_V.nc", grid=g)
+    assert U.vozocrtx.attrs["grid_point"] == "U" and V.vomecrty.attrs["grid_point"] == "V"
+    assert np.allclose(U.lon, g.ds.lon_u) and np.allclose(V.lat, g.ds.lat_v)
+    assert np.isnan(U.vozocrtx.isel(time=0, depth=0).where(~g.umask.isel(depth=0))).all()
+    cur = pp.geo_currents(U.vozocrtx.isel(time=0, depth=0), V.vomecrty.isel(time=0, depth=0), g)
+    e = synthetic._eddies(seed=0)
+    ut, vt = synthetic.analytic_geostrophy(g.lon.values, g.lat.values, 1.5, e)
+    z0 = float(g.depth[0])
+    tu = ut * np.exp(-z0 / 800) - 0.04 * np.cos(np.deg2rad(3 * g.lat.values)) * np.exp(-z0 / 30)
+    tv = vt * np.exp(-z0 / 800)
+    ok = np.isfinite(cur.u.values) & (np.abs(g.lat.values) > 8)
+    assert np.corrcoef(cur.u.values[ok], tu[ok])[0, 1] > 0.99
+    cap = ok & (g.lat.values > 60)                                 # rotated grid axes in the tripolar cap
+    assert np.corrcoef(cur.u.values[cap], tu[cap])[0, 1] > 0.98
+    assert np.corrcoef(cur.v.values[cap], tv[cap])[0, 1] > 0.98
+    # without the rotation the Arctic would be wrong
+    ui, vj = pp.uv_to_t(U.vozocrtx.isel(time=0, depth=0), V.vomecrty.isel(time=0, depth=0), g)
+    assert np.corrcoef(ui.values[cap], tu[cap])[0, 1] < 0.9
+    # inverse rotation
+    bi, bj = pp.rotate_to_grid(cur.u, cur.v, g)
+    assert np.allclose(bi.values[ok], ui.values[ok], atol=1e-6)
+    assert ((cur.direction >= 0) & (cur.direction < 360)).where(cur.direction.notnull(), True).all()
+
+
+def test_uv_to_t_masked_average(tri_currents):
+    _, g = tri_currents
+    u = xr.ones_like(g.umask.isel(depth=0), dtype=float).where(g.umask.isel(depth=0))
+    v = xr.zeros_like(u)
+    ui, vj = pp.uv_to_t(u, v, g)
+    assert np.allclose(ui.values[np.isfinite(ui.values)], 1.0)    # one wet face is enough, land faces ignored
+
+
+def test_geostrophy_from_ssh(tri_currents):
+    d, g = tri_currents
+    S = pp.open_nemo(d / "run_SSH.nc", grid=g)
+    geo = pp.geostrophic_from_ssh(S.sossheig.isel(time=0), g, lat_min=5)
+    assert np.isnan(geo.u.where(np.abs(g.lat) < 5)).all()
+    ut, vt = synthetic.analytic_geostrophy(g.lon.values, g.lat.values, 1.5, synthetic._eddies(seed=0))
+    ok = np.isfinite(geo.u.values) & (np.abs(g.lat.values) > 8)
+    assert np.corrcoef(geo.u.values[ok], ut[ok])[0, 1] > 0.95
+    # Beaufort Gyre (SSH high, NH) turns clockwise: westward flow on its southern flank
+    j, i, _ = g.nearest(-150, 71)
+    assert float(geo.u.isel(y=int(j), x=int(i))) < 0
+    # regular-grid version (altimetry ADT)
+    alt = xr.open_dataset(d / "alt.nc").rename(latitude="lat", longitude="lon")
+    ga = pp.geostrophic_from_adt(alt.adt.isel(time=0))
+    ok = np.isfinite(ga.u.values) & np.isfinite(alt.ugos.isel(time=0).values) & (np.abs(alt.lat.values)[:, None] > 10)
+    assert np.corrcoef(ga.u.values[ok], alt.ugos.isel(time=0).values[ok])[0, 1] > 0.85
+
+
+def test_vector_stats_and_ke(tri_currents):
+    d, _ = tri_currents
+    alt = pp.open_altimetry(d / "alt.nc")
+    assert set(["u", "v", "speed", "direction", "adt", "sla"]) <= set(alt.data_vars)
+    s = pp.vector_stats(alt, alt)
+    assert np.isclose(float(s.vcorr), 1) and abs(float(s.veering)) < 1e-6 and float(s.rmsvd) < 1e-9
+    a = np.deg2rad(30)                                               # model = obs rotated by +30 deg
+    rot = alt.copy()
+    rot["u"] = alt.u * np.cos(a) - alt.v * np.sin(a)
+    rot["v"] = alt.u * np.sin(a) + alt.v * np.cos(a)
+    s = pp.vector_stats(rot, alt)
+    assert np.isclose(float(s.vcorr), 1, atol=1e-6) and np.isclose(float(s.veering), 30, atol=1e-4)
+    s = pp.vector_stats(alt * 2, alt)
+    assert np.isclose(float(s.speed_ratio), 2) and np.isclose(float(s.ke_ratio), 4)
+    ke = pp.kinetic_energy(alt)
+    assert float(ke.EKE.mean()) > 0
+    const = alt.isel(time=[0, 0, 0]).assign_coords(time=alt.time[:3])
+    assert float(np.abs(pp.kinetic_energy(const).EKE).max()) < 1e-12
+    per_t = pp.vector_stats(alt, alt, dims=("lat", "lon"))
+    assert per_t.vcorr.dims == ("time",)
+
+
+def test_regrid_and_plot_currents(tri_currents):
+    import matplotlib.pyplot as plt
+    pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")
+    d, g = tri_currents
+    U = pp.open_nemo(d / "run_grid_U.nc", grid=g)
+    V = pp.open_nemo(d / "run_grid_V.nc", grid=g)
+    cur = pp.geo_currents(U.vozocrtx.isel(depth=0), V.vomecrty.isel(depth=0), g)
+    alt = pp.open_altimetry(d / "alt.nc")
+    co = pp.regrid_vectors(cur, g, alt)
+    assert co.u.dims == ("time", "lat", "lon") and co.u.shape == alt.u.shape
+    assert pp.vector_stats(co.mean("time"), alt.mean("time")).vcorr > 0.7
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+    pp.plot_currents(cur.isel(time=0), ax=axes[0], key=0.1)
+    pp.plot_currents(alt.isel(time=0), ax=axes[1], background="adt", cmap="RdBu_r", vmin=-1, vmax=1)
+    f, a, q = pp.plot_currents(cur.isel(time=0), ax=axes[2], polar="north", lat_limit=60)
+    assert f is fig and type(a.projection).__name__ == "NorthPolarStereo"
+    plt.close("all")
+
+
+# ------------------------------------------------------ observations download / readers
+import threading
+import zipfile
+import gzip as _gzip
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+
+
+class _RangeHandler(SimpleHTTPRequestHandler):
+    """Static server with Range support (for resume tests), quiet."""
+    def log_message(self, *a):
+        pass
+
+    def send_head(self):
+        rng = self.headers.get("Range")
+        path = self.translate_path(self.path)
+        if rng and os.path.isfile(path):
+            start = int(rng.split("=")[1].split("-")[0])
+            size = os.path.getsize(path)
+            if start >= size:
+                self.send_error(416)
+                return None
+            f = open(path, "rb")
+            f.seek(start)
+            self.send_response(206)
+            self.send_header("Content-Length", str(size - start))
+            self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
+            self.end_headers()
+            return f
+        return super().send_head()
+
+
+@pytest.fixture(scope="module")
+def http_root(tmp_path_factory):
+    root = tmp_path_factory.mktemp("www")
+    woa = synthetic.make_woa("n")
+    woa.to_netcdf(root / "woa23_all_n00_01.nc")
+    soc = root / "socat"
+    soc.mkdir()
+    synthetic.make_socat_like("yearly").to_netcdf(soc / "SOCATv2026_tracks_gridded_yearly.nc")
+    with zipfile.ZipFile(root / "socat_yearly.zip", "w") as z:                 # SOCAT-like zipped product
+        z.write(soc / "SOCATv2026_tracks_gridded_yearly.nc", "SOCATv2026_tracks_gridded_yearly.nc")
+    synthetic.make_glodap_like(prefix="G3").to_netcdf(root / "GLODAPv3_Merged_Master_File.nc")
+    with open(root / "GLODAPv3_Merged_Master_File.nc", "rb") as fi, _gzip.open(root / "glodap.nc.gz", "wb") as fo:
+        fo.write(fi.read())
+    (root / "landing.html").write_text("<!DOCTYPE html><html><body>Please log in</body></html>")
+    handler = lambda *a, **k: _RangeHandler(*a, directory=str(root), **k)   # noqa: E731
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    yield root, f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+def test_catalog_urls():
+    src = pp.observation_catalog(woa_variables=("t", "n"), woa_periods=("annual", "monthly"), socat=("yearly",),
+                                 glodap=True, glodap_mapped=True)
+    names = {s.name: s for s in src}
+    t = names["woa23_t00_01"]
+    assert t.url == ("https://www.ncei.noaa.gov/data/oceans/woa/WOA23/DATA/temperature/netcdf/decav/1.00/"
+                     "woa23_decav_t00_01.nc")
+    assert names["woa23_n12_01"].url.endswith("/nitrate/netcdf/all/1.00/woa23_all_n12_01.nc")
+    assert len([s for s in src if s.group == "WOA23"]) == 2 * 13
+    assert names["socat_v2026_yearly"].url == "https://socat.info/gridded_yearly_nc_ncei_v26"
+    assert names["glodap_v3_merged"].url.endswith("/0315582/GLODAPv3_Merged_Master_File.nc")
+    assert "GLODAPv2_2016b_MappedClimatologies.nc?TCO2,TAlk" in names["glodap_v2_2016b_mapped"].url
+    q = pp.woa23_sources(("o",), ("seasonal",), "0.25")
+    assert [s.url.rsplit("/", 1)[1] for s in q] == [f"woa23_all_o{p}_04.nc" for p in (13, 14, 15, 16)]
+
+
+def test_download_observations(http_root, tmp_path):
+    root, base = http_root
+    src = [pp.ObsSource("woa_n", f"{base}/woa23_all_n00_01.nc", "woa23/woa23_all_n00_01.nc", "WOA23"),
+           pp.ObsSource("socat", f"{base}/socat_yearly.zip", "socat/SOCATv2026_tracks_gridded_yearly.nc", "SOCAT"),
+           pp.ObsSource("glodap", f"{base}/glodap.nc.gz", "glodap/GLODAPv3_Merged_Master_File.nc", "GLODAP"),
+           pp.ObsSource("broken", f"{base}/landing.html", "x/broken.nc"),
+           pp.ObsSource("missing", f"{base}/nope.nc", "x/missing.nc")]
+    out = tmp_path / "obs"
+    r = pp.download_observations(out, sources=src, verbose=False)
+    assert set(r["_failed"]) == {"broken", "missing"}
+    assert "web page" in r["_failed"]["broken"] and "404" in r["_failed"]["missing"]
+    woa = pp.open_woa(r["woa_n"], "n")
+    assert woa.dims == ("depth", "lat", "lon")
+    soc = pp.open_socat(r["socat"])                                   # unzipped and renamed
+    assert {"lat", "lon", "time"} <= set(soc.dims) and float(soc.lon.min()) < 0 and "fco2" in soc
+    gl = pp.open_glodap(r["glodap"], variables=("nitrate", "oxygen", "tco2"))   # gunzipped
+    assert gl.attrs["glodap_prefix"] == "G3" and gl.nitrate.dims == ("sample",)
+    man = json.load(open(r["_manifest"]))
+    assert len(man["woa_n"]["sha256"][0]) == 64 and "broken" in man["_failed"]
+    # second call: nothing downloaded again (mtime unchanged)
+    m0 = os.path.getmtime(r["woa_n"])
+    r2 = pp.download_observations(out, sources=src[:3], verbose=False)
+    assert os.path.getmtime(r2["woa_n"]) == m0 and not r2["_failed"]
+    assert "_failed" not in json.load(open(r2["_manifest"]))
+    dr = pp.download_observations(tmp_path / "dry", sources=src[:1], dry_run=True, verbose=False)
+    assert not os.path.exists(dr["woa_n"])
+
+
+def test_download_resume(http_root, tmp_path):
+    root, base = http_root
+    full = (root / "woa23_all_n00_01.nc").read_bytes()
+    dest = tmp_path / "w.nc"
+    (tmp_path / "w.nc.part").write_bytes(full[: len(full) // 3])      # interrupted transfer
+    pp.download_file(f"{base}/woa23_all_n00_01.nc", str(dest), progress=False)
+    assert dest.read_bytes() == full and not (tmp_path / "w.nc.part").exists()
+
+
+def test_glodap_reader_and_model_sampling(http_root, files, grid, ds):
+    root, _ = http_root
+    gl = pp.open_glodap(root / "GLODAPv3_Merged_Master_File.nc", variables=("nitrate", "tco2"))
+    raw = xr.open_dataset(root / "GLODAPv3_Merged_Master_File.nc")
+    good = (raw.G3nitratef.values == 2) & (raw.G3nitrate.values > -900)
+    assert np.isfinite(gl.nitrate.values).sum() == good.sum()
+    gl2 = pp.open_glodap(root / "GLODAPv3_Merged_Master_File.nc", variables=("nitrate",), secondary_qc=True)
+    assert np.isfinite(gl2.nitrate).sum() < np.isfinite(gl.nitrate).sum()
+    assert gl.time.dtype.kind == "M"
+    g2 = synthetic.make_glodap_like(n=500, prefix="G2")                  # GLODAPv2 naming works too
+    p = os.path.join(os.path.dirname(files["mesh"]), "g2.nc")
+    g2.to_netcdf(p)
+    assert pp.open_glodap(p).attrs["glodap_prefix"] == "G2"
+    grd = pp.glodap_to_grid(gl, "nitrate", dlon=5, dlat=5)
+    assert grd.dims == ("depth", "lat", "lon") and int(grd["count"].sum()) == int(np.isfinite(gl.nitrate).sum())
+    # model at bottle positions (monthly climatology in umol/kg)
+    clim = pp.climatology(pp.to_obs_units(ds.NO3, "NO3"))
+    m = pp.sample_model_at(clim, grid, gl.lon, gl.lat, gl.depth, time=gl.time)
+    ok = np.isfinite(m.values) & np.isfinite(gl.nitrate.values)
+    assert ok.sum() > 1000
+    assert np.corrcoef(m.values[ok], gl.nitrate.values[ok])[0, 1] > 0.9
+    st = pp.taylor_stats(m.where(ok), gl.nitrate.where(ok), weights=None, dims=("sample",))
+    assert float(st.corr) > 0.9
+
+
+def test_carbon_formulas():
+    assert np.isclose(pp.schmidt_co2(20.0), 668.3, atol=0.2)            # Wanninkhof (2014)
+    assert np.isclose(pp.k0_weiss(20.0, 35.0), 0.0324, atol=2e-4)        # Weiss (1974)
+    r = pp.fco2_from_pco2(1.0, 20.0)
+    assert 0.995 < r < 0.998 and np.isclose(pp.pco2_from_fco2(r, 20.0), 1.0)
+    f = pp.co2_flux(400.0, 380.0, 20.0, 35.0, 7.0)
+    assert 2e-8 < f < 2.5e-8                                            # ~0.7 mol m-2 yr-1, outgassing > 0
+    assert np.isclose(pp.co2_flux(400.0, 380.0, 20.0, 35.0, 7.0, sign="uptake"), -f)
+    assert pp.co2_flux(360.0, 380.0, 10.0, 35.0, 10.0) < 0
+    sst = xr.DataArray([0.0, 15.0, 28.0], dims="x")
+    fx = pp.co2_flux(sst * 0 + 390, 400.0, sst, 35.0, 8.0)
+    assert fx.attrs["units"] == "mol m-2 s-1" and (fx < 0).all()
+
+
+def test_cmems_wrappers(monkeypatch, tmp_path):
+    import copernicusmarine
+    calls = {}
+
+    class R:
+        file_path = tmp_path / "out.nc"
+
+    def fake_subset(**kw):
+        calls.update(kw)
+        return R()
+    monkeypatch.setattr(copernicusmarine, "subset", fake_subset)
+    p = pp.cmems_subset(pp.cmems.ALTIMETRY_MONTHLY, variables=["ugos", "vgos"], start_datetime="2000-01-01",
+                        end_datetime="2000-12-31", bbox=(-80, 0, 20, 60), output_directory=str(tmp_path))
+    assert p == str(tmp_path / "out.nc")
+    assert calls["dataset_id"] == "cmems_obs-sl_glo_phy-ssh_my_allsat-l4-duacs-0.125deg_P1M-m"
+    assert calls["minimum_longitude"] == -80 and calls["maximum_latitude"] == 60 and calls["skip_existing"]
+    # through download_observations
+    r = pp.download_observations(tmp_path / "o", sources=[], cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST], verbose=False)
+    assert r["cmems_altimetry_monthly"] == str(tmp_path / "out.nc") and calls["variables"][0] == "adt"
+
+
+# ------------------------------------------------------------------------- sea ice
+@pytest.fixture(scope="module")
+def nsidc_dir(tmp_path_factory):
+    d = tmp_path_factory.mktemp("nsidc")
+    synthetic.make_nsidc_like(str(d))
+    return d
+
+
+def test_nsidc_readers(nsidc_dir):
+    daily = pp.open_nsidc_daily(nsidc_dir / "N_seaice_extent_daily_v4.0.csv")
+    assert daily.time.values[0] == np.datetime64("1978-10-26")
+    early = daily.sel(time=slice("1980-01-01", "1980-01-10"))
+    assert early.sizes["time"] == 5                                       # every other day before Aug 1987
+    assert daily.sel(time=slice("1987-12-03", "1988-01-13")).sizes["time"] == 0
+    mon = pp.open_nsidc_monthly(sorted(nsidc_dir.glob("S_*_extent_v4.0.csv")))
+    assert set(mon.data_vars) == {"extent", "area"} and np.isnan(mon.extent.sel(time="1987-12")).all()
+    obs = pp.load_nsidc(str(nsidc_dir))
+    assert obs.extent.dims == ("hemisphere", "time") and "extent_daily" in obs
+    sep = obs.extent.sel(hemisphere="north", time=obs.time.dt.month == 9)
+    assert float(sep.sel(time=slice("1979", "1988")).mean()) > float(sep.sel(time=slice("2010", "2019")).mean())
+
+
+def test_sea_ice_area_extent_definitions(grid):
+    lat = grid.lat
+    conc = xr.where(lat > 70, 0.5, 0.0) + xr.where(lat < -65, 0.1, 0.0)          # south: below 15 %
+    conc = conc.expand_dims(time=pd.date_range("2000-01-15", periods=2, freq="MS"))
+    r = pp.sea_ice_area_extent(conc, grid)
+    cell = (grid.area * grid.mask2d)
+    north = float(cell.where(lat > 70).sum()) / 1e12
+    assert np.isclose(float(r.extent.sel(hemisphere="north")[0]), north)
+    assert np.isclose(float(r.area.sel(hemisphere="north")[0]), 0.5 * north)
+    assert float(r.extent.sel(hemisphere="south")[0]) == 0                       # 10 % < 15 % threshold
+    assert float(r.area.sel(hemisphere="south")[0]) == 0                         # NSIDC convention
+    r0 = pp.sea_ice_area_extent(conc, grid, area_threshold=0)
+    assert float(r0.area.sel(hemisphere="south")[0]) > 0                         # plain sum
+    assert (r.area <= r.extent + 1e-12).all()
+    assert np.allclose(pp.sea_ice_area_extent(conc * 100, grid).area, r.area)  # percent detected
+    rm = pp.RegionMask(xr.where(lat > 75, 1, xr.where(lat > 60, 2, 0)), {1: "high", 2: "mid"}, "bands")
+    rr = pp.sea_ice_area_extent(conc, grid, regions=rm)
+    assert rr.extent.dims == ("region", "time") and float(rr.extent.sel(region="high")[0]) > 0
+
+
+def test_sea_ice_compare_and_plots(nsidc_dir, files, grid):
+    import matplotlib.pyplot as plt
+    pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")
+    mesh = xr.open_dataset(files["mesh"])
+    p = os.path.join(os.path.dirname(files["mesh"]), "icemod.nc")
+    synthetic.make_icemod(mesh, nyears=4, start="1998-01-01").to_netcdf(p)
+    ice = pp.open_nemo(p, grid=grid)
+    assert pp.seaice.find_concentration(ice) == "siconc"
+    mod = pp.sea_ice_area_extent(ice.siconc, grid)
+    obs = pp.load_nsidc(str(nsidc_dir))
+    c = pp.compare_sea_ice(mod, obs, "extent")
+    assert c.attrs["period"] == "1998-01 to 2001-12" and int(c.n_months.sel(hemisphere="north")) == 48
+    assert int(c.month_max_obs.sel(hemisphere="north")) == 3 and int(c.month_min_obs.sel(hemisphere="north")) == 9
+    assert float(c.corr.sel(hemisphere="north")) > 0.9
+    assert np.isclose(float(c.bias.sel(hemisphere="north")),
+                      float(c.mean_model.sel(hemisphere="north") - c.mean_obs.sel(hemisphere="north")))
+    assert "trend_model" in c
+    # identical series: perfect scores
+    same = obs[["extent"]].sel(time=slice("1990", "1999"))
+    c2 = pp.compare_sea_ice(same, obs, "extent")
+    assert np.allclose(c2.bias, 0) and np.allclose(c2.corr, 1)
+    fig, axes = pp.plot_sea_ice({"run": mod}, obs)
+    assert axes.shape == (4, 3)
+    fig2, ax2 = plt.subplots(2, 3)
+    f, a = pp.plot_sea_ice(mod, None, variables=("extent",), axes=ax2)
+    assert f is fig2
+    f, a = pp.plot_sea_ice_edge(ice.siconc.isel(time=2), grid, "north")
+    assert type(a.projection).__name__ == "NorthPolarStereo"
+    plt.close("all")
+
+
+def test_nsidc_catalog():
+    src = {s.name: s for s in pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=True)}
+    assert src["nsidc_north_daily"].url == \
+        "https://noaadata.apps.nsidc.org/NOAA/G02135/north/daily/data/N_seaice_extent_daily_v4.0.csv"
+    assert src["nsidc_south_daily"].url.endswith("/south/daily/data/S_seaice_extent_daily_v4.0.csv")
+    assert src["nsidc_south_09"].url.endswith("/south/monthly/data/S_09_extent_v4.0.csv")
+    assert not src["nsidc_north_01"].expect_netcdf and len(src) == 26
+
+
+def test_download_nsidc_csv(http_root, nsidc_dir, tmp_path):
+    root, base = http_root
+    import shutil
+    shutil.copy(nsidc_dir / "N_seaice_extent_daily_v4.0.csv", root / "N_seaice_extent_daily_v4.0.csv")
+    src = [s for s in pp.nsidc_sources(hemispheres=("north",), monthly=False)]
+    src[0].url = f"{base}/N_seaice_extent_daily_v4.0.csv"
+    r = pp.download_observations(tmp_path / "o", sources=src, verbose=False)
+    assert not r["_failed"]
+    assert pp.open_nsidc_daily(r["nsidc_north_daily"]).sizes["time"] > 10000

@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# data written by the demo / notebook / downloads (not versioned)
+demo_data/
+examples/demo_data/
+obs_data/
+examples/obs_data/
+figures/
+*.nc
+*.nc4
+*.geojson
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg

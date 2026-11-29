@@ -1,0 +1,725 @@
+"""
+Synthetic ORCA2-like files for testing and demonstration.
+
+The fake grid mimics the features that matter for post-processing: 2-D
+curvilinear lon/lat (distorted in the north), longitudes starting at ~78E
+and wrapping through the dateline, two periodic halo columns, z-levels with
+increasing thickness, a land/sea mask with continents and bathymetry.
+Fields are analytic, so results can be checked.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+
+from .grid import wrap_lon
+from .regrid import WOA_DEPTHS
+
+
+def _levels(nz=31, hmax=5000.0):
+    k = np.arange(nz + 1)
+    zw = 10.0 * k + (hmax - 10.0 * nz) * (k / nz) ** 3
+    zt = 0.5 * (zw[1:] + zw[:-1])
+    return zt, zw[:-1], np.diff(zw)
+
+
+def _land(lon, lat):
+    lon = wrap_lon(lon)
+    americas = (lon > -110 + 25 * np.clip(lat / 60, -1, 1)) & (lon < -45 - 25 * np.clip(-lat / 55, 0, 1) - 20 * np.clip(lat / 60, 0, 1)) \
+        & (lat > -55) & (lat < 72)
+    africa_eu = (lon > -15 + 25 * np.clip(-lat / 35, 0, 1)) & (lon < 45 + 100 * np.clip((lat - 10) / 40, 0, 1)) \
+        & (lat > -35) & (lat < 75)
+    australia = (lon > 115) & (lon < 152) & (lat > -38) & (lat < -12)
+    antarctica = lat < -70
+    return americas | africa_eu | australia | antarctica
+
+
+def _bathy(lon, lat):
+    lon = wrap_lon(lon)
+    h = 4500 + 600 * np.sin(np.deg2rad(3 * lon)) * np.cos(np.deg2rad(2 * lat))
+    h -= 2300 * np.exp(-((lon + 30 - 10 * np.sin(np.deg2rad(lat))) / 8) ** 2)   # mid-Atlantic ridge
+    return np.clip(h, 200, 5000)
+
+
+def analytic_no3(lon, lat, z, month=6.5):
+    """NO3 in umol/L: depleted at the surface of the tropics, with a seasonal
+    cycle at high latitudes and a nutricline."""
+    lat_r = np.deg2rad(lat)
+    season = np.cos(2 * np.pi * (month - 2) / 12) * np.sign(lat)
+    surf = 25 * (np.abs(np.sin(lat_r)) ** 2) * (1 + 0.3 * season)
+    deep = 35 + 5 * np.cos(np.deg2rad(wrap_lon(lon)))
+    return surf * np.exp(-z / 150) + deep * (1 - np.exp(-z / 400))
+
+
+def analytic_o2(lon, lat, z):
+    """O2 in umol/L with a tropical oxygen-minimum zone near 400 m."""
+    sat = 210 + 120 * np.abs(np.sin(np.deg2rad(lat)))
+    omz = 170 * np.exp(-((z - 400) / 250) ** 2) * np.exp(-(lat / 15) ** 2)
+    return sat - omz - 30 * (1 - np.exp(-z / 1000))
+
+
+def analytic_pt(lon, lat, z, month=6.5):
+    """Potential temperature (°C): warm tropical surface, thermocline, cold deep water."""
+    season = 2 * np.cos(2 * np.pi * (month - 2) / 12) * np.sign(lat) * np.abs(np.sin(np.deg2rad(lat)))
+    ts = -1.0 + 29 * np.cos(np.deg2rad(lat)) ** 2 + season * np.exp(-z / 50)
+    deep = 1.5 + 1.0 * np.exp(-z / 2000)
+    return np.maximum(deep + (ts - deep) * np.exp(-z / 500), -1.9)
+
+
+def analytic_sp(lon, lat, z):
+    """Practical salinity: salty subtropics, fresh high latitudes, an
+    intermediate-water salinity minimum near 800 m, 34.7 at depth."""
+    lat_r = np.deg2rad(lat)
+    surf = 34.2 + 2.2 * np.exp(-((np.abs(lat) - 25) / 12) ** 2) - 0.6 * np.exp(-(lat / 6) ** 2) \
+        + 0.4 * (wrap_lon(lon) > -80) * (wrap_lon(lon) < 20) * (np.abs(lat) < 45)
+    aaiw = -0.35 * np.exp(-((z - 800) / 300) ** 2) * (np.cos(lat_r) ** 2)
+    return 34.7 + (surf - 34.7) * np.exp(-z / 300) + aaiw
+
+
+def make_meshmask(nx=182, ny=149, nz=31):
+    """Return an ORCA2-like mesh mask Dataset with NEMO variable names."""
+    i = np.arange(nx)
+    j = np.arange(ny)
+    dlon = 360.0 / (nx - 2)
+    lon1 = 80.0 + (i - 1) * dlon
+    s = np.linspace(-1, 1, ny)
+    lat1 = 6 + 82 * np.sinh(1.4 * s) / np.sinh(1.4)  # finer near the equator
+    LON, LAT = np.meshgrid(lon1, lat1)
+    north = np.clip((LAT - 40) / 50, 0, None) ** 2   # curvilinear distortion in the north
+    glamt = wrap_lon(LON + 8 * north * np.sin(np.deg2rad(LON)))
+    gphit = np.minimum(LAT - 4 * north * np.cos(np.deg2rad(LON)), 89.5)
+    glamf = wrap_lon(glamt + dlon / 2)
+    gphif = gphit + np.gradient(gphit, axis=0) / 2
+    # metrics from finite differences on the sphere
+    R = 6371e3
+    dy = np.abs(np.gradient(gphit, axis=0)) * np.pi / 180 * R
+    dx = np.abs(np.gradient(np.unwrap(np.deg2rad(glamt), axis=1), axis=1)) * R * np.cos(np.deg2rad(gphit))
+    zt, zw, e3 = _levels(nz)
+    land = _land(glamt, gphit)
+    H = np.where(land, 0, _bathy(glamt, gphit))
+    tmask = (zt[:, None, None] < H[None]).astype("i1")
+    tmask[:, -1, :] = 0                      # closed northern row as in ORCA
+    mbathy = tmask.sum(0)
+    e3t = np.broadcast_to(e3[:, None, None], tmask.shape).copy()
+    gdept = np.broadcast_to(zt[:, None, None], tmask.shape).copy()
+    gdepw = np.broadcast_to(zw[:, None, None], tmask.shape).copy()
+    dims2, dims3 = ("t", "y", "x"), ("t", "z", "y", "x")
+    return xr.Dataset({
+        "glamt": (dims2, glamt[None]), "gphit": (dims2, gphit[None]),
+        "glamf": (dims2, glamf[None]), "gphif": (dims2, gphif[None]),
+        "e1t": (dims2, dx[None]), "e2t": (dims2, dy[None]),
+        "e3t_0": (dims3, e3t[None]), "gdept_0": (dims3, gdept[None]), "gdepw_0": (dims3, gdepw[None]),
+        "gdept_1d": (("t", "z"), zt[None]), "gdepw_1d": (("t", "z"), zw[None]), "e3t_1d": (("t", "z"), e3[None]),
+        "tmask": (dims3, tmask[None]), "mbathy": (dims2, mbathy[None].astype("i2")),
+        "nav_lon": (("y", "x"), glamt.astype("f4")), "nav_lat": (("y", "x"), gphit.astype("f4")),
+    })
+
+
+def make_ptrc(mesh, nyears=2, start="2000-01-01"):
+    """Monthly ptrc_T-like Dataset (NO3, O2 in mol/L; CHL in mg/m3) on the
+    mesh, with XIOS dimension names (time_counter, deptht, y, x)."""
+    lon, lat = mesh.glamt[0].values, mesh.gphit[0].values
+    z = mesh.gdept_1d[0].values
+    tmask = mesh.tmask[0].values.astype(bool)
+    times = pd.date_range(start, periods=12 * nyears, freq="MS") + pd.Timedelta(days=14)
+    rng = np.random.default_rng(0)
+    no3 = np.empty((len(times),) + tmask.shape, "f4")
+    o2 = np.empty_like(no3)
+    for t, ti in enumerate(times):
+        m = ti.month + 0.5
+        no3[t] = analytic_no3(lon[None], lat[None], z[:, None, None], m) * (1 + 0.02 * rng.standard_normal(tmask.shape))
+        o2[t] = analytic_o2(lon[None], lat[None], z[:, None, None]) + 5 * np.cos(2 * np.pi * (m - 3) / 12) * np.exp(-z[:, None, None] / 100)
+    chl = 0.05 + 0.6 * np.clip(no3[:, :1], 0, None) / 25 * np.exp(-((z[None, :, None, None] - 40) / 50) ** 2)
+    chl = np.broadcast_to(chl, no3.shape) if chl.shape[1] == 1 else chl
+    no3, o2, chl = [np.where(tmask[None], a, 0.0).astype("f4") for a in (no3, o2, chl)]  # NEMO writes 0 on land
+    d4 = ("time_counter", "deptht", "y", "x")
+    ds = xr.Dataset(
+        {"NO3": (d4, no3 * 1e-6, {"long_name": "Nitrate Concentration", "units": "mol/L"}),
+         "O2": (d4, o2 * 1e-6, {"long_name": "Dissolved Oxygen Concentration", "units": "mol/L"}),
+         "CHL": (d4, chl, {"long_name": "Total chlorophyll", "units": "mg/m3"})},
+        coords={"time_counter": ("time_counter", times), "deptht": ("deptht", z, {"units": "m"}),
+                "nav_lon": (("y", "x"), lon.astype("f4")), "nav_lat": (("y", "x"), lat.astype("f4"))},
+    )
+    ds["time_centered"] = ds["time_counter"]
+    return ds.set_coords("time_centered")
+
+
+def make_gridT(mesh, nyears=2, start="2000-01-01", noise=0.05):
+    """Monthly grid_T-like Dataset with potential temperature ``votemper``
+    and practical salinity ``vosaline`` (classic NEMO EOS-80 outputs)."""
+    lon, lat = mesh.glamt[0].values, mesh.gphit[0].values
+    z = mesh.gdept_1d[0].values
+    tmask = mesh.tmask[0].values.astype(bool)
+    times = pd.date_range(start, periods=12 * nyears, freq="MS") + pd.Timedelta(days=14)
+    rng = np.random.default_rng(2)
+    pt = np.stack([analytic_pt(lon[None], lat[None], z[:, None, None], t.month + 0.5) for t in times])
+    sp = np.broadcast_to(analytic_sp(lon[None], lat[None], z[:, None, None]), pt.shape)
+    pt = pt + noise * rng.standard_normal(pt.shape)
+    sp = sp + noise / 5 * rng.standard_normal(pt.shape)
+    pt, sp = [np.where(tmask[None], a, 0.0).astype("f4") for a in (pt, sp)]
+    d4 = ("time_counter", "deptht", "y", "x")
+    return xr.Dataset(
+        {"votemper": (d4, pt, {"standard_name": "sea_water_potential_temperature", "units": "degC"}),
+         "vosaline": (d4, sp, {"standard_name": "sea_water_practical_salinity", "units": "1e-3"})},
+        coords={"time_counter": ("time_counter", times), "deptht": ("deptht", z, {"units": "m"}),
+                "nav_lon": (("y", "x"), lon.astype("f4")), "nav_lat": (("y", "x"), lat.astype("f4"))})
+
+
+def _woa_field(var, LON, LAT, Z, month, bias, rng):
+    """One month (or the annual mean with month=None) of a synthetic WOA variable."""
+    months = range(1, 13) if month is None else [month]
+    if var == "n":
+        f = np.mean([analytic_no3(LON, LAT, Z, m + 0.5) for m in months], axis=0) / 1.025
+        return f + bias + rng.standard_normal(f.shape)
+    if var == "o":
+        seas = np.mean([5 * np.cos(2 * np.pi * (m + 0.5 - 3) / 12) for m in months]) * np.exp(-Z / 100)
+        f = analytic_o2(LON, LAT, Z) + seas
+        return f / 1.025 + bias + rng.standard_normal(np.broadcast_shapes(f.shape, LON.shape))
+    if var in ("t", "s"):
+        import gsw
+        pt = np.mean([analytic_pt(LON, LAT, Z, m + 0.5) for m in months], axis=0) + 0.3 * bias
+        sp = analytic_sp(LON, LAT, Z) + 0.03 * bias
+        if var == "s":
+            return sp + 0.02 * rng.standard_normal(sp.shape)
+        p = gsw.p_from_z(-Z, LAT)
+        sa = gsw.SA_from_SP(sp, p, LON, LAT)               # WOA temperature is in situ
+        return gsw.t_from_CT(sa, gsw.CT_from_pt(sa, pt), p) + 0.1 * rng.standard_normal(pt.shape)
+    raise ValueError(var)
+
+
+def make_woa(var="n", dlon=1.0, dlat=1.0, bias=2.0, seed=1, monthly=False, seamask=None, depths=None):
+    """WOA-like climatology on a regular grid and the WOA levels.
+
+    ``monthly=True`` gives the 12 monthly fields (like the WOA ``*01``-``*12``
+    files concatenated, ``time`` = 0.5..11.5 months); otherwise the annual
+    mean. ``seamask`` (regular DataArray, 1 = ocean) gives real coastlines.
+    """
+    lon = np.arange(-180 + dlon / 2, 180, dlon)
+    lat = np.arange(-90 + dlat / 2, 90, dlat)
+    LON, LAT = np.meshgrid(lon, lat)
+    z = WOA_DEPTHS if depths is None else np.asarray(depths, float)
+    Z = z[:, None, None]
+    months = list(range(1, 13)) if monthly else [None]
+    # same noise pattern every month (WOA monthly fields share their spatial structure)
+    f = np.stack([_woa_field(var, LON[None], LAT[None], Z, m, bias, np.random.default_rng(seed)) for m in months])
+    if seamask is not None:
+        surf = _sample_regular_mask(seamask.fillna(0), LON, LAT) > 0.5
+        H = np.where(surf, _bathy(LON, LAT), 0.0)
+    else:
+        surf = ~_land(LON, LAT)
+        H = _bathy(LON, LAT)
+    ocean = surf[None] & (Z < H[None])
+    f = np.where(ocean[None], f, np.nan).astype("f4")
+    tvals = np.arange(12) + 0.5 if monthly else [6.0]
+    da = xr.DataArray(f, dims=("time", "depth", "lat", "lon"),
+                      coords={"time": ("time", tvals, {"units": "months since 1955-01-01 00:00:00"}),
+                              "depth": z, "lat": lat, "lon": lon},
+                      attrs={"units": {"t": "degrees_celsius", "s": "1"}.get(var, "micromoles_per_kilogram"),
+                             "standard_name": {"t": "sea_water_temperature", "s": "sea_water_salinity"}.get(var, ""),
+                             "long_name": {"n": "Objectively analyzed mean fields for moles_concentration_of_nitrate",
+                                           "o": "Objectively analyzed mean fields for dissolved oxygen",
+                                           "t": "Objectively analyzed mean fields for sea_water_temperature",
+                                           "s": "Objectively analyzed mean fields for salinity"}[var]})
+    return xr.Dataset({f"{var}_an": da})
+
+
+def write_demo_files(directory=".", seamask=None, tripolar=None, monthly_obs=True, nyears=2, currents=True):
+    """Write a synthetic case study: mesh_mask.nc, ORCA2_1m_ptrc_T.nc,
+    ORCA2_1m_grid_T.nc, WOA-like annual ``woa_[n,o,t,s]00.nc`` and (with
+    ``monthly_obs``) monthly ``woa_[n,o,t,s]_monthly.nc`` climatologies; with
+    ``currents``: grid_U / grid_V velocities, the sea-surface height and a
+    CMEMS-like monthly altimetry file.
+
+    With a ``seamask`` (e.g. the RECCAP2 ``seamask``, 1 = ocean) the grid is
+    a tripolar ORCA-like grid with real coastlines (``tripolar`` default
+    True); otherwise the simple curvilinear grid with analytic continents.
+    """
+    import os
+    os.makedirs(directory, exist_ok=True)
+    tripolar = (seamask is not None) if tripolar is None else tripolar
+    mesh = make_tripolar_meshmask(seamask=seamask) if tripolar else make_meshmask()
+    names = dict(mesh="mesh_mask.nc", ptrc="ORCA2_1m_ptrc_T.nc", gridT="ORCA2_1m_grid_T.nc", woa_n="woa_n00.nc",
+                 woa_o="woa_o00.nc", woa_t="woa_t00.nc", woa_s="woa_s00.nc")
+    if monthly_obs:
+        names.update({f"woa_{v}_monthly": f"woa_{v}_monthly.nc" for v in "nots"})
+    if currents:
+        names.update(gridU="ORCA2_1m_grid_U.nc", gridV="ORCA2_1m_grid_V.nc", ssh="ORCA2_1m_SSH.nc",
+                     altimetry="cmems_like_altimetry_monthly.nc")
+    p = {k: os.path.join(directory, v) for k, v in names.items()}
+    mesh.to_netcdf(p["mesh"])
+    make_ptrc(mesh, nyears=nyears).to_netcdf(p["ptrc"])
+    make_gridT(mesh, nyears=nyears).to_netcdf(p["gridT"])
+    for v, bias in (("n", 2.0), ("o", -5.0), ("t", 1.0), ("s", 1.0)):
+        make_woa(v, bias=bias, seamask=seamask).to_netcdf(p[f"woa_{v}"])
+        if monthly_obs:
+            make_woa(v, bias=bias, seamask=seamask, monthly=True).to_netcdf(p[f"woa_{v}_monthly"])
+    if currents:
+        gu, gv, ssh = make_currents(mesh, nyears=nyears)
+        gu.to_netcdf(p["gridU"])
+        gv.to_netcdf(p["gridV"])
+        ssh.to_netcdf(p["ssh"])
+        make_altimetry(nyears=nyears, seamask=seamask).to_netcdf(p["altimetry"])
+    return p
+
+
+def make_fake_meow_ppow(path):
+    """Tiny GeoJSON mimicking the UNEP-WCMC WCMC036 MEOW/PPOW layer (same
+    attribute names: TYPE, REALM, BIOME, PROVINC, ECOREGION), for tests and
+    offline demos. NOT the real dataset: use
+    :func:`pypisces.download_meow_ppow` for that."""
+    import json
+    def box(x0, x1, y0, y1):
+        return {"type": "Polygon", "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]}
+    feats = [
+        # pelagic provinces (PPOW): equatorial Pacific crosses the dateline -> multipolygon
+        {"type": "PPOW", "realm": "Indo-Pacific Warm Water", "biome": "Equatorial", "provinc": "Equatorial Pacific",
+         "ecoregion": " ", "geometry": {"type": "MultiPolygon", "coordinates": [box(160, 180, -10, 10)["coordinates"],
+                                                                               box(-180, -90, -10, 10)["coordinates"]]}},
+        {"type": "PPOW", "realm": "Atlantic Warm Water", "biome": "Gyre", "provinc": "North Atlantic Subtropical Gyre",
+         "ecoregion": " ", "geometry": box(-45, -20, 15, 35)},
+        {"type": "PPOW", "realm": "Southern Cold Water", "biome": "Polar", "provinc": "Antarctic",
+         "ecoregion": " ", "geometry": box(-180, 180, -80, -55)},
+        # coastal ecoregion (MEOW): no biome
+        {"type": "MEOW", "realm": "Tropical Atlantic", "biome": " ", "provinc": "Tropical Northwestern Atlantic",
+         "ecoregion": "Bahamian", "geometry": box(-80, -72, 20, 27)},
+    ]
+    fc = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {k.upper(): v for k, v in f.items() if k != "geometry"},
+         "geometry": f["geometry"]} for f in feats]}
+    with open(path, "w") as fh:
+        json.dump(fc, fh)
+    return str(path)
+
+
+# ------------------------------------------------------- tripolar ORCA-like grid
+def _sample_regular_mask(mask, lon, lat):
+    """Value of a regular-grid DataArray (lat, lon) at the cells containing (lon, lat)."""
+    m = mask.sortby("lat")
+    slon, slat = m["lon"].values, m["lat"].values
+    dlon, dlat = np.abs(np.diff(slon)).mean(), np.abs(np.diff(slat)).mean()
+    lon0 = slon.min() - dlon / 2
+    order = np.argsort(wrap_lon(slon, lon0))
+    vals = m.values[:, order]
+    ii = np.clip(np.floor((wrap_lon(lon, lon0) - lon0) / dlon), 0, vals.shape[1] - 1).astype(int)
+    jj = np.clip(np.floor((lat - (slat.min() - dlat / 2)) / dlat), 0, vals.shape[0] - 1).astype(int)
+    return vals[jj, ii]
+
+
+def _haversine(lon1, lat1, lon2, lat2, R=6371e3):
+    l1, p1, l2, p2 = map(np.deg2rad, (lon1, lat1, lon2, lat2))
+    h = np.sin((p2 - p1) / 2) ** 2 + np.cos(p1) * np.cos(p2) * np.sin((l2 - l1) / 2) ** 2
+    return 2 * R * np.arcsin(np.sqrt(np.clip(h, 0, 1)))
+
+
+def tripolar_lonlat(dlon=2.0, phi_c=50.0, lon_pole=-100.0, lat_min=-78.0):
+    """Lon/lat of a tripolar ORCA-like grid (T points, no halo).
+
+    South of ``phi_c``: isotropic Mercator grid (dlat = dlon cos(lat)).
+    North of ``phi_c``: Murray (1996) bipolar cap, built with conformal
+    bipolar coordinates in the north-polar stereographic plane: grid
+    "meridians" converge to two poles on the ``phi_c`` parallel at
+    ``lon_pole`` and ``lon_pole + 180`` (Canada and Siberia by default, on
+    land as in ORCA), grid "parallels" are circles through both poles, and
+    the last row closes on the north fold between them.
+    """
+    nx = int(round(360 / dlon))
+    th = np.deg2rad((np.arange(nx) + 0.5) * dlon)              # angle from the first pole
+    # Mercator part, from phi_c southwards
+    lats, lat = [], phi_c
+    while True:
+        step = dlon * np.cos(np.deg2rad(lat))
+        c = lat - step / 2
+        if c < lat_min:
+            break
+        lats.append(c)
+        lat -= step
+    lats = np.array(lats[::-1])
+    lon_m = wrap_lon(lon_pole + np.rad2deg(th))
+    LONm, LATm = np.meshgrid(lon_m, lats)
+    # bipolar cap
+    a = np.tan(np.deg2rad(90 - phi_c) / 2)
+    nrow = int(round(90 / dlon))
+    sig = np.pi / 2 + (np.arange(nrow) + 0.5) * np.deg2rad(dlon)
+    tau = np.log(np.abs(1 / np.tan(th / 2)))
+    sgn = np.where(th < np.pi, 1.0, -1.0)
+    S, TAU = np.meshgrid(sig, tau, indexing="ij")
+    z = a * 1j / np.tan((S * sgn[None] + 1j * TAU) / 2) * np.exp(1j * np.deg2rad(lon_pole))
+    LATc = 90 - np.rad2deg(2 * np.arctan(np.abs(z)))
+    LONc = wrap_lon(np.rad2deg(np.angle(z)))
+    return np.vstack([LONm, LONc]), np.vstack([LATm, LATc])
+
+
+def make_tripolar_meshmask(seamask=None, dlon=2.0, phi_c=50.0, lon_pole=-100.0, nz=31):
+    """ORCA2-like tripolar mesh mask (NEMO variable names, periodic halo).
+
+    ``seamask``: optional regular-grid DataArray (lat, lon), 1 = ocean (e.g.
+    the ``seamask`` variable of the RECCAP2 region file), giving realistic
+    coastlines; otherwise the analytic continents are used. Cells next to
+    the coast are given shelf depths (~200 m), then a slope (~1500 m).
+    """
+    lon, lat = tripolar_lonlat(dlon, phi_c, lon_pole)
+    lon = np.concatenate([lon[:, -1:], lon, lon[:, :1]], axis=1)       # ORCA halo columns
+    lat = np.concatenate([lat[:, -1:], lat, lat[:, :1]], axis=1)
+    ny, nx = lon.shape
+    # metrics from distances between neighbours
+    e1 = 0.5 * (_haversine(lon[:, :-2], lat[:, :-2], lon[:, 1:-1], lat[:, 1:-1]) +
+                _haversine(lon[:, 1:-1], lat[:, 1:-1], lon[:, 2:], lat[:, 2:]))
+    e1 = np.concatenate([e1[:, -1:], e1, e1[:, :1]], axis=1)
+    d2 = _haversine(lon[:-1], lat[:-1], lon[1:], lat[1:])
+    e2 = np.vstack([d2[:1], 0.5 * (d2[:-1] + d2[1:]), d2[-1:]])
+    if seamask is not None:
+        ocean = _sample_regular_mask(seamask.fillna(0), lon, lat) > 0.5
+    else:
+        ocean = ~_land(lon, lat)
+    ocean[lat < -78] = False
+    # shelf / slope next to the coast (index-space neighbours, periodic in x)
+    land = ~ocean
+
+    def near(n):  # land within n cells (periodic in x, not in y)
+        pad = np.pad(land, ((n, n), (0, 0)), constant_values=False)
+        out = np.zeros_like(land)
+        for dj in range(-n, n + 1):
+            for di in range(-n, n + 1):
+                out |= np.roll(pad, di, 1)[n + dj: n + dj + land.shape[0]]
+        return out
+
+    near1, near2 = near(1), near(2)
+    H = np.where(near1, 200.0, np.where(near2, 1500.0, _bathy(lon, lat)))
+    H = np.where(ocean, H, 0.0)
+    zt, zw, e3 = _levels(nz)
+    tmask = (zt[:, None, None] < H[None]).astype("i1")    # last row is interior ocean (no fold duplicate)
+    shape3 = tmask.shape
+    dims2, dims3 = ("t", "y", "x"), ("t", "z", "y", "x")
+    return xr.Dataset({
+        "glamt": (dims2, lon[None]), "gphit": (dims2, lat[None]),
+        "e1t": (dims2, e1[None]), "e2t": (dims2, e2[None]),
+        "e3t_0": (dims3, np.broadcast_to(e3[:, None, None], shape3)[None].copy()),
+        "gdept_0": (dims3, np.broadcast_to(zt[:, None, None], shape3)[None].copy()),
+        "gdepw_0": (dims3, np.broadcast_to(zw[:, None, None], shape3)[None].copy()),
+        "gdept_1d": (("t", "z"), zt[None]), "gdepw_1d": (("t", "z"), zw[None]), "e3t_1d": (("t", "z"), e3[None]),
+        "tmask": (dims3, tmask[None]), "mbathy": (dims2, tmask.sum(0)[None].astype("i2")),
+        "nav_lon": (("y", "x"), lon.astype("f4")), "nav_lat": (("y", "x"), lat.astype("f4")),
+    }, attrs={"title": f"synthetic tripolar ORCA-like grid, {dlon} deg, poles at {phi_c}N, {lon_pole}E/{lon_pole + 180}E"})
+
+
+# ----------------------------------------------------------------- currents
+_G, _OMEGA, _R = 9.80665, 7.2921e-5, 6371e3
+
+
+def _eddies(n=250, seed=0):
+    rng = np.random.default_rng(seed)
+    lat = rng.uniform(18, 62, n) * rng.choice([-1, 1], n)
+    return dict(lon=rng.uniform(-180, 180, n), lat=lat, amp=rng.choice([-1, 1], n) * rng.uniform(0.06, 0.18, n),
+                rad=rng.uniform(1.2, 2.5, n), speed=rng.uniform(0.5, 2.0, n))     # westward drift (deg/month)
+
+
+def _ssh_and_grad(lon, lat, month=6.5, eddies=None):
+    """Synthetic SSH (m) and its exact derivatives (m per degree of lon / lat)."""
+    lon = np.asarray(lon, float)
+    lat = np.asarray(lat, float)
+    sg = np.sign(lat)
+    al = np.abs(lat)
+    A = 0.55 * np.exp(-((al - 28) / 11) ** 2)
+    Bc = 1 + 0.25 * np.cos(np.deg2rad(lon - 150))
+    eta = A * Bc
+    dlat = A * (-2 * (al - 28) / 121) * sg * Bc
+    dlon = A * (-0.25 * np.sin(np.deg2rad(lon - 150)) * np.pi / 180)
+    t = -0.45 * np.exp(-((lat - 58) / 7) ** 2)
+    eta, dlat = eta + t, dlat + t * (-2 * (lat - 58) / 49)
+    t = -0.15 * np.exp(-(lat / 4) ** 2)
+    eta, dlat = eta + t, dlat + t * (-2 * lat / 16)
+    x = (-lat - 50) / 4
+    eta, dlat = eta - 0.55 * (1 + np.tanh(x)), dlat + 0.55 / 4 / np.cosh(x) ** 2
+    t = 0.08 * np.cos(2 * np.pi * (month - 3) / 12) * sg * np.exp(-((al - 35) / 15) ** 2)
+    eta, dlat = eta + t, dlat + t * (-2 * (al - 35) / 225) * sg
+    # Beaufort Gyre high (Canada Basin), Gaussian in chord distance on the sphere (exact near the pole)
+    p0, l0, r, amp = np.deg2rad(77.0), np.deg2rad(-150.0), 0.16, 0.35 * (1 + 0.15 * np.cos(2 * np.pi * (month - 10) / 12))
+    phi, dl = np.deg2rad(lat), np.deg2rad(lon) - l0
+    chord2 = 2 - 2 * (np.cos(phi) * np.cos(p0) * np.cos(dl) + np.sin(phi) * np.sin(p0))
+    t = amp * np.exp(-chord2 / r ** 2)
+    dc_dphi = -2 * (-np.sin(phi) * np.cos(p0) * np.cos(dl) + np.cos(phi) * np.sin(p0))
+    dc_dlam = -2 * (-np.cos(phi) * np.cos(p0) * np.sin(dl))
+    eta = eta + t
+    dlat = dlat + t * (-dc_dphi / r ** 2) * np.pi / 180
+    dlon = dlon + t * (-dc_dlam / r ** 2) * np.pi / 180
+    if eddies is not None:
+        clon = wrap_lon(eddies["lon"] - eddies["speed"] * month)
+        for lo, la, a, r in zip(clon, eddies["lat"], eddies["amp"], eddies["rad"]):
+            near = np.abs(lat - la) < 4.5 * r
+            if not near.any():
+                continue
+            cl = np.cos(np.deg2rad(la))
+            dx = wrap_lon(lon[near] - lo) * cl
+            dy = lat[near] - la
+            term = a * np.exp(-(dx ** 2 + dy ** 2) / r ** 2)
+            eta[near] += term
+            dlon[near] += term * (-2 * dx * cl / r ** 2)
+            dlat[near] += term * (-2 * dy / r ** 2)
+    return eta, dlon, dlat
+
+
+def analytic_ssh(lon, lat, month=6.5, eddies=None):
+    """Synthetic sea-surface height (m): subtropical gyre highs, subpolar
+    lows, an Antarctic Circumpolar Current front, a seasonal cycle and
+    westward-drifting mesoscale eddies."""
+    return _ssh_and_grad(lon, lat, month, eddies)[0]
+
+
+def analytic_geostrophy(lon, lat, month=6.5, eddies=None, lat_floor=3.0):
+    """Eastward / northward geostrophic velocity (m/s) of :func:`analytic_ssh`
+    (exact derivatives; |lat| floored at ``lat_floor`` in the Coriolis
+    parameter)."""
+    _, dlon, dlat = _ssh_and_grad(lon, lat, month, eddies)
+    lat = np.asarray(lat, float)
+    phi = np.deg2rad(np.where(np.abs(lat) < lat_floor, np.sign(lat + 1e-9) * lat_floor, lat))
+    f = 2 * _OMEGA * np.sin(phi)
+    per_rad = 180 / np.pi
+    taper = 1 - np.exp(-(lat / 6) ** 2)          # geostrophy breaks down at the equator: keep the flow modest
+    ug = -_G / (f * _R) * dlat * per_rad * taper
+    vg = _G / (f * _R * np.cos(np.deg2rad(lat))) * dlon * per_rad * taper
+    return ug, vg
+
+
+def _face_direction(lon_a, lat_a, lon_b, lat_b, lon_p, lat_p):
+    """Unit vector (east, north) at point p of the direction a -> b."""
+    from .grid import lonlat_to_xyz
+    dpos = lonlat_to_xyz(lon_b, lat_b) - lonlat_to_xyz(lon_a, lat_a)
+    lam, phi = np.deg2rad(lon_p), np.deg2rad(lat_p)
+    e = dpos[..., 0] * -np.sin(lam) + dpos[..., 1] * np.cos(lam)
+    n = dpos[..., 0] * -np.sin(phi) * np.cos(lam) + dpos[..., 1] * -np.sin(phi) * np.sin(lam) + dpos[..., 2] * np.cos(phi)
+    norm = np.hypot(e, n)
+    return e / norm, n / norm
+
+
+def make_currents(mesh, nyears=2, start="2000-01-01", seed=0, ekman=0.04):
+    """Synthetic NEMO current files on the C-grid of ``mesh``: returns
+    (grid_U, grid_V, ssh) Datasets with ``vozocrtx`` (u along the grid i axis,
+    at U points, dims time_counter/depthu/y/x), ``vomecrty`` (v along j, at V
+    points) and the sea-surface height ``sossheig`` (T points).
+
+    The flow is geostrophic (from :func:`analytic_ssh`) plus a zonal Ekman
+    part at the surface, decaying with depth.
+    """
+    from .grid import ORCAGrid
+    lon_t, lat_t = mesh.glamt[0].values, mesh.gphit[0].values
+    z = mesh.gdept_1d[0].values
+    tm = mesh.tmask[0].values.astype(bool)
+    lon_e, lat_e = np.roll(lon_t, -1, 1), np.roll(lat_t, -1, 1)
+    lon_n = np.concatenate([lon_t[1:], 2 * lon_t[-1:] - lon_t[-2:-1]], 0)
+    lat_n = np.concatenate([lat_t[1:], np.minimum(2 * lat_t[-1:] - lat_t[-2:-1], 89.999)], 0)
+    from .grid import _sphere_mid
+    lon_u, lat_u = _sphere_mid(lon_t, lat_t, lon_e, lat_e)
+    lon_v, lat_v = _sphere_mid(lon_t, lat_t, lon_n, lat_n)
+    iu_e, iu_n = _face_direction(lon_t, lat_t, lon_e, lat_e, lon_u, lat_u)       # grid i axis at U points
+    jv_e, jv_n = _face_direction(lon_t, lat_t, lon_n, lat_n, lon_v, lat_v)       # grid j axis at V points
+    umask = tm & np.roll(tm, -1, 2)
+    vmask = tm & np.concatenate([tm[:, 1:], np.zeros_like(tm[:, :1])], 1)
+    times = pd.date_range(start, periods=12 * nyears, freq="MS") + pd.Timedelta(days=14)
+    edd = _eddies(seed=seed)
+    decay = np.exp(-z / 800.0)[:, None, None]
+    ek = np.exp(-z / 30.0)[:, None, None]
+    U = np.empty((len(times),) + tm.shape, "f4")
+    V = np.empty_like(U)
+    SSH = np.empty((len(times),) + tm.shape[1:], "f4")
+    for t, ti in enumerate(times):
+        m = (ti.year - times[0].year) * 12 + ti.month + 0.5
+        ugu, vgu = analytic_geostrophy(lon_u, lat_u, m, edd)
+        ugv, vgv = analytic_geostrophy(lon_v, lat_v, m, edd)
+        uek_u = -ekman * np.cos(np.deg2rad(3 * lat_u))         # trades westward, westerlies eastward
+        uek_v = -ekman * np.cos(np.deg2rad(3 * lat_v))
+        u_i = (ugu * iu_e + vgu * iu_n)[None] * decay + (uek_u * iu_e)[None] * ek
+        v_j = (ugv * jv_e + vgv * jv_n)[None] * decay + (uek_v * jv_e)[None] * ek
+        U[t] = np.where(umask, u_i, 0.0)
+        V[t] = np.where(vmask, v_j, 0.0)
+        SSH[t] = np.where(tm[0], analytic_ssh(lon_t, lat_t, m, edd), 0.0)
+    tc = ("time_counter", times)
+    gu = xr.Dataset({"vozocrtx": (("time_counter", "depthu", "y", "x"), U,
+                                  {"long_name": "ocean current along i-axis", "units": "m/s"})},
+                    coords={"time_counter": tc, "depthu": ("depthu", z, {"units": "m"}),
+                            "nav_lon": (("y", "x"), lon_u.astype("f4")), "nav_lat": (("y", "x"), lat_u.astype("f4"))})
+    gv = xr.Dataset({"vomecrty": (("time_counter", "depthv", "y", "x"), V,
+                                  {"long_name": "ocean current along j-axis", "units": "m/s"})},
+                    coords={"time_counter": tc, "depthv": ("depthv", z, {"units": "m"}),
+                            "nav_lon": (("y", "x"), lon_v.astype("f4")), "nav_lat": (("y", "x"), lat_v.astype("f4"))})
+    ssh = xr.Dataset({"sossheig": (("time_counter", "y", "x"), SSH,
+                                   {"long_name": "sea surface height", "units": "m",
+                                    "standard_name": "sea_surface_height_above_geoid"})},
+                     coords={"time_counter": tc, "nav_lon": (("y", "x"), lon_t.astype("f4")),
+                             "nav_lat": (("y", "x"), lat_t.astype("f4"))})
+    del ORCAGrid
+    return gu, gv, ssh
+
+
+def make_altimetry(dres=1.0, nyears=2, start="2000-01-01", seed=7, seamask=None, noise=0.01):
+    """CMEMS/DUACS-like monthly altimetry file: ``adt``, ``sla``, ``ugos``,
+    ``vgos``, ``ugosa``, ``vgosa`` on a regular grid (dims time, latitude,
+    longitude), from the same large-scale circulation as the model but a
+    different eddy field (as for a real model) plus noise."""
+    lon = np.arange(-180 + dres / 2, 180, dres)
+    lat = np.arange(-80 + dres / 2, 80, dres)
+    LON, LAT = np.meshgrid(lon, lat)
+    ocean = (_sample_regular_mask(seamask.fillna(0), LON, LAT) > 0.5) if seamask is not None else ~_land(LON, LAT)
+    times = pd.date_range(start, periods=12 * nyears, freq="MS") + pd.Timedelta(days=14)
+    edd = _eddies(n=300, seed=seed)
+    rng = np.random.default_rng(seed)
+    adt = np.empty((len(times),) + LON.shape, "f4")
+    ug = np.empty_like(adt)
+    vg = np.empty_like(adt)
+    for t, ti in enumerate(times):
+        m = (ti.year - times[0].year) * 12 + ti.month + 0.5
+        adt[t] = analytic_ssh(LON, LAT, m, edd) + 0.3            # different reference level
+        u, v = analytic_geostrophy(LON, LAT, m, edd)
+        ug[t] = u + noise * rng.standard_normal(u.shape)
+        vg[t] = v + noise * rng.standard_normal(v.shape)
+    adt, ug, vg = [np.where(ocean[None], a, np.nan).astype("f4") for a in (adt, ug, vg)]
+    dims = ("time", "latitude", "longitude")
+    ds = xr.Dataset({
+        "adt": (dims, adt, {"standard_name": "sea_surface_height_above_geoid", "units": "m"}),
+        "ugos": (dims, ug, {"standard_name": "surface_geostrophic_eastward_sea_water_velocity", "units": "m/s"}),
+        "vgos": (dims, vg, {"standard_name": "surface_geostrophic_northward_sea_water_velocity", "units": "m/s"}),
+    }, coords={"time": times, "latitude": lat, "longitude": lon})
+    ds["sla"] = (ds["adt"] - ds["adt"].mean("time")).assign_attrs(units="m")
+    ds["ugosa"] = (ds["ugos"] - ds["ugos"].mean("time")).assign_attrs(units="m/s")
+    ds["vgosa"] = (ds["vgos"] - ds["vgos"].mean("time")).assign_attrs(units="m/s")
+    return ds
+
+
+# ------------------------------------------------- observation file formats
+def make_socat_like(kind="monthly", start_year=2000, nyears=2, seed=3, coverage=0.15):
+    """File in the layout of the SOCAT gridded products (dims tmnth / ylat /
+    xlon, 0-360 longitudes, variables fco2_ave_weighted, fco2_ave_unwtd,
+    fco2_count_nobs...; ``_year`` suffix for the yearly product), with
+    sparse ship-track coverage."""
+    rng = np.random.default_rng(seed)
+    lon = np.arange(0.5, 360, 1.0)
+    lat = np.arange(-89.5, 90, 1.0)
+    LON, LAT = np.meshgrid(lon, lat)
+    if kind == "monthly":
+        t = pd.date_range(f"{start_year}-01-01", periods=12 * nyears, freq="MS") + pd.Timedelta(days=14)
+        tname, suf = "tmnth", ""
+    else:
+        t = pd.date_range(f"{start_year}-01-01", periods=nyears, freq="YS") + pd.Timedelta(days=182)
+        tname, suf = "tyear", "_year"
+    # outgassing in the equatorial band (fCO2 > ~410 µatm), uptake at mid/high latitudes
+    base = 385 + 45 * np.exp(-(LAT / 12) ** 2) - 35 * np.exp(-((np.abs(LAT) - 45) / 12) ** 2)
+    f = np.stack([base + 2 * k / 12 + 10 * np.cos(2 * np.pi * (ti.month - 2) / 12) * np.sign(LAT)
+                  + 5 * rng.standard_normal(base.shape) for k, ti in enumerate(t)])
+    seen = rng.random(f.shape) < coverage
+    ocean = ~_land(np.where(LON > 180, LON - 360, LON), LAT)
+    f = np.where(seen & ocean[None], f, np.nan).astype("f4")
+    n = np.where(np.isfinite(f), rng.integers(1, 50, f.shape), 0).astype("i4")
+    dims = (tname, "ylat", "xlon")
+    return xr.Dataset({f"fco2_ave_weighted{suf}": (dims, f, {"units": "uatm", "long_name": "fCO2 mean - per cruise weighted"}),
+                       f"fco2_ave_unwtd{suf}": (dims, f + 0.5, {"units": "uatm", "long_name": "fCO2 mean - unweighted all obs"}),
+                       f"fco2_count_nobs{suf}": (dims, n, {"long_name": "Number of fco2 obs"})},
+                      coords={tname: t, "ylat": lat, "xlon": lon})
+
+
+def make_glodap_like(n=20000, prefix="G3", seed=4, depth_max=5000):
+    """File in the layout of the GLODAP merged product: one sample dimension
+    ``n``, variables ``<prefix>latitude``, ``<prefix>longitude``,
+    ``<prefix>depth``, ``<prefix>year`` ..., values with WOCE flags
+    ``<prefix><var>f`` (2 = good) and secondary-QC flags ``...qc``; -9999 =
+    missing. Values follow the analytic NO3 / O2 / DIC fields."""
+    rng = np.random.default_rng(seed)
+    lon = rng.uniform(-180, 180, n)
+    lat = rng.uniform(-75, 80, n)
+    z = rng.uniform(0, depth_max, n) ** 1.0
+    year = rng.integers(1990, 2021, n)
+    month = rng.integers(1, 13, n)
+    no3 = analytic_no3(lon, lat, z, month + 0.5) / 1.025
+    o2 = analytic_o2(lon, lat, z) / 1.025
+    dic = 2000 + 250 * (1 - np.exp(-z / 800)) - 60 * np.cos(np.deg2rad(lat)) ** 2
+    out = {}
+    for name, val in (("latitude", lat), ("longitude", lon), ("depth", z), ("pressure", z * 1.01),
+                      ("year", year), ("month", month), ("day", rng.integers(1, 28, n)),
+                      ("cruise", rng.integers(1, 1200, n))):
+        out[prefix + name] = ("n", val)
+    for name, val, units in (("nitrate", no3, "umol kg-1"), ("oxygen", o2, "umol kg-1"), ("tco2", dic, "umol kg-1")):
+        flag = rng.choice([2, 2, 2, 2, 3, 9], n)
+        v = np.where(flag == 9, -9999.0, val + rng.normal(0, 0.5, n))
+        out[prefix + name] = ("n", v, {"units": units})
+        out[prefix + name + "f"] = ("n", flag)
+        out[prefix + name + "qc"] = ("n", rng.choice([0, 1, 1, 1], n))
+    return xr.Dataset(out)
+
+
+# ------------------------------------------------------------------ sea ice
+def make_icemod(mesh, nyears=2, start="2000-01-01", seed=5):
+    """SI3-like monthly sea-ice output (``siconc``, fraction 0-1, T points,
+    dims time_counter/y/x): an ice edge following a seasonal cycle in each
+    hemisphere (Arctic edge retreating slowly), concentration rising over
+    ~6 degrees poleward of the edge."""
+    rng = np.random.default_rng(seed)
+    lon, lat = mesh.glamt[0].values, mesh.gphit[0].values
+    ocean = mesh.tmask[0, 0].values.astype(bool)
+    times = pd.date_range(start, periods=12 * nyears, freq="MS") + pd.Timedelta(days=14)
+    out = np.empty((len(times),) + lat.shape, "f4")
+    for t, ti in enumerate(times):
+        m = ti.month - 0.5
+        yrs = (ti.year - 1979) + m / 12
+        north_edge = 67.0 + 6.5 * np.cos(2 * np.pi * (m - 8.5) / 12) + 0.06 * yrs       # Sep: ~74N, Mar: ~61N
+        north_edge = north_edge + 3 * np.sin(np.deg2rad(2 * (lon + 30)))                 # Atlantic inflow
+        south_edge = 65.0 + 5.0 * np.cos(2 * np.pi * (m - 1.8) / 12)                     # Feb: ~70S, Aug: ~60S
+        cn = np.clip((lat - north_edge) / 6, 0, 1) * 0.95
+        cs = np.clip((-lat - south_edge) / 6, 0, 1) * 0.92
+        c = np.where(lat > 0, cn, cs) + 0.03 * rng.standard_normal(lat.shape)
+        out[t] = np.where(ocean, np.clip(c, 0, 1), 0.0)
+    return xr.Dataset({"siconc": (("time_counter", "y", "x"), out,
+                                  {"standard_name": "sea_ice_area_fraction", "long_name": "Sea-ice concentration",
+                                   "units": "1"})},
+                      coords={"time_counter": ("time_counter", times),
+                              "nav_lon": (("y", "x"), lon.astype("f4")), "nav_lat": (("y", "x"), lat.astype("f4"))})
+
+
+def _nsidc_daily_extent(hemisphere, dates, rng):
+    doy = dates.dayofyear.values
+    yr = (dates.year.values - 1979) + doy / 365.25
+    if hemisphere == "north":
+        e = (11.6 - 0.045 * yr) + (4.0 + 0.02 * yr) * np.cos(2 * np.pi * (doy - 70) / 365.25)
+    else:
+        e = 10.8 + 7.6 * np.cos(2 * np.pi * (doy - 263) / 365.25) - 1.0 * (dates.year.values >= 2016)
+    # red noise (weather / interannual variability)
+    noise = np.convolve(rng.standard_normal(e.size), np.ones(15) / 15 ** 0.5, mode="same") * 0.12
+    return np.round(e + noise, 3)
+
+
+def make_nsidc_like(directory, start="1978-10-26", end="2024-12-31", seed=6):
+    """Write NSIDC Sea Ice Index v4-like CSV files in ``directory``:
+    ``N/S_seaice_extent_daily_v4.0.csv`` (two header rows; every other day
+    before 20 Aug 1987; no data 3 Dec 1987 - 13 Jan 1988) and
+    ``N/S_MM_extent_v4.0.csv`` (monthly extent and area). Returns the paths."""
+    import os
+    os.makedirs(directory, exist_ok=True)
+    rng = np.random.default_rng(seed)
+    dates = pd.date_range(start, end, freq="D")
+    keep = ~((dates < "1987-08-20") & ((dates - dates[0]).days % 2 == 1))
+    keep &= ~((dates >= "1987-12-03") & (dates <= "1988-01-13"))
+    paths = []
+    for h, H in (("north", "N"), ("south", "S")):
+        ext = _nsidc_daily_extent(h, dates, rng)
+        p = os.path.join(directory, f"{H}_seaice_extent_daily_v4.0.csv")
+        with open(p, "w") as f:
+            f.write("Year, Month, Day,     Extent,    Missing, Source Data\n")
+            f.write("YYYY,    MM,  DD, 10^6 sq km, 10^6 sq km, Source data product web sites\n")
+            for d, e in zip(dates[keep], ext[keep]):
+                src = "NSIDC-0051" if d.year < 2025 else "NSIDC-0803"
+                f.write(f"{d.year:4d},    {d.month:02d},  {d.day:02d},     {e:6.3f},      0.000, ['{src}']\n")
+        paths.append(p)
+        s = pd.Series(ext[keep], index=dates[keep])
+        mon = s.groupby([s.index.year, s.index.month]).mean()
+        pole = np.where(np.array([y for y, _ in mon.index]) < 1988, 1.19, np.where(
+            np.array([y for y, _ in mon.index]) < 2008, 0.31, 0.029)) if h == "north" else 0.0
+        area = mon.values * (0.82 if h == "north" else 0.84) - pole
+        for m in range(1, 13):
+            pm = os.path.join(directory, f"{H}_{m:02d}_extent_v4.0.csv")
+            with open(pm, "w") as f:
+                f.write("year, mo, source_dataset, region, extent, area\n")
+                for (y, mm), e, a in zip(mon.index, mon.values, area):
+                    if mm == m:
+                        bad = (y == 1987 and mm == 12) or (y == 1988 and mm == 1)
+                        ev, av = (-9999, -9999) if bad else (round(e, 2), round(a, 2))
+                        f.write(f"{y}, {mm:2d}, NSIDC-0051, {H}, {ev}, {av}\n")
+            paths.append(pm)
+    return paths
