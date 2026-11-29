@@ -1,0 +1,31 @@
+# Conda environment for pypisces.
+#   conda env create -f environment.yml     (run from the repository root)
+#   conda activate pypisces
+# Compiled libraries (GEOS, PROJ, HDF5/netCDF) come from conda-forge;
+# pypisces itself is installed in editable mode by pip at the end.
+name: pypisces
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - scipy
+  - xarray
+  - netcdf4
+  - matplotlib
+  - cartopy
+  - shapely>=2
+  - pyproj
+  - gsw
+  # optional extras
+  - dask
+  - geopandas
+  - copernicusmarine
+  # notebook and tests
+  - jupyterlab
+  - ipykernel
+  - pytest
+  - pip
+  - pip:
+      - -e .

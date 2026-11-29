@@ -56,11 +56,68 @@ figure composition). It runs out of the box on synthetic ORCA2-like data; set
 
 ## Install
 
+`pip install` does **not** create an environment: it installs into whichever
+Python environment is active (your base conda env, system Python…), where it can
+upgrade or downgrade packages used by other projects. Install pypisces in a
+dedicated environment.
+
+### Recommended: conda environment (one step)
+
+cartopy, shapely, pyproj and netCDF4 rely on compiled libraries (GEOS, PROJ,
+HDF5), which conda-forge ships more reliably than pip. The provided
+`environment.yml` installs them, the optional extras, Jupyter and pytest, then
+pypisces itself in editable mode:
+
 ```bash
-pip install -e .            # numpy pandas scipy xarray netCDF4 matplotlib cartopy shapely gsw
-pip install -e ".[dask]"    # optional, for large multi-file datasets
-pip install -e ".[cmems]"   # optional, Copernicus Marine toolbox (copernicusmarine)
-pip install -e ".[gis]"     # optional, geopandas to read shapefiles (e.g. WWF MEOW) / GeoPackages; GeoJSON needs nothing
+git clone https://github.com/LAWTIDEBOY/pypisces.git
+cd pypisces
+conda env create -f environment.yml      # or: mamba env create -f environment.yml
+conda activate pypisces
+```
+
+Update it after a `git pull` that changes dependencies with
+`conda env update -f environment.yml --prune`.
+
+### Manual conda environment
+
+```bash
+conda create -n pypisces -c conda-forge python=3.11 \
+    numpy pandas scipy xarray netcdf4 matplotlib cartopy "shapely>=2" pyproj gsw
+conda activate pypisces
+pip install "git+https://github.com/LAWTIDEBOY/pypisces.git"   # or, from a clone: pip install -e .
+```
+
+Installing the compiled dependencies with conda **first** means pip finds them
+already there and does not pull PyPI builds of the same libraries, the usual
+cause of broken cartopy/PROJ installs.
+
+### Plain virtual environment (no conda)
+
+```bash
+python -m venv ~/venvs/pypisces
+source ~/venvs/pypisces/bin/activate      # Windows: ~/venvs/pypisces/Scripts/activate
+pip install -e .
+```
+
+### Optional extras
+
+```bash
+pip install -e .            # core: numpy pandas scipy xarray netCDF4 matplotlib cartopy shapely pyproj gsw
+pip install -e ".[dask]"    # lazy loading of large multi-file datasets
+pip install -e ".[cmems]"   # Copernicus Marine toolbox (copernicusmarine)
+pip install -e ".[gis]"     # geopandas to read shapefiles (e.g. WWF MEOW) / GeoPackages; GeoJSON needs nothing
+pip install -e ".[esmf]"    # xESMF bilinear/patch regridding (install esmpy from conda-forge first)
+pip install -e ".[test]"    # pytest
+```
+
+### Jupyter kernel
+
+To run `examples/pypisces_tutorial.ipynb` from an existing Jupyter install,
+register the environment as a kernel:
+
+```bash
+conda activate pypisces
+python -m ipykernel install --user --name pypisces --display-name "Python (pypisces)"
 ```
 
 ## Quick start
