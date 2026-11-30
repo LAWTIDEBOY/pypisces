@@ -123,9 +123,10 @@ python -m ipykernel install --user --name pypisces --display-name "Python (pypis
 
 ## Data folder
 
-Everything pypisces downloads or generates goes into `data/` at the root of
-the repository, next to `examples/`, `pypisces/` and `tests/`, so no path has to
-be given in scripts or notebooks:
+Everything pypisces downloads or generates goes into one data folder, by
+default `data/` at the root of the repository (next to `examples/`,
+`pypisces/` and `tests/`), so no path has to be given in scripts or notebooks.
+It can be moved anywhere, e.g. to a scratch file system (see below).
 
 ```
 data/
@@ -150,10 +151,46 @@ Only the custom Arctic WWF mask (`data/masks/WWF_Arctic.geojson`) is versioned;
 the official masks and the observations are downloaded (sources and citations
 in `data/masks/README.md`). Every location is defined once in
 `pypisces/paths.py` (`pp.obs_path(name)`, `pp.mask_path(name)`); functions
-that need a missing mask download it on first use. To keep the data
-elsewhere (shared disk, scratch), set `PYPISCES_DATA_DIR=/path` or call
-`pp.set_data_dir("/path")`. Without a clone (package installed in
-site-packages) the default is `~/pypisces_data`.
+that need a missing mask download it on first use.
+
+### Putting the data elsewhere (HPC: scratch or work file systems)
+
+The observations take several GB (more with daily NSIDC-0051 maps), often
+too much for a home quota. Move or define the data folder once; every later
+session, script, notebook and batch job then uses it:
+
+```bash
+pypisces-data                                   # where it is, why, size, free space
+pypisces-data --move '$SCRATCH/pypisces_data'   # move what is already downloaded, and remember it
+pypisces-data --move '$WORK/pypisces_data' --dry-run   # only show what would be moved
+pypisces-data --set '$WORK/pypisces_data'       # remember a folder without moving anything
+pypisces-data --reset                           # back to the default (repository data/)
+```
+
+or from Python:
+
+```python
+pp.move_data_dir("$SCRATCH/pypisces_data")           # move + save the setting
+pp.set_data_dir("$WORK/pypisces_data", persist=True)  # save the setting only
+pp.set_data_dir("/tmp/test_data")                     # this session only
+pp.data_dir_info()
+```
+
+* The setting is saved in `~/.config/pypisces/config.json` (a tiny file;
+  `PYPISCES_CONFIG=/path/config.json` to keep it elsewhere or share one between
+  users). Quote `'$SCRATCH/...'` in the shell: the variable is stored as is and
+  expanded at each use, so it follows each user and node. An unset variable is
+  an error, never a silent relative path.
+* Priority: `pp.set_data_dir(path)` in the session > `PYPISCES_DATA_DIR`
+  environment variable (e.g. in a batch script) > saved setting > repository
+  `data/` > `~/pypisces_data` (package installed without a clone).
+* `move_data_dir` moves file by file and works across file systems. It checks
+  the free space first and merges with an existing destination (files already
+  there are kept). The versioned files stay in the repository; the Arctic WWF
+  mask is still found there whatever the data folder.
+* Files are written on the login node when you download: run
+  `pp.download_masks()` / `pp.download_observations(...)` once there (compute
+  nodes often have no internet access), then use the data from batch jobs.
 
 ## Quick start
 
@@ -725,7 +762,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | module | content |
 |---|---|
 | `grid.py` | `ORCAGrid` (mesh mask, halo, masks, areas, volumes, regions, nearest point) |
-| `paths.py` | default data folder and file locations: `data_dir`, `obs_dir`, `masks_dir`, `obs_path`, `mask_path`, `MASK_FILES`, `set_data_dir` |
+| `paths.py` | data folder and file locations: `data_dir`, `set_data_dir`, `move_data_dir`, `data_dir_info`, `pypisces-data` command, `obs_path`, `mask_path`, `MASK_FILES` |
 | `io.py` | `open_nemo` (XIOS files → standard dims `time, depth, y, x`, land masked; lazy multi-file loading with dask) |
 | `stats.py` | weighted statistics kernels (mean, integral, std, quantiles…) used by every reduction |
 | `diagnostics.py` | horizontal/volume/vertical/zonal/meridional/time statistics, profiles, Hovmöller |

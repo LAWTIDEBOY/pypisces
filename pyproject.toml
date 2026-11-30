@@ -4,11 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pypisces"
-version = "0.14.0"
+version = "0.15.0"
 description = "Post-processing of NEMO-PISCES outputs on the native curvilinear ORCA grid"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["numpy", "pandas", "scipy", "xarray", "netCDF4", "matplotlib", "cartopy", "shapely>=2", "gsw", "pyproj"]
+
+[project.scripts]
+pypisces-data = "pypisces.paths:main"
 
 [project.optional-dependencies]
 dask = ["dask[array]", "distributed"]

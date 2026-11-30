@@ -31,7 +31,10 @@ given: `pp.download_observations(...)`, `pp.open_woa("woa23_n00_01", "n")`,
 
 First session: `pp.download_masks()` and `pp.download_observations(...)`.
 
-To put the data somewhere else (shared disk, scratch), set the environment
-variable `PYPISCES_DATA_DIR`, or call `pp.set_data_dir("/path")` at the start
-of a session. When pypisces is installed without a clone (not `pip install
+To put the data somewhere else (scratch or work file system on a cluster),
+run `pypisces-data --move '$SCRATCH/pypisces_data'` once (or
+`pp.move_data_dir(...)`): the data are moved and the setting is saved in
+`~/.config/pypisces/config.json`. `pypisces-data --set PATH` only saves the
+setting; `PYPISCES_DATA_DIR` or `pp.set_data_dir(PATH)` override it for one
+job or session. When pypisces is installed without a clone (not `pip install
 -e .`), the default is `~/pypisces_data`.

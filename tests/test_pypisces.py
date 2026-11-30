@@ -137,6 +137,13 @@ def test_plots_run(grid, ds):
 import json
 import os
 
+@pytest.fixture(autouse=True)
+def _isolated_config(tmp_path_factory, monkeypatch):
+    """Never read or write the user's real pypisces configuration in tests."""
+    monkeypatch.setenv("PYPISCES_CONFIG", str(tmp_path_factory.mktemp("cfg") / "config.json"))
+    monkeypatch.delenv("PYPISCES_DATA_DIR", raising=False)
+
+
 # RECCAP2 file: $RECCAP2_MASK, else data/masks/ (downloaded once; the tests are skipped without network)
 def _reccap_path():
     if os.environ.get("RECCAP2_MASK"):
@@ -964,8 +971,8 @@ def test_default_data_folder(http_root, nsidc_dir, tmp_path, monkeypatch):
         assert pp.download_reccap2.__defaults__[0] is None
         assert pp.mask_path("reccap2") == str(tmp_path / "data" / "masks" / "RECCAP2_region_masks_all_v20221025.nc")
         assert pp.mask_path("meow_wwf").endswith(os.path.join("masks", "meow", "Marine_Ecoregions_Of_the_World__MEOW_.shp"))
-        with pytest.raises(FileNotFoundError, match="WWF_Arctic.geojson"):
-            pp.wwf_arctic_masks(target=xr.Dataset())
+        # the versioned Arctic WWF mask is found in the repository when the data folder is elsewhere
+        assert pp.mask_path("wwf_arctic", create=False).endswith(os.path.join("data", "masks", "WWF_Arctic.geojson"))
         with pytest.raises(KeyError):
             pp.obs_path("not_a_dataset")
     finally:
@@ -1085,3 +1092,59 @@ def test_nsidc0051_download_mocked(n51_dir, tmp_path, monkeypatch):
         assert r["nsidc0051_north_monthly"][0].startswith(str(tmp_path / "data" / "obs" / "nsidc0051" / "north"))
     finally:
         pp.set_data_dir(None)
+
+
+def test_data_dir_config_and_move(tmp_path, monkeypatch, capsys):
+    from pypisces import paths
+    repo_data = str(paths.repository_root() / "data")
+    assert pp.data_dir(create=False) == repo_data and paths.data_dir_source()[1] == "repository"
+    # saved setting with an environment variable, expanded at each use
+    monkeypatch.setenv("SCRATCH", str(tmp_path / "scratch"))
+    pp.set_data_dir("$SCRATCH/pp_data", persist=True)
+    assert paths.read_config() == {"data_dir": "$SCRATCH/pp_data"}
+    assert pp.data_dir(create=False) == str(tmp_path / "scratch" / "pp_data")
+    assert paths.data_dir_source()[1].startswith("config")
+    monkeypatch.setenv("SCRATCH", str(tmp_path / "other"))
+    assert pp.data_dir(create=False) == str(tmp_path / "other" / "pp_data")
+    monkeypatch.delenv("SCRATCH")
+    with pytest.raises(ValueError, match="not set"):
+        pp.data_dir()
+    # priority: session > environment > config
+    monkeypatch.setenv("PYPISCES_DATA_DIR", str(tmp_path / "env"))
+    assert pp.data_dir(create=False) == str(tmp_path / "env")
+    pp.set_data_dir(tmp_path / "session")
+    try:
+        assert pp.data_dir(create=False) == str(tmp_path / "session")
+    finally:
+        pp.set_data_dir(None)
+    monkeypatch.delenv("PYPISCES_DATA_DIR")
+    pp.set_data_dir(None, persist=True)
+    assert paths.read_config() == {} and pp.data_dir(create=False) == repo_data
+    # move: from a data folder with files to a new place, merging
+    old, new = tmp_path / "old", tmp_path / "new"
+    (old / "obs" / "woa23").mkdir(parents=True)
+    (old / "obs" / "woa23" / "a.nc").write_bytes(b"x" * 100)
+    (old / "masks").mkdir()
+    (old / "masks" / "RECCAP2_region_masks_all_v20221025.nc").write_bytes(b"y" * 10)
+    (new / "obs").mkdir(parents=True)
+    (new / "obs" / "manifest.json").write_text("{}")
+    pp.set_data_dir(old, persist=True)
+    dry = pp.move_data_dir(new, dry_run=True, verbose=False)
+    assert len(dry["moved"]) == 2 and (old / "obs" / "woa23" / "a.nc").exists()
+    r = pp.move_data_dir(new, verbose=False)
+    assert sorted(r["moved"]) == ["masks/RECCAP2_region_masks_all_v20221025.nc", "obs/woa23/a.nc"] and r["bytes"] == 110
+    assert (new / "obs" / "woa23" / "a.nc").stat().st_size == 100 and (new / "obs" / "manifest.json").exists()
+    assert not (old / "obs").exists()                                   # emptied folders removed
+    assert pp.data_dir(create=False) == str(new) and paths.read_config()["data_dir"] == str(new)
+    assert pp.mask_path("reccap2", create=False) == str(new / "masks" / "RECCAP2_region_masks_all_v20221025.nc")
+    # the versioned Arctic WWF mask is still found in the repository
+    assert pp.mask_path("wwf_arctic", create=False) == str(paths.repository_root() / "data" / "masks" / "WWF_Arctic.geojson")
+    with pytest.raises(ValueError):
+        pp.move_data_dir(new / "inside", verbose=False)
+    info = pp.data_dir_info(verbose=False)
+    assert info["data_dir"] == str(new) and info["size_bytes"] == 112 and info["free_bytes"] > 0
+    # command line
+    paths.main(["--set", str(tmp_path / "cli")])
+    assert "cli" in capsys.readouterr().out and pp.data_dir(create=False) == str(tmp_path / "cli")
+    paths.main(["--reset"])
+    assert pp.data_dir(create=False) == repo_data
