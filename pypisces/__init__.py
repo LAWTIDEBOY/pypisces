@@ -57,7 +57,12 @@ from .seaice import (
     plot_sea_ice_edge, nsidc_sources,
 )
 from .paths import data_dir, set_data_dir, obs_dir, masks_dir, synthetic_dir, obs_path, mask_path
-from . import cmems, carbon, observations, seaice, paths
+from .nsidc0051 import (
+    download_nsidc0051, open_nsidc0051, nsidc0051_files, nsidc0051_search, nsidc0051_login,
+    nsidc0051_area_extent, nsidc0051_climatology, model_on_nsidc0051, plot_nsidc0051,
+    nsidc0051_grid, nsidc0051_dir,
+)
+from . import cmems, carbon, observations, seaice, paths, nsidc0051
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.13.0"
+__version__ = "0.14.0"

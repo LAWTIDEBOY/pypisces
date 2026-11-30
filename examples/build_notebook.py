@@ -36,6 +36,7 @@ md(r"""
 | 14 | Multi-model benchmark heat map | `benchmark`, `plot_benchmark`, `benchmark_table`, `rank_models` |
 | 14c | SOCAT fCO2, CO2 fluxes, GLODAP bottle data | `open_socat`, `co2_flux`, `fco2_from_pco2`, `open_glodap`, `glodap_to_grid`, `sample_model_at` |
 | 14d | Sea-ice area and extent vs NSIDC | `sea_ice_area_extent`, `load_nsidc`, `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
+| 14e | Sea-ice concentration maps (NSIDC-0051) | `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `model_on_nsidc0051`, `nsidc0051_area_extent`, `plot_nsidc0051` |
 | 14b | Currents on U/V points vs altimetry | `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
 | 15 | Composing figures | `ax=` / `fig=` on every plot, `get_fig_ax` |
 | 16 | Large datasets | dask, reusing weights, saving masks |
@@ -84,6 +85,9 @@ if USE_SYNTHETIC:   # tripolar ORCA2-like grid with the real land/sea mask of th
     ICEMOD = os.path.join(SYN, "ORCA2_1m_icemod.nc")              # SI3-like sea ice, 1995-2004
     synthetic.make_icemod(xr.open_dataset(MESH), nyears=10, start="1995-01-01").to_netcdf(ICEMOD)
     NSIDC_DIR = os.path.join(SYN, "nsidc"); synthetic.make_nsidc_like(NSIDC_DIR)    # fake NSIDC-format CSV files
+    N51_DIR = os.path.join(SYN, "nsidc0051")                      # fake NSIDC-0051 maps, 1995-2004
+    synthetic.make_nsidc0051_like(N51_DIR, ("north", "south"), "monthly", "1995-01-01", "2004-12-31",
+                                  seamask=xr.open_dataset(RECCAP).seamask)
 else:
     MESH  = "/path/to/mesh_mask.nc"
     PTRC  = "/path/to/ORCA2_1m_*_ptrc_T.nc"        # glob patterns are accepted
@@ -97,6 +101,7 @@ else:
     ALTIMETRY = "/path/to/cmems_obs-sl_glo_phy-ssh_my_allsat-l4-duacs-0.25deg_P1D_*.nc"   # ugos, vgos, adt...
     ICEMOD = "/path/to/ORCA2_1m_*_icemod.nc"         # siconc (SI3) / ileadfra (LIM2)
     NSIDC_DIR = pp.obs_dir("nsidc")                  # from download_observations(nsidc=True)
+    N51_DIR = pp.obs_dir("nsidc0051")                # NSIDC-0051 maps, from pp.download_nsidc0051()
     WOA_MONTHLY = {v: [pp.obs_path(f"woa23_{v}{m:02d}_01") for m in range(1, 13)] for v in "nots"}
 
 if OFFLINE:
@@ -738,6 +743,50 @@ if wwf is not None:
         "Arctic Ocean -- Atlantic Basin", "Arctic Ocean -- Pacific Basin"]}))
     print(reg.extent.sel(region=["Central Arctic Ocean", "North and East Barents Sea", "Kara Sea"])
           .groupby("time.month").mean().sel(month=[3, 9]).round(2).to_pandas())
+""")
+
+md(r"""
+## 14e. Sea-ice concentration maps: NSIDC-0051
+
+NSIDC-0051 v2 (DiGirolamo et al. 2022, doi:10.5067/MPYG15WAA4WX) gives daily and monthly passive-microwave
+sea-ice concentration on 25 km polar stereographic grids (EPSG:3411 north, 3412 south), from 26 October 1978 to
+31 December 2025 (NSIDC-0803 continues it). It is the map product behind the Sea Ice Index.
+
+* **Download** (free NASA Earthdata account, `pip install earthaccess`): `pp.download_nsidc0051()` fetches the
+  monthly maps of both hemispheres into `data/obs/nsidc0051/<hemisphere>/<frequency>/` (about 70 MB), once;
+  `frequency="daily"` for daily maps. Also available as `download_observations(nsidc0051=True)`.
+* **Reading**: `open_nsidc0051` decodes the one-byte values (0–250 → 0–1) and the flags (pole hole, coast, land),
+  and adds true cell areas and lon/lat. `monthly_means=True` averages daily maps while reading.
+* **Climatology**: `nsidc0051_climatology` gives, for each month, the mean, std (or any statistic) of the
+  concentration, the frequency of ice presence (≥ 15 %) and the number of valid years.
+  `examples/nsidc0051_climatology.py` builds and saves them (default 1991–2020).
+* **Model comparison**: `model_on_nsidc0051` puts the model concentration on the observation grid.
+
+Here the maps are synthetic, in the NSIDC-0051 format, over the model period.
+""")
+code(r"""
+# pp.download_nsidc0051(start="1995-01-01", end="2004-12-31")   # real data: once, needs an Earthdata login
+obs_n = pp.open_nsidc0051(os.path.join(N51_DIR, "north", "monthly"), "north", start="1995", end="2004-12",
+                          pole_hole="ice")
+clim_n = pp.nsidc0051_climatology(obs_n, period=(1995, 2004), stats=("mean", "std"))
+print(clim_n)
+# model climatology on the NSIDC grid, and the bias
+model_n = pp.model_on_nsidc0051(pp.climatology(conc.sel(time=slice("1995", "2004"))), grid, obs_n)
+fig, axes = plt.subplots(2, 3, figsize=(18, 12), subplot_kw={"projection": pp.nsidc0051.nsidc0051_projection("north")})
+for row, m in zip(axes, (3, 9)):
+    pp.plot_nsidc0051(clim_n.siconc_mean.sel(month=m), "north", ax=row[0], title=f"NSIDC-0051, month {m}")
+    pp.plot_nsidc0051(model_n.sel(month=m), "north", ax=row[1], title=f"model, month {m}")
+    pp.plot_nsidc0051(model_n.sel(month=m) - clim_n.siconc_mean.sel(month=m), "north", ax=row[2], cmap="RdBu_r",
+                      vmin=-0.6, vmax=0.6, edge=None, title="model − obs")
+""")
+code(r"""
+# extent and area from the maps (Sea Ice Index conventions) next to the model
+import pandas as pd
+ae_obs = pp.nsidc0051_area_extent(obs_n)
+pd.DataFrame({"obs maps": ae_obs.extent.groupby("time.month").mean().values,
+              "model": si_model.extent.sel(hemisphere="north", time=slice("1995", "2004"))
+                       .groupby("time.month").mean().values},
+             index=range(1, 13)).round(2).T
 """)
 
 md(r"""

@@ -258,7 +258,7 @@ def download_file(url, dest, retries=3, timeout=120, chunk=1 << 20, expect_netcd
 
 
 def download_observations(directory=None, sources=None, overwrite=False, dry_run=False, keep_going=True,
-                          cmems=None, verbose=True, **catalog_kwargs):
+                          cmems=None, nsidc0051=None, verbose=True, **catalog_kwargs):
     """Download (once) all the observational datasets needed for the
     evaluation, into ``directory``.
 
@@ -278,6 +278,11 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
         arguments (e.g. ``[pp.cmems.ALTIMETRY_MONTHLY_REQUEST]``),
         downloaded through the Copernicus Marine toolbox (needs a free
         Copernicus Marine account: ``pp.cmems_login()`` once).
+    nsidc0051 : True (monthly maps, both hemispheres, whole record) or a dict
+        of :func:`pypisces.download_nsidc0051` arguments (e.g.
+        ``{"frequency": "daily", "start": "1991-01-01"}``): NSIDC-0051 v2
+        sea-ice concentration maps, into ``<directory>/nsidc0051`` (needs a
+        NASA Earthdata account and ``pip install earthaccess``).
 
     Returns
     -------
@@ -328,6 +333,20 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
                 print(f"  FAILED {s.name}: {failed[s.name]}")
             if not keep_going:
                 raise
+    if nsidc0051:
+        from .nsidc0051 import download_nsidc0051
+        req = {} if nsidc0051 is True else dict(nsidc0051)
+        req.setdefault("directory", os.path.join(directory, "nsidc0051"))
+        try:
+            got = download_nsidc0051(dry_run=dry_run, overwrite=overwrite, verbose=verbose, **req)
+            for hemi, files in got.items():
+                result[f"nsidc0051_{hemi}_{req.get('frequency', 'monthly')}"] = files
+        except Exception as err:
+            if not keep_going:
+                raise
+            failed["nsidc0051"] = f"{type(err).__name__}: {err}"
+            if verbose:
+                print("NSIDC-0051 failed:", err)
     if cmems:
         from .cmems import cmems_subset
         for req in cmems:

@@ -978,3 +978,110 @@ def test_versioned_wwf_arctic_mask():
     path = paths.repository_root() / "data" / "masks" / "WWF_Arctic.geojson"
     assert path.is_file()
     assert pp.mask_path("wwf_arctic", create=False) == str(path)
+
+
+# ------------------------------------------------------------- NSIDC-0051
+@pytest.fixture(scope="module")
+def n51_dir(tmp_path_factory):
+    from pypisces.synthetic import make_nsidc0051_like
+    d = tmp_path_factory.mktemp("n51")
+    make_nsidc0051_like(d, ("north", "south"), "monthly", "2006-01-01", "2010-12-31", missing=["2009-07-01"])
+    make_nsidc0051_like(d, "north", "daily", "2008-02-25", "2008-03-05")
+    return d
+
+
+def test_nsidc0051_read(n51_dir):
+    import pypisces.nsidc0051 as n51
+    ds = pp.open_nsidc0051(n51_dir / "north" / "monthly", "north", "monthly")
+    assert ds.siconc.shape == (60, 448, 304) and ds.attrs["crs"] == "EPSG:3411"
+    assert str(ds.time.values[0])[:10] == "2006-01-15"
+    assert np.isnan(ds.siconc.sel(time="2009-07").values).all() and ds.sensor.sel(time="2009-07").item() == ""
+    assert set(ds.sensor.values) - {""} == {"F13", "F17"}
+    assert ds.land.any() and ds.coast.any() and ds.pole_hole.any()
+    v = ds.siconc.values[np.isfinite(ds.siconc.values)]
+    assert v.min() >= 0 and v.max() <= 1 and np.allclose(v * 250, np.rint(v * 250), atol=1e-3)
+    assert np.isnan(ds.siconc.isel(time=0).where(ds.land)).all()
+    assert float(ds.lat.max()) > 89.8 and float(ds.lat.min()) < 31.5            # pole to ~31°N
+    assert 7.0e13 < float(ds.area.sum()) < 8.5e13                                 # < 448*304*625 km2 (k > 1 off 70°)
+    i70 = np.unravel_index(np.argmin(np.abs(ds.lat.values - 70)), ds.lat.shape)
+    assert abs(float(ds.area.values[i70]) - 625e6) < 1e6                         # true scale at 70°N
+    # byte decoding: 125 -> 0.5, flags
+    frac, flag = n51._decode(np.array([0, 125, 250, 251, 253, 254], "uint8"))
+    np.testing.assert_allclose(frac[:3], [0, 0.5, 1]) and None
+    assert np.isnan(frac[3:]).all() and list(flag) == [0, 0, 0, 251, 253, 254]
+    frac2, _ = n51._decode(np.array([0, 0.5, 1.0, 251 / 250]))                     # already scaled
+    np.testing.assert_allclose(frac2[:3], [0, 0.5, 1]) and None
+    assert np.isnan(frac2[3])
+    # pole hole conventions: extent counts it, area does not
+    nan_ = pp.nsidc0051_area_extent(ds)
+    ice_ = pp.nsidc0051_area_extent(pp.open_nsidc0051(n51_dir / "north" / "monthly", "north", pole_hole="ice"))
+    assert np.isnan(nan_.extent.sel(time="2009-07")).all()                       # missing month
+    np.testing.assert_allclose(nan_.extent, ice_.extent, rtol=1e-6)
+    np.testing.assert_allclose(nan_.area, ice_.area, rtol=1e-6)
+    assert float((nan_.extent - pp.nsidc0051_area_extent(ds, pole_hole_in_extent=False).extent).mean()) > 0.02
+    assert float(nan_.extent.sel(time="2008-03").squeeze()) > float(nan_.extent.sel(time="2008-09").squeeze()) > 0
+    assert np.isclose(float(ds.pole_hole_lat.sel(time="2007-06").squeeze()), 87.2, atol=0.25)
+    assert np.isclose(float(ds.pole_hole_lat.sel(time="2008-06").squeeze()), 89.18, atol=0.25)
+
+
+def test_nsidc0051_daily_and_climatology(n51_dir, grid):
+    d = pp.open_nsidc0051(n51_dir / "north" / "daily", "north", "daily")
+    assert d.sizes["time"] == 10
+    m = pp.open_nsidc0051(n51_dir / "north" / "daily", "north", "daily", monthly_means=True)
+    assert list(m.n_days.values) == [5, 5] and m.attrs["frequency"] == "monthly"
+    np.testing.assert_allclose(m.siconc.isel(time=0), d.siconc.sel(time="2008-02").mean("time"), atol=1e-6)
+    ds = pp.open_nsidc0051(n51_dir / "south" / "monthly", "south", start="2007-01", end="2010-12")
+    assert ds.sizes["time"] == 48 and ds.attrs["crs"] == "EPSG:3412"
+    c = pp.nsidc0051_climatology(ds, period=(2007, 2010), stats=("mean", "std", "q90"))
+    assert c.siconc_mean.dims == ("month", "y", "x") and set(c.data_vars) >= {"siconc_std", "siconc_q90",
+                                                                             "ice_frequency", "n_years"}
+    assert int(c.n_years.max()) == 4 and c.attrs["period"] == "2007-2010"
+    sep, feb = c.ice_frequency.sel(month=9), c.ice_frequency.sel(month=2)
+    assert float((sep * c.area).sum()) > float((feb * c.area).sum())               # Antarctic max in September
+    np.testing.assert_allclose(c.siconc_mean.sel(month=3), ds.siconc.sel(time=ds.time.dt.month == 3).mean("time")
+                               .where(c.n_years.sel(month=3) >= 2), atol=1e-6)
+    # model on the observation grid
+    conc = xr.DataArray(np.where(grid.lat.values < -60, 0.9, 0.0)[None], dims=("time", "y", "x"))
+    mo = pp.model_on_nsidc0051(conc, grid, ds)
+    assert mo.dims == ("time", "y", "x") and mo.shape[1:] == ds.siconc.shape[1:]
+    assert float(mo.where(ds.lat < -65).mean()) > 0.8 and np.isnan(mo.where(ds.land)).all()
+    import matplotlib.pyplot as plt
+    fig, ax, _ = pp.plot_nsidc0051(c.siconc_mean.sel(month=9), coastlines=False)
+    plt.close(fig)
+
+
+def test_nsidc0051_download_mocked(n51_dir, tmp_path, monkeypatch):
+    """download_nsidc0051 with a fake earthaccess (NASA servers not reachable in tests)."""
+    import shutil, sys, types
+    src = sorted((n51_dir / "north" / "monthly").glob("*.nc"))[:4]
+    base = "https://data.nsidc.earthdatacloud.nasa.gov/nsidc-cumulus-prod-protected/PM/NSIDC-0051/2/"
+
+    class G:
+        def __init__(self, p):
+            self.p = p
+
+        def data_links(self, access="external"):
+            return [base + self.p.name, base + self.p.name.replace(".nc", "_F17.png")]
+
+    calls = {}
+    fake = types.SimpleNamespace(
+        login=lambda strategy="all", persist=False: types.SimpleNamespace(authenticated=True),
+        search_data=lambda **kw: calls.setdefault("search", kw) and [G(p) for p in src],
+        download=lambda urls, local_path=None, **kw: [shutil.copy(n51_dir / "north" / "monthly" / u.split("/")[-1],
+                                                                  local_path) for u in urls])
+    monkeypatch.setitem(sys.modules, "earthaccess", fake)
+    out = pp.download_nsidc0051("north", start="2006-01-01", end="2006-12-31", directory=tmp_path, verbose=False)
+    assert calls["search"]["short_name"] == "NSIDC-0051" and calls["search"]["version"] == "2"
+    assert calls["search"]["granule_name"] == "NSIDC0051_SEAICE_PS_N25km_??????_v2.0*"
+    assert [os.path.basename(p) for p in out["north"]] == [p.name for p in src]                 # .png links skipped
+    assert os.path.isdir(tmp_path / "north" / "monthly")
+    fake.download = lambda *a, **k: pytest.fail("existing files must not be downloaded again")
+    again = pp.download_nsidc0051("north", start="2006-01-01", end="2006-12-31", directory=tmp_path, verbose=False)
+    assert again == out
+    pp.set_data_dir(tmp_path / "data")
+    try:
+        r = pp.download_observations(sources=[], nsidc0051={"hemispheres": "north", "end": "2006-12-31"},
+                                     dry_run=True, verbose=False)
+        assert r["nsidc0051_north_monthly"][0].startswith(str(tmp_path / "data" / "obs" / "nsidc0051" / "north"))
+    finally:
+        pp.set_data_dir(None)

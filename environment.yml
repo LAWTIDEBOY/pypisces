@@ -23,6 +23,7 @@ dependencies:
   - distributed
   - geopandas
   - copernicusmarine
+  - earthaccess
   # notebook and tests
   - jupyterlab
   - ipykernel

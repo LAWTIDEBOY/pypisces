@@ -11,6 +11,7 @@ data/
     socat/      SOCAT v2026 gridded fCO2
     glodap/     GLODAPv3 merged product (+ GLODAPv2.2016b mapped)
     nsidc/      NSIDC Sea Ice Index v4 (CSV)
+    nsidc0051/  NSIDC-0051 v2 sea-ice concentration maps: <hemisphere>/<frequency>/, climatology/
     cmems/      Copernicus Marine subsets (pp.cmems_subset)
     manifest.json
   masks/      region masks (see masks/README.md)

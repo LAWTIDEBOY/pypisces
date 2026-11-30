@@ -723,3 +723,91 @@ def make_nsidc_like(directory, start="1978-10-26", end="2024-12-31", seed=6):
                         f.write(f"{y}, {mm:2d}, NSIDC-0051, {H}, {ev}, {av}\n")
             paths.append(pm)
     return paths
+
+
+def _nsidc0051_sensor(date):
+    if date < pd.Timestamp("1987-07-09"):
+        return "N07"
+    if date < pd.Timestamp("1992-01-01"):
+        return "F08"
+    if date < pd.Timestamp("1995-10-01"):
+        return "F11"
+    if date < pd.Timestamp("2008-01-01"):
+        return "F13"
+    return "F17"
+
+
+def make_nsidc0051_like(directory, hemispheres=("north", "south"), frequency="monthly",
+                        start="1979-01-01", end="2024-12-31", seamask=None, missing=(), seed=7):
+    """Write NSIDC-0051 v2-like netCDF maps (same file names, grids,
+    ``<SENSOR>_ICECON`` one-byte coding and flags 251-254) in
+    ``directory/<hemisphere>/<frequency>/``, to test the readers offline.
+
+    Concentration follows a seasonal ice edge with a decreasing trend.
+    Land comes from ``seamask`` (a 1° (lat, lon) 0/1 sea mask, e.g. the
+    RECCAP2 ``seamask``) or from a crude analytic coastline; land cells next
+    to the ocean are flagged as coast, and the Arctic pole hole follows the
+    sensor periods. Dates in ``missing`` get a file without ICECON
+    variable (as NSIDC does for missing days). Returns the list of files.
+    """
+    import os
+    from .nsidc0051 import GRIDS, CELL, POLE_HOLE, nsidc0051_grid
+    rng = np.random.default_rng(seed)
+    if isinstance(hemispheres, str):
+        hemispheres = (hemispheres,)
+    freq = "MS" if frequency == "monthly" else "D"
+    dates = pd.date_range(start, end, freq=freq)
+    missing = {pd.Timestamp(m) for m in missing}
+    paths = []
+    for hemi in hemispheres:
+        g = GRIDS[hemi]
+        x = g["x0"] + CELL * np.arange(g["shape"][1])
+        y = g["y0"] - CELL * np.arange(g["shape"][0])
+        lon, lat, _ = nsidc0051_grid(hemi, x, y)
+        if seamask is not None:
+            sm = seamask
+            ilat = np.clip(np.searchsorted(sm["lat"].values, lat) - 1, 0, sm.sizes["lat"] - 1)
+            lon360 = np.where(sm["lon"].values.min() >= 0, lon % 360, (lon + 180) % 360 - 180)
+            ilon = np.clip(np.searchsorted(sm["lon"].values, lon360) - 1, 0, sm.sizes["lon"] - 1)
+            land = np.asarray(sm.values)[ilat, ilon] < 0.5
+        else:
+            alat = np.abs(lat)
+            land = (alat < 70) & (np.cos(np.deg2rad(2 * lon)) > 0.3) if hemi == "north" else (alat > 71 + 4 * np.cos(np.deg2rad(lon)))
+        pad = np.pad(~land, 1, constant_values=False)
+        near_ocean = pad[:-2, 1:-1] | pad[2:, 1:-1] | pad[1:-1, :-2] | pad[1:-1, 2:]
+        coast = land & near_ocean
+        sub = os.path.join(directory, hemi, frequency)
+        os.makedirs(sub, exist_ok=True)
+        letter = g["letter"]
+        for d in dates:
+            t = (d.dayofyear - 1) / 365.25
+            yr = d.year + t - 1979
+            if hemi == "north":    # edge farthest south in March, farthest north in September
+                edge = 70.0 - 7.0 * np.cos(2 * np.pi * (t - 0.17)) + 0.04 * yr
+                c = np.clip((lat - edge) / 6.0, 0, 1)
+            else:                  # farthest north in September, south in February
+                edge = -64.0 + 5.0 * np.cos(2 * np.pi * (t - 0.70)) - 0.01 * yr
+                c = np.clip((edge - lat) / 5.0, 0, 1)
+            c = np.clip(c * 0.97 + 0.03 * rng.standard_normal(c.shape) * (c > 0), 0, 1)
+            raw = np.rint(c * 250).astype("uint8")
+            raw[land] = 254
+            raw[coast] = 253
+            if hemi == "north":
+                for a, b, hole_lat in POLE_HOLE:
+                    if pd.Timestamp(a) <= d and (b is None or d <= pd.Timestamp(b)):
+                        raw[lat >= hole_lat] = 251
+            stamp = d.strftime("%Y%m") if frequency == "monthly" else d.strftime("%Y%m%d")
+            sensor = _nsidc0051_sensor(d)
+            ds = xr.Dataset(coords={"time": ("time", [0.0], {"units": f"days since {d:%Y-%m-%d}"}),
+                                    "y": ("y", y, {"units": "meters"}), "x": ("x", x, {"units": "meters"})},
+                            attrs={"title": "synthetic NSIDC-0051 v2-like file (pypisces tests)"})
+            ds["crs"] = xr.DataArray(np.int32(0), attrs={"grid_mapping_name": "polar_stereographic",
+                                                         "epsg": f"EPSG:{g['epsg']}"})
+            if d not in missing:
+                ds[f"{sensor}_ICECON"] = xr.DataArray(raw[None], dims=("time", "y", "x"),
+                                                      attrs={"flag_values": [251, 252, 253, 254],
+                                                             "grid_mapping": "crs"})
+            p = os.path.join(sub, f"NSIDC0051_SEAICE_PS_{letter}25km_{stamp}_v2.0.nc")
+            ds.to_netcdf(p, encoding={v: {"zlib": True} for v in ds.data_vars if v.endswith("ICECON")})
+            paths.append(p)
+    return paths

@@ -105,6 +105,7 @@ pip install -e .
 pip install -e .            # core: numpy pandas scipy xarray netCDF4 matplotlib cartopy shapely pyproj gsw
 pip install -e ".[dask]"    # dask + dask.distributed: lazy loading and parallel processing of large datasets
 pip install -e ".[cmems]"   # Copernicus Marine toolbox (copernicusmarine)
+pip install -e ".[nsidc]"   # NASA earthaccess client for the NSIDC-0051 sea-ice maps
 pip install -e ".[gis]"     # geopandas to read shapefiles (e.g. WWF MEOW) / GeoPackages; GeoJSON needs nothing
 pip install -e ".[esmf]"    # xESMF bilinear/patch regridding (install esmpy from conda-forge first)
 pip install -e ".[test]"    # pytest
@@ -128,7 +129,7 @@ be given in scripts or notebooks:
 
 ```
 data/
-  obs/        pp.download_observations(): woa23/, socat/, glodap/, nsidc/, cmems/, manifest.json
+  obs/        pp.download_observations(): woa23/, socat/, glodap/, nsidc/, nsidc0051/, cmems/, manifest.json
   masks/      WWF_Arctic.geojson (versioned); RECCAP2, WWF/TNC MEOW, MEOW/PPOW (downloaded)
   synthetic/  synthetic test case (demo, notebook)
 ```
@@ -380,6 +381,62 @@ pp.sea_ice_area_extent(ice.siconc, grid, regions=wwf)       # per region (any Re
   * NSIDC monthly values are averages of daily values: monthly-mean model
     concentrations give slightly different extents.
   * Passive microwave underestimates summer area.
+
+## Sea-ice concentration maps: NSIDC-0051
+
+NSIDC-0051 v2, *Sea Ice Concentrations from Nimbus-7 SMMR and DMSP SSM/I-SSMIS
+Passive Microwave Data* (DiGirolamo et al. 2022, doi:10.5067/MPYG15WAA4WX): daily
+and monthly maps on 25 km polar stereographic grids (EPSG:3411 north 448×304,
+EPSG:3412 south 332×316), 26 Oct 1978 – 31 Dec 2025. Forward processing has
+stopped; NSIDC-0803 continues it.
+
+```python
+pp.download_nsidc0051()                                   # monthly maps, both hemispheres, whole record (~70 MB)
+pp.download_nsidc0051("north", "daily", start="1991-01-01", end="2020-12-31")
+obs = pp.open_nsidc0051(hemisphere="north", start="1991", end="2020")     # from data/obs/nsidc0051/north/monthly
+clim = pp.nsidc0051_climatology(obs, period=(1991, 2020), stats=("mean", "std"))   # (month, y, x)
+pp.plot_nsidc0051(clim.siconc_mean.sel(month=9))          # native polar stereographic map, 15 % edge in red
+pp.nsidc0051_area_extent(obs)                             # extent and area time series (Sea Ice Index conventions)
+model = pp.model_on_nsidc0051(pp.climatology(ice.siconc), grid, obs)      # model on the 25 km grid
+bias = model - clim.siconc_mean
+```
+
+**Climatology script.** `examples/nsidc0051_climatology.py` downloads what is
+missing, then writes one netCDF per hemisphere,
+`data/obs/nsidc0051/climatology/NSIDC0051_{N,S}25km_climatology_<first>-<last>.nc`.
+For each month and cell it holds the mean and standard deviation (or any
+statistic) of the concentration, the frequency of ice presence (≥ 15 %) and the
+number of valid years. It also prints the climatological extent and area.
+
+```bash
+python examples/nsidc0051_climatology.py                          # 1991-2020, both hemispheres
+python examples/nsidc0051_climatology.py --period 1981 2010 --stats mean std median q10 q90 --plot
+python examples/nsidc0051_climatology.py --frequency daily        # monthly means of the daily maps
+python examples/nsidc0051_climatology.py --synthetic --plot       # offline test with fake files
+```
+
+* **Access.** A free NASA Earthdata Login account
+  (https://urs.earthdata.nasa.gov) and the `earthaccess` client (`pip install
+  earthaccess`, in the `[nsidc]` extra and `environment.yml`) are needed.
+  Credentials come from `~/.netrc`, from `EARTHDATA_USERNAME` /
+  `EARTHDATA_PASSWORD`, or from a prompt; `pp.nsidc0051_login(persist=True)`
+  saves them. Files already present are not downloaded again.
+  `download_observations(nsidc0051=True)` (or a dict of arguments) includes them
+  in the one-call download.
+* **Decoding.** `<SENSOR>_ICECON` holds bytes 0–250 = 0–100 %, with flags 251
+  (pole hole), 252 (missing), 253 (coast) and 254 (land). Days without data have
+  no ICECON variable and become NaN maps. The newest sensor is used when a file
+  holds several.
+* **Pole hole.** It covers 84.5°N before July 1987, 87.2°N to 2007 and 89.18°N
+  from 2008. `pole_hole="nan"` (default) leaves it missing; `"ice"` fills it
+  with ice. Extent counts it as ice and area excludes it, as in the Sea Ice
+  Index, whichever option is used. The latitude of the hole of each date is
+  kept in `pole_hole_lat`.
+* **Cell areas** are the true areas: 625 km² divided by the areal scale factor of
+  the projection, exact at 70° and about 6 % smaller near the pole.
+* **Daily maps.** `open_nsidc0051(..., frequency="daily", monthly_means=True)`
+  averages daily maps into monthly means while reading, holding one month in
+  memory. The full daily record otherwise needs about 9 GB per hemisphere.
 
 ## TEOS-10 Θ–S_A diagrams
 
@@ -683,6 +740,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `observations.py` | `download_observations`, catalogue (WOA23, SOCAT, GLODAP), `open_socat`, `open_glodap`, `glodap_to_grid`, `sample_model_at` |
 | `carbon.py` | fCO2/pCO2 conversion, Schmidt number, K0, gas-transfer velocity, `co2_flux` |
 | `cmems.py` | Copernicus Marine toolbox wrappers: `cmems_login`, `cmems_subset`, `cmems_open`, `cmems_get`, `cmems_find` |
+| `nsidc0051.py` | NSIDC-0051 v2 maps: `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `nsidc0051_area_extent`, `model_on_nsidc0051`, `plot_nsidc0051` |
 | `seaice.py` | `sea_ice_area_extent`, NSIDC readers (`open_nsidc_daily`, `open_nsidc_monthly`, `load_nsidc`), `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
 | `plotting.py` | all plots (incl. `plot_regions`); `MAP_DEFAULTS` to configure coastlines/land |
 | `synthetic.py` | synthetic test cases: simple or tripolar ORCA2-like grids (real coastlines from a sea mask), ptrc_T/grid_T, annual and monthly WOA-like files |
