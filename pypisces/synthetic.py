@@ -159,11 +159,36 @@ def make_gridT(mesh, nyears=2, start="2000-01-01", noise=0.05):
     sp = sp + noise / 5 * rng.standard_normal(pt.shape)
     pt, sp = [np.where(tmask[None], a, 0.0).astype("f4") for a in (pt, sp)]
     d4 = ("time_counter", "deptht", "y", "x")
+    # NEMO online MLD (0.03 kg/m3 from 10 m), slightly too deep in winter with a 2-week lag
+    mld = np.stack([analytic_mld(lon, lat, t.month + 0.5 - 0.5, deep_factor=1.25) for t in times])
+    mld = np.where(tmask[0][None], mld * np.exp(0.15 * rng.standard_normal(mld.shape)), 0.0).astype("f4")
     return xr.Dataset(
         {"votemper": (d4, pt, {"standard_name": "sea_water_potential_temperature", "units": "degC"}),
-         "vosaline": (d4, sp, {"standard_name": "sea_water_practical_salinity", "units": "1e-3"})},
+         "vosaline": (d4, sp, {"standard_name": "sea_water_practical_salinity", "units": "1e-3"}),
+         "mldr10_3": (("time_counter", "y", "x"), mld, {"long_name": "Mixed Layer Depth (dsigma = 0.03 wrt 10m)",
+                                                         "units": "m"})},
         coords={"time_counter": ("time_counter", times), "deptht": ("deptht", z, {"units": "m"}),
                 "nav_lon": (("y", "x"), lon.astype("f4")), "nav_lat": (("y", "x"), lat.astype("f4"))})
+
+
+def analytic_mld(lon, lat, month, deep_factor=1.0):
+    """Synthetic mixed-layer depth (m): ~20-40 m in summer and in the
+    tropics, deep winter convection in the subpolar North Atlantic
+    (Labrador/Irminger seas, up to ~800 m), along the Subantarctic Zone
+    (~300 m) and in the North Pacific (~150 m). Winter in March (north) and
+    September (south)."""
+    lon = np.asarray(lon, float)
+    lat = np.asarray(lat, float)
+    lon = (lon + 180) % 360 - 180
+    north = np.clip(np.cos(2 * np.pi * (month - 3.0) / 12), 0, None) ** 2
+    south = np.clip(np.cos(2 * np.pi * (month - 9.0) / 12), 0, None) ** 2
+    natl = 700 * np.exp(-((lat - 58) / 6) ** 2) * np.exp(-((lon + 40) / 18) ** 2)
+    npac = 130 * np.exp(-((lat - 42) / 6) ** 2) * ((lon > 140) | (lon < -140))
+    subp = 150 * np.exp(-((lat - 45) / 10) ** 2)
+    saz = 280 * np.exp(-((lat + 50) / 6) ** 2)
+    winter = np.where(lat >= 0, (natl + npac + subp) * north, saz * south)
+    base = 20 + 25 * (np.abs(lat) / 90) + 15 * np.exp(-(lat / 8) ** 2)
+    return base + deep_factor * winter
 
 
 def _woa_field(var, LON, LAT, Z, month, bias, rng):
@@ -240,7 +265,8 @@ def write_demo_files(directory=".", seamask=None, tripolar=None, monthly_obs=Tru
     tripolar = (seamask is not None) if tripolar is None else tripolar
     mesh = make_tripolar_meshmask(seamask=seamask) if tripolar else make_meshmask()
     names = dict(mesh="mesh_mask.nc", ptrc="ORCA2_1m_ptrc_T.nc", gridT="ORCA2_1m_grid_T.nc", woa_n="woa_n00.nc",
-                 woa_o="woa_o00.nc", woa_t="woa_t00.nc", woa_s="woa_s00.nc")
+                 woa_o="woa_o00.nc", woa_t="woa_t00.nc", woa_s="woa_s00.nc",
+                 mld_deboyer="mld_dr003_ref10m_like.nc", mld_sallee="GlobalML_Climato_like.mat")
     if monthly_obs:
         names.update({f"woa_{v}_monthly": f"woa_{v}_monthly.nc" for v in "nots"})
     if currents:
@@ -250,6 +276,8 @@ def write_demo_files(directory=".", seamask=None, tripolar=None, monthly_obs=Tru
     mesh.to_netcdf(p["mesh"])
     make_ptrc(mesh, nyears=nyears).to_netcdf(p["ptrc"])
     make_gridT(mesh, nyears=nyears).to_netcdf(p["gridT"])
+    make_mld_deboyer_like(p["mld_deboyer"], seamask=seamask)
+    make_mld_sallee_like(p["mld_sallee"], seamask=seamask)
     for v, bias in (("n", 2.0), ("o", -5.0), ("t", 1.0), ("s", 1.0)):
         make_woa(v, bias=bias, seamask=seamask).to_netcdf(p[f"woa_{v}"])
         if monthly_obs:
@@ -811,3 +839,79 @@ def make_nsidc0051_like(directory, hemispheres=("north", "south"), frequency="mo
             ds.to_netcdf(p, encoding={v: {"zlib": True} for v in ds.data_vars if v.endswith("ICECON")})
             paths.append(p)
     return paths
+
+
+
+def _land_from_seamask(lon, lat, seamask):
+    if seamask is None:
+        return np.zeros(np.broadcast_shapes(np.shape(lat), np.shape(lon)), bool)
+    sm = seamask.interp(lat=xr.DataArray(np.broadcast_to(lat, np.broadcast_shapes(np.shape(lat), np.shape(lon)))),
+                        lon=xr.DataArray(np.broadcast_to(lon, np.broadcast_shapes(np.shape(lat), np.shape(lon)))),
+                        method="nearest")
+    return np.asarray(sm.values) < 0.5
+
+
+def make_mld_deboyer_like(path, seamask=None, version="v2023", seed=11):
+    """Write a file in the format of the de Boyer Montégut MLD climatology
+    (``mld_dr003`` (time, lat, lon) float32 with fill value -99999, ``n_obs``,
+    ``mask``, time in days since 1-1-1, 1° grid) from :func:`analytic_mld`."""
+    import os
+    rng = np.random.default_rng(seed)
+    lat = np.arange(-89.5, 90, 1.0, dtype="f4")
+    lon = np.arange(-179.5, 180, 1.0, dtype="f4")
+    LON, LAT = np.meshgrid(lon, lat)
+    land = _land_from_seamask(lon[None, :], lat[:, None], seamask) if seamask is not None else (
+        (np.abs(LAT) > 78) & (LAT < 0) | ((LAT > 10) & (LAT < 60) & (np.abs(LON + 100) < 20)))
+    mld = np.stack([analytic_mld(LON, LAT, m + 0.5) * np.exp(0.1 * rng.standard_normal(LON.shape)) for m in range(12)])
+    mld = np.clip(mld, 10.01, None).astype("f4")
+    mld[:, land] = np.nan
+    mld[:, LAT > 86] = np.nan                         # unsampled central Arctic
+    nobs = np.where(np.isnan(mld), 0, rng.poisson(20, mld.shape)).astype("i4")
+    ds = xr.Dataset(
+        {"mask": (("lat", "lon"), (~land).astype("i2"), {"long_name": "=0 on land, =1 on ocean"}),
+         "n_obs": (("time", "lat", "lon"), nobs, {"long_name": "Number of in situ observations", "unit": "n/a"}),
+         "mld_dr003": (("time", "lat", "lon"), mld, {"long_name": "Mixed Layer Depth (MLD) 0.03 kg/m3 from 10 m",
+                                                      "unit": "m"})},
+        coords={"lat": ("lat", lat, {"unit": "degrees_north"}), "lon": ("lon", lon, {"unit": "degrees_east"}),
+                "time": ("time", np.array([14, 45, 73, 104, 134, 165, 195, 226, 257, 287, 318, 348], "i4"),
+                         {"unit": "days since 1-1-1 0:0:0"})},
+        attrs={"title": f"synthetic de Boyer Montégut-like MLD climatology ({version} format)"})
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    ds.to_netcdf(path, encoding={"mld_dr003": {"_FillValue": np.float32(-99999.0)}, "time": {"dtype": "i4"}})
+    return path
+
+
+def make_mld_sallee_like(path, seamask=None, mat_version="5", resolution=0.5, seed=12):
+    """Write a MATLAB file with a monthly MLD climatology (``lon``, ``lat``
+    vectors, ``mld`` and ``mld_std`` arrays (lon, lat, month)) to test the
+    reader of the Sallée et al. (2021) file offline. ``mat_version``: "5"
+    (scipy) or "7.3" (HDF5 with the MATLAB header and transposed storage).
+    The real file's internal names are not documented: the reader detects
+    them, so this file only mimics a plausible layout."""
+    import os
+    rng = np.random.default_rng(seed)
+    lat = np.arange(-90 + resolution / 2, 90, resolution)
+    lon = np.arange(resolution / 2, 360, resolution)           # 0-360, as often in MATLAB products
+    LAT, LON = np.meshgrid(lat, lon, indexing="ij")
+    land = _land_from_seamask(((lon + 180) % 360 - 180)[None, :], lat[:, None], seamask) if seamask is not None \
+        else np.zeros(LAT.shape, bool)
+    mld = np.stack([analytic_mld(LON, LAT, m + 0.5, deep_factor=0.9) * np.exp(0.1 * rng.standard_normal(LAT.shape))
+                    for m in range(12)])                         # (month, lat, lon)
+    mld[:, land] = np.nan
+    arr = np.transpose(mld, (2, 1, 0))                           # MATLAB order (lon, lat, month)
+    data = {"lon": lon, "lat": lat, "mld": arr, "mld_std": 0.2 * arr, "n_profiles": np.ones(arr.shape)}
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    if str(mat_version) == "7.3":
+        import h5py
+        with h5py.File(path, "w", userblock_size=512) as h:
+            for k, v in data.items():
+                v = np.atleast_2d(v) if np.ndim(v) == 1 else v
+                h.create_dataset(k, data=np.asarray(v, float).T)   # MATLAB writes column-major
+                h[k].attrs["MATLAB_class"] = np.bytes_("double")
+        header = b"MATLAB 7.3 MAT-file, Platform: GLNXA64, Created on: synthetic HDF5 schema 1.00 ."
+        with open(path, "r+b") as f:
+            f.write(header.ljust(116, b" ") + b"\x00" * 8 + b"\x00\x02IM" + b"\x00" * (512 - 128))
+    else:
+        from scipy.io import savemat
+        savemat(path, data)
+    return path

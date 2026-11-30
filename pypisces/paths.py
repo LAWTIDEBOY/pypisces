@@ -315,7 +315,8 @@ def _all_sources():
     src = []
     for res in WOA23_GRIDS:
         src += woa23_sources(tuple(WOA23_VARIABLES), tuple(WOA23_PERIODS), res)
-    src += observation_catalog(woa_variables=(), socat=tuple(SOCAT_URLS), glodap=True, glodap_mapped=True, nsidc=True)
+    src += observation_catalog(woa_variables=(), socat=tuple(SOCAT_URLS), glodap=True, glodap_mapped=True, nsidc=True,
+                               mld=True, mld_deboyer=("v2023", "v2022"), mld_sallee_trends=True)
     return src
 
 

@@ -933,7 +933,7 @@ def test_sea_ice_compare_and_plots(nsidc_dir, files, grid):
 
 
 def test_nsidc_catalog():
-    src = {s.name: s for s in pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=True)}
+    src = {s.name: s for s in pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=True, mld=False)}
     assert src["nsidc_north_daily"].url == \
         "https://noaadata.apps.nsidc.org/NOAA/G02135/north/daily/data/N_seaice_extent_daily_v4.0.csv"
     assert src["nsidc_south_daily"].url.endswith("/south/daily/data/S_seaice_extent_daily_v4.0.csv")
@@ -1194,3 +1194,96 @@ def test_natural_earth_when_available(grid, ds, tmp_path, monkeypatch):
     finally:
         pp.set_data_dir(None)
         pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")
+
+
+# ------------------------------------------------------------------- MLD
+def test_mixed_layer_depth_analytic():
+    import gsw
+    z = np.array([0.5, 5, 10, 20, 40, 60, 79, 81, 100, 150, 300, 500.])
+    S = np.stack([np.where(z <= 80, 34.0, 35.0), np.full(z.shape, 34.0)])
+    co = {"depth": z, "lon": ("x", [0., 0.]), "lat": ("x", [45., 45.])}
+    t = xr.DataArray(np.full(S.shape, 10.0), dims=("x", "depth"), coords=co)
+    s = xr.DataArray(S, dims=("x", "depth"), coords=co)
+    m = pp.mixed_layer_depth(t, s, temp_kind="potential", sal_kind="practical").values
+    assert 79 < m[0] < 81 and m[1] == 500.0                                   # halocline; fully mixed -> bottom
+    zz = np.arange(0, 201, 5.0)                                                # d(sigma0)/dz = 0.001 kg/m4 below 10 m
+    dsdS = (gsw.sigma0(35.01, 15.0) - gsw.sigma0(35.0, 15.0)) / 0.01
+    sa = 35 + np.maximum(zz - 10, 0) * 0.001 / dsdS
+    co = {"depth": zz, "lon": ("x", [0.]), "lat": ("x", [0.])}
+    t2 = xr.DataArray(np.full((1, zz.size), 15.0), dims=("x", "depth"), coords=co)
+    s2 = xr.DataArray(sa[None], dims=("x", "depth"), coords=co)
+    assert abs(pp.mixed_layer_depth(t2, s2, temp_kind="conservative", sal_kind="absolute").item() - 40.0) < 0.05
+    assert abs(pp.mixed_layer_depth(t2, s2, threshold=0.01, temp_kind="conservative", sal_kind="absolute").item()
+               - 20.0) < 0.05
+    bottom = xr.DataArray([150.0], dims="x")
+    s3 = s2 * 0 + 35.0
+    assert pp.mixed_layer_depth(t2, s3, temp_kind="conservative", sal_kind="absolute", bottom=bottom).item() == 150.0
+
+
+def test_mld_atlases_and_comparison(grid, tmp_path):
+    from pypisces import synthetic as sy
+    import matplotlib.pyplot as plt
+    deb = sy.make_mld_deboyer_like(tmp_path / "mld_dr003_ref10m_v2023.nc")
+    d = pp.open_mld_deboyer(deb)
+    assert d.mld.dims == ("month", "lat", "lon") and d.mld.shape == (12, 180, 360)
+    assert float(d.mld.min()) >= 10 and "n_obs" in d and d.attrs["threshold"] == 0.03
+    raw = xr.open_dataset(deb)
+    assert np.isnan(d.mld.where(raw.mask == 0)).all()                                       # land (fill -99999)
+    assert int(pp.open_mld_deboyer(deb, min_obs=10 ** 6).mld.count()) == 0
+    for v in ("5", "7.3"):
+        p = sy.make_mld_sallee_like(tmp_path / f"s{v}.mat", mat_version=v, resolution=2.0)
+        inv = pp.mat_inventory(p)
+        assert inv["mld"] == (180, 90, 12) and inv["lon"] == (180,)
+        sal = pp.open_mld_sallee(p)
+        assert sal.attrs["source_variable"] == "mld" and sal.mld.dims == ("month", "lat", "lon")
+        assert float(sal.lon.min()) < -170 and np.all(np.diff(sal.lon) > 0)                 # 0-360 -> -180..180
+        expect = sy.analytic_mld(-41.0, 59.0, 3.5, deep_factor=0.9)
+        assert abs(float(sal.mld.sel(month=3, lat=59, lon=-41, method="nearest")) / expect - 1) < 0.5
+    with pytest.raises(ValueError, match="cannot match|pass variable"):
+        pp.open_mld_sallee(p, variable=None, lon="lon", lat="lon")
+    # model with the NEMO online MLD
+    tt = pd.date_range("2000-01-15", periods=24, freq="MS")
+    mm = np.stack([sy.analytic_mld(grid.lon.values, grid.lat.values, t.month + 0.5) for t in tt])
+    model = xr.DataArray(mm, dims=("time", "y", "x"), coords={"time": tt}).where(grid.mask2d.values)
+    ds = xr.Dataset({"mldr10_1": model, "mldr10_3": model})
+    assert pp.find_model_mld(ds) == "mldr10_3"
+    with pytest.warns(UserWarning, match="criterion"):
+        assert pp.find_model_mld(ds[["mldr10_1"]]) == "mldr10_1"
+    on, st = pp.compare_mld(model, grid, {"deboyer": d, "sallee": sal})
+    assert set(st.atlas.values) == {"deboyer", "sallee"} and "max (winter)" in st.season.values
+    s0 = st.sel(atlas="deboyer")
+    assert float(s0.corr_log.sel(season="all months")) > 0.8 and abs(float(s0.ratio_median.sel(season="all months")) - 1) < 0.1
+    assert float(st.sel(atlas="sallee", season="max (winter)").corr_log) > 0.8
+    for f in (lambda: pp.plot_mld_maps(on["deboyer"], d), lambda: pp.plot_mld_zonal(on, {"deboyer": d, "sallee": sal}),
+              lambda: pp.plot_mld_seasonal(on, {"deboyer": d, "sallee": sal})):
+        fig, _ = f()
+        plt.close(fig)
+    assert [s.name for s in pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=False)] == \
+        ["mld_deboyer_v2023", "mld_sallee2021"]
+
+
+def test_density_unit_conversion(grid):
+    lat = np.array([-60.0, 0.0, 45.0])
+    lon = np.array([0.0, 120.0])
+    depth = np.array([0.0, 1000.0, 4000.0])
+    co = {"depth": depth, "lat": lat, "lon": lon}
+    shape = (3, 3, 2)
+    t = xr.DataArray(np.full(shape, 2.0), dims=("depth", "lat", "lon"), coords=co,
+                     attrs={"standard_name": "sea_water_temperature"})
+    s = xr.DataArray(np.full(shape, 34.7), dims=("depth", "lat", "lon"), coords=co,
+                     attrs={"standard_name": "sea_water_salinity"})
+    no3 = xr.DataArray(np.full(shape, 30.0), dims=("depth", "lat", "lon"), coords=co, attrs={"units": "umol/kg"})
+    rho = pp.seawater_density(t, s)
+    assert 1027 < float(rho.isel(depth=0).mean()) < 1029 and 1045 < float(rho.isel(depth=2).mean()) < 1048
+    assert float(pp.seawater_density(t, s, kind="potential").isel(depth=2).mean()) < 1029
+    const = pp.woa_to_model_units(no3)
+    np.testing.assert_allclose(const, 30.0 * 1025 * 1e-9)
+    real = pp.woa_to_model_units(no3, temp=t, sal=s)
+    np.testing.assert_allclose(real, 30.0 * rho * 1e-9, rtol=1e-12)
+    assert real.attrs["units"] == "mol/L" and "insitu" in real.attrs["unit_conversion"]
+    back = pp.to_obs_units(real.rename("NO3"), "NO3", density=rho)                           # round trip
+    np.testing.assert_allclose(back, 30.0, rtol=1e-12)
+    np.testing.assert_allclose(pp.to_obs_units(no3 * 0 + 1e-6, "NO3"), 1 / 1.025)            # 1 µmol/L, constant rho
+    short = t.isel(depth=slice(0, 2))                                                         # T/S shallower than data
+    part = pp.woa_to_model_units(no3, temp=short, sal=s.isel(depth=slice(0, 2)))
+    np.testing.assert_allclose(part.isel(depth=2), 30.0 * 1025 * 1e-9)                       # falls back to 1025

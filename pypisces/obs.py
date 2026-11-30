@@ -11,7 +11,8 @@ WOA_VARIABLES = {"t": "temperature", "s": "salinity", "o": "oxygen", "n": "nitra
                  "p": "phosphate", "i": "silicate", "A": "AOU", "O": "oxygen_saturation"}
 
 #: Conversion of PISCES tracers stored in mol/L to WOA units (umol/kg),
-#: using a constant density of 1025 kg/m3.  NB: in some PISCES versions /
+#: using a constant density of 1025 kg/m3 (or the actual seawater density
+#: with ``to_obs_units(..., temp=, sal=)``).  NB: in some PISCES versions /
 #: output settings NO3 and PO4 are written in carbon units (mol C/L): divide
 #: by the Redfield ratio (C:N = 122/16, C:P = 122) first - check field_def.
 MOL_PER_L_TO_UMOL_PER_KG = 1e6 / 1.025
@@ -56,11 +57,85 @@ def open_woa(paths, var="n", field="an", month=None):
     return da.drop_vars([c for c in da.coords if c not in da.dims], errors="ignore")
 
 
-def to_obs_units(da, name=None, factor=None):
-    """Convert a PISCES tracer to WOA units (see :data:`PISCES_TO_WOA`)."""
-    if factor is None:
-        factor = PISCES_TO_WOA[name or da.name][1]
-    return (da * factor).assign_attrs(da.attrs, units="umol/kg")
+RHO0 = 1025.0
+
+
+def seawater_density(temp, sal, kind="insitu", temp_kind="auto", sal_kind="auto"):
+    """Seawater density (kg/m3) from temperature and salinity (TEOS-10, gsw).
+
+    ``kind``: "insitu" (ρ(S_A, Θ, p) at the pressure of each level, the
+    density that relates a concentration per volume to one per mass at
+    depth) or "potential" (ρ(S_A, Θ, 0)). ``temp``/``sal`` as in
+    :func:`pypisces.to_teos10`: model potential temperature and practical
+    salinity, or WOA in-situ temperature (``t_an``) and salinity (``s_an``);
+    the kinds are read from the CF ``standard_name`` ("auto")."""
+    import gsw
+    from .teos10 import to_teos10
+    ts = to_teos10(temp, sal, temp_kind=temp_kind, sal_kind=sal_kind)
+    p = ts["p"] if kind == "insitu" else 0.0 * ts["p"]
+    if kind not in ("insitu", "potential"):
+        raise ValueError("kind must be 'insitu' or 'potential'")
+    rho = xr.apply_ufunc(gsw.rho, ts["SA"], ts["CT"], p, dask="parallelized", output_dtypes=[float])
+    return rho.assign_attrs(long_name=f"{'in-situ' if kind == 'insitu' else 'potential'} seawater density",
+                            units="kg/m3")
+
+
+def _density(da, density, temp, sal, kind):
+    """Density (kg/m3) aligned on ``da``: a number, a DataArray, or computed
+    from ``temp``/``sal``; where it is missing (e.g. levels deeper than the
+    T/S files) the constant :data:`RHO0` is used."""
+    if density is None and temp is None and sal is None:
+        return RHO0, "constant 1025 kg/m3"
+    if density is None:
+        if temp is None or sal is None:
+            raise ValueError("give both temp and sal to compute the density")
+        density = seawater_density(temp, sal, kind=kind)
+        how = f"{kind} density from temperature and salinity (TEOS-10)"
+    else:
+        how = "given density"
+    if isinstance(density, xr.DataArray):
+        density = density.drop_vars([c for c in density.coords if c not in density.dims], errors="ignore")
+        common = {d: da[d] for d in density.dims if d in da.dims and d in da.coords and d in density.coords}
+        if common:
+            density = density.reindex(common, method="nearest", tolerance=1e-3) if all(
+                np.issubdtype(np.asarray(v).dtype, np.number) for v in common.values()) else density.reindex(common)
+        density = density.fillna(RHO0)
+        return density, how
+    return float(density), how
+
+
+def to_obs_units(da, name=None, factor=None, temp=None, sal=None, density=None, density_kind="insitu"):
+    """Convert a PISCES tracer from mol/L to WOA/GLODAP units (µmol/kg), see
+    :data:`PISCES_TO_WOA`.
+
+    By default a constant density of 1025 kg/m3 is used. With ``temp`` and
+    ``sal`` (on the same grid as ``da``, e.g. the model ``votemper`` and
+    ``vosaline``), the actual seawater density of each cell is used instead
+    (``density_kind``: "insitu" (default) or "potential"); ``density`` gives
+    it directly (kg/m3, number or DataArray). ``factor`` replaces the whole
+    conversion (e.g. to include a Redfield ratio)."""
+    if factor is not None:
+        return (da * factor).assign_attrs(da.attrs, units="umol/kg")
+    PISCES_TO_WOA[name or da.name]          # known tracer (KeyError otherwise)
+    rho, how = _density(da, density, temp, sal, density_kind)
+    out = da * 1e9 / rho                    # mol/L * 1e6 µmol/mol / (rho/1000 kg/L)
+    return out.assign_attrs(da.attrs, units="umol/kg", unit_conversion=f"mol/L -> umol/kg with {how}")
+
+
+def woa_to_model_units(da, temp=None, sal=None, density=None, density_kind="insitu"):
+    """Convert a WOA/GLODAP concentration from µmol/kg to the PISCES units
+    (mol/L), with a constant density of 1025 kg/m3 or, with ``temp`` and
+    ``sal`` on the same grid (WOA ``t_an`` in-situ temperature and
+    ``s_an``), the actual seawater density of each cell (``density_kind``
+    "insitu" by default, or "potential"); ``density`` gives it directly.
+
+    >>> no3 = pp.open_woa("woa23_n00_01", "n")
+    >>> no3_molL = pp.woa_to_model_units(no3, temp=pp.open_woa("woa23_t00_01", "t"),
+    ...                                  sal=pp.open_woa("woa23_s00_01", "s"))
+    """
+    rho, how = _density(da, density, temp, sal, density_kind)
+    out = da * rho * 1e-9                   # µmol/kg * rho/1000 kg/L * 1e-6 mol/µmol
+    return out.assign_attrs(da.attrs, units="mol/L", unit_conversion=f"umol/kg -> mol/L with {how}")
 
 
 def _cos_weights(da):

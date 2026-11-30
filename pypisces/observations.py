@@ -105,9 +105,14 @@ def woa23_sources(variables=("t", "s", "o", "n", "p", "i"), periods=("annual", "
 
 def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_periods=("annual", "monthly"),
                         woa_resolution="1.00", socat=("yearly",), glodap=True, glodap_mapped=False, nsidc=True,
+                        mld=True, mld_deboyer=("v2023",), mld_sallee_trends=False,
                         glodap_mapped_variables=("TCO2", "TAlk", "pHtsinsitutp", "NO3", "PO4", "silicate",
                                                  "oxygen", "temperature", "salinity")):
-    """List of :class:`ObsSource` to download (nothing is downloaded)."""
+    """List of :class:`ObsSource` to download (nothing is downloaded).
+
+    ``mld``: mixed-layer depth atlases (de Boyer Montégut ``mld_deboyer``
+    versions, Sallée et al. 2021 climatology, and its trends with
+    ``mld_sallee_trends``), see :mod:`pypisces.mld`."""
     src = woa23_sources(woa_variables, woa_periods, woa_resolution) if woa_variables else []
     for kind in (socat or ()):
         src.append(ObsSource(
@@ -122,6 +127,9 @@ def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_period
     if nsidc:
         from .seaice import nsidc_sources
         src += nsidc_sources(daily=True, monthly=True)
+    if mld:
+        from .mld import mld_sources
+        src += mld_sources(deboyer=mld_deboyer, sallee=True, sallee_trends=mld_sallee_trends)
     if glodap_mapped:
         src.append(ObsSource(
             name="glodap_v2_2016b_mapped", url=GLODAP_MAPPED_ERDDAP.format(variables=",".join(glodap_mapped_variables)),
