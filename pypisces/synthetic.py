@@ -966,3 +966,74 @@ def make_glodap_mapped_like(directory, seamask=None, layout="archive", seed=13):
         ds.to_netcdf(p, encoding={k: {"zlib": True}, f"{k}_error": {"zlib": True}})
         paths.append(p)
     return paths
+
+
+
+def analytic_spco2(lon, lat, t):
+    """Synthetic surface pCO2 (µatm) at time ``t`` (pandas Timestamp):
+    supersaturated tropics (equatorial Pacific upwelling), undersaturated
+    subpolar/temperate oceans with a seasonal cycle, rising ~1.8 µatm/yr."""
+    lon = (np.asarray(lon, float) + 180) % 360 - 180
+    lat = np.asarray(lat, float)
+    m = t.month + 0.5
+    yr = t.year + (t.dayofyear - 1) / 365.25 - 2000
+    eq = 60 * np.exp(-(lat / 6) ** 2) * np.exp(-((lon + 120) / 45) ** 2)
+    subpolar = -45 * np.exp(-((np.abs(lat) - 50) / 12) ** 2)
+    seas = 25 * np.sign(lat) * np.cos(2 * np.pi * (m - 8) / 12) * np.clip(np.abs(lat) / 60, 0, 1)
+    return 370 + 1.8 * yr + eq + subpolar + seas
+
+
+def make_chau2022_like(path, start="1995-01", end="2004-12", resolution=1.0, seamask=None, kind="my", seed=14):
+    """Write a file in the layout of the Chau et al. (2022) Copernicus Marine
+    product (``time``, ``latitude``, ``longitude``; ``spco2`` µatm,
+    ``fgco2`` mol C m-2 yr-1 positive into the ocean, and their
+    ``_uncertainty``), at a coarse ``resolution`` for tests."""
+    import os
+    rng = np.random.default_rng(seed)
+    lat = np.arange(-90 + resolution / 2, 90, resolution)
+    lon = np.arange(-180 + resolution / 2, 180, resolution)
+    LON, LAT = np.meshgrid(lon, lat)
+    land = _land_from_seamask(lon[None, :], lat[:, None], seamask) if seamask is not None else np.zeros(LAT.shape, bool)
+    ice = np.abs(LAT) > 75
+    times = pd.date_range(start, end, freq="MS") + pd.Timedelta(days=14)
+    sp, fg = [], []
+    for t in times:
+        p = analytic_spco2(LON, LAT, t) + 5 * rng.standard_normal(LAT.shape)
+        patm = 370 + 1.9 * (t.year - 2000)
+        k = 0.065 * (1 + 0.5 * np.clip(np.abs(LAT) / 60, 0, 1))                 # mol m-2 yr-1 uatm-1
+        f = -k * (p - patm)
+        sp.append(np.where(land, np.nan, p))
+        fg.append(np.where(land, np.nan, np.where(ice, 0.0, f)))
+    sp, fg = np.array(sp, "f4"), np.array(fg, "f4")
+    d3 = ("time", "latitude", "longitude")
+    ds = xr.Dataset({"spco2": (d3, sp, {"units": "micro atm"}), "spco2_uncertainty": (d3, np.full_like(sp, 15.0)),
+                     "fgco2": (d3, fg, {"units": "mol m-2 yr-1"}), "fgco2_uncertainty": (d3, np.abs(fg) * 0.3 + 0.1)},
+                    coords={"time": times, "latitude": lat, "longitude": lon},
+                    attrs={"title": f"synthetic Chau et al. (2022)-like file ({kind})"})
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    ds.to_netcdf(path)
+    return path
+
+
+def make_diad_co2(mesh, start="1995-01-01", nyears=10, seed=15):
+    """Synthetic PISCES ``diad_T``-like Dataset with ``Cflx`` (air-sea CO2
+    flux, mol m-2 s-1, positive into the ocean) and ``pCO2sea`` (µatm) on
+    the ORCA grid, consistent with :func:`make_chau2022_like` but with a
+    stronger Southern Ocean sink."""
+    rng = np.random.default_rng(seed)
+    lon, lat = mesh.glamt[0].values, mesh.gphit[0].values
+    tmask = mesh.tmask[0, 0].values.astype(bool)
+    times = pd.date_range(start, periods=12 * nyears, freq="MS") + pd.Timedelta(days=14)
+    pc, fl = [], []
+    for t in times:
+        p = analytic_spco2(lon, lat, t) - 12 * np.exp(-((lat + 50) / 8) ** 2) + 5 * rng.standard_normal(lat.shape)
+        patm = 370 + 1.9 * (t.year - 2000)
+        k = 0.065 * (1 + 0.5 * np.clip(np.abs(lat) / 60, 0, 1))
+        f = -k * (p - patm) * np.where(np.abs(lat) > 75, 0.0, 1.0) / (365.25 * 86400)
+        pc.append(np.where(tmask, p, np.nan))
+        fl.append(np.where(tmask, f, np.nan))
+    d3 = ("time_counter", "y", "x")
+    return xr.Dataset({"Cflx": (d3, np.array(fl, "f4"), {"units": "mol/m2/s", "long_name": "DIC flux"}),
+                       "pCO2sea": (d3, np.array(pc, "f4"), {"units": "uatm"})},
+                      coords={"time_counter": times, "nav_lon": (("y", "x"), lon.astype("f4")),
+                              "nav_lat": (("y", "x"), lat.astype("f4"))})

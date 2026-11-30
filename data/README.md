@@ -13,7 +13,7 @@ data/
     nsidc/      NSIDC Sea Ice Index v4 (CSV)
     nsidc0051/  NSIDC-0051 v2 sea-ice concentration maps: <hemisphere>/<frequency>/
     mld/        MLD climatologies: de Boyer Montégut (netCDF), Sallée et al. 2021 (MATLAB)
-    cmems/      Copernicus Marine subsets (pp.cmems_subset)
+    cmems/      Copernicus Marine subsets (pp.cmems_subset); chau2022/: Chau et al. (2022) pCO2 and CO2 fluxes
     manifest.json
   masks/      region masks (see masks/README.md)
     WWF_Arctic.geojson                      custom Arctic WWF mask, versioned

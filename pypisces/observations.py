@@ -282,7 +282,7 @@ def download_file(url, dest, retries=3, timeout=120, chunk=1 << 20, expect_netcd
 
 
 def download_observations(directory=None, sources=None, overwrite=False, dry_run=False, keep_going=True,
-                          cmems=None, nsidc0051=None, verbose=True, **catalog_kwargs):
+                          cmems=None, nsidc0051=None, chau2022=None, verbose=True, **catalog_kwargs):
     """Download (once) all the observational datasets needed for the
     evaluation, into ``directory``.
 
@@ -307,6 +307,10 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
         ``{"frequency": "daily", "start": "1991-01-01"}``): NSIDC-0051 v2
         sea-ice concentration maps, into ``<directory>/nsidc0051`` (needs a
         NASA Earthdata account and ``pip install earthaccess``).
+    chau2022 : True or a dict of :func:`pypisces.download_chau2022`
+        arguments: Chau et al. (2022) surface pCO2 and air-sea CO2 fluxes
+        (Copernicus Marine, ``pp.cmems_login()`` once), into
+        ``<directory>/cmems/chau2022``.
 
     Returns
     -------
@@ -386,6 +390,19 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
             failed["nsidc0051"] = f"{type(err).__name__}: {err}"
             if verbose:
                 print("NSIDC-0051 failed:", err)
+    if chau2022:
+        from .chau2022 import download_chau2022
+        req = {} if chau2022 is True else dict(chau2022)
+        req.setdefault("directory", os.path.join(directory, "cmems", "chau2022"))
+        try:
+            for kind, path in download_chau2022(dry_run=dry_run, overwrite=overwrite, verbose=verbose, **req).items():
+                result[f"chau2022_{kind}"] = path
+        except Exception as err:
+            if not keep_going:
+                raise
+            failed["chau2022"] = f"{type(err).__name__}: {err}"
+            if verbose:
+                print("Chau et al. (2022) failed:", err)
     if cmems:
         from .cmems import cmems_subset
         for req in cmems:

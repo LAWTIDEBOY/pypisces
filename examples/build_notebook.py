@@ -36,6 +36,7 @@ md(r"""
 | 14 | Multi-model benchmark heat map | `benchmark`, `plot_benchmark`, `benchmark_table`, `rank_models` |
 | 14c | SOCAT fCO2, CO2 fluxes, GLODAP bottles and mapped climatology | `open_socat`, `co2_flux`, `fco2_from_pco2`, `open_glodap`, `glodap_to_grid`, `sample_model_at`, `glodap_mapped_in_model_units` |
 | 14d | Sea-ice area and extent vs NSIDC | `sea_ice_area_extent`, `load_nsidc`, `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
+| 14g | Surface pCO2 and CO2 fluxes vs Chau et al. (2022) | `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
 | 14f | Mixed-layer depth vs atlases | `open_mld_deboyer`, `open_mld_sallee`, `find_model_mld`, `mixed_layer_depth`, `compare_mld`, `plot_mld_maps`, `plot_mld_zonal`, `plot_mld_seasonal` |
 | 14e | Sea-ice concentration maps (NSIDC-0051) | `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `model_on_nsidc0051`, `nsidc0051_area_extent`, `plot_nsidc0051` |
 | 14b | Currents on U/V points vs altimetry | `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
@@ -93,6 +94,11 @@ if USE_SYNTHETIC:   # tripolar ORCA2-like grid with the real land/sea mask of th
     GLODAP_MAPPED_DIR = os.path.join(SYN, "glodap_mapped")        # fake GLODAPv2.2016b mapped files
     synthetic.make_glodap_mapped_like(GLODAP_MAPPED_DIR, seamask=xr.open_dataset(RECCAP).seamask)
     MLD_DEBOYER, MLD_SALLEE = f["mld_deboyer"], f["mld_sallee"]   # fake MLD atlases (real formats)
+    CHAU_DIR = os.path.join(SYN, "chau2022")                      # fake Chau et al. (2022) files (product layout)
+    synthetic.make_chau2022_like(os.path.join(CHAU_DIR, "chau2022_my_like.nc"), "1995-01", "2004-12",
+                                 seamask=xr.open_dataset(RECCAP).seamask)
+    DIAD = os.path.join(SYN, "ORCA2_1m_diad_T.nc")                # PISCES diad_T-like: Cflx, pCO2sea
+    synthetic.make_diad_co2(xr.open_dataset(MESH), start="1995-01-01", nyears=10).to_netcdf(DIAD)
 else:
     MESH  = "/path/to/mesh_mask.nc"
     PTRC  = "/path/to/ORCA2_1m_*_ptrc_T.nc"        # glob patterns are accepted
@@ -110,6 +116,8 @@ else:
     GLODAP_MAPPED_DIR = None                         # data/obs/glodap/mapped (download_observations(glodap_mapped=True))
     MLD_DEBOYER = pp.obs_path("mld_deboyer_v2023")   # MLD atlases (download_observations(mld=True))
     MLD_SALLEE = pp.obs_path("mld_sallee2021")
+    CHAU_DIR = None                                  # data/obs/cmems/chau2022 (pp.download_chau2022())
+    DIAD = "/path/to/ORCA2_1m_*_diad_T.nc"           # Cflx, pCO2 (or CMIP fgco2, spco2)
     WOA_MONTHLY = {v: [pp.obs_path(f"woa23_{v}{m:02d}_01") for m in range(1, 13)] for v in "nots"}
 
 try:
@@ -864,6 +872,36 @@ fig, axes = pp.plot_mld_seasonal(on_atl, atl)
 mld_ts = pp.mixed_layer_depth(T.votemper.isel(time=slice(0, 12)), T.vosaline.isel(time=slice(0, 12)),
                               threshold=0.03, ref_depth=10, bottom=grid.bathymetry)
 print(mld_ts.attrs["long_name"], float(mld_ts.median()))
+""")
+
+md(r"""
+## 14g. Surface pCO2 and air–sea CO2 fluxes: Chau et al. (2022)
+
+The CMEMS-LSCE-FFNN product (Chau et al. 2022; Copernicus Marine `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008`,
+doi:10.48670/moi-00047): monthly 0.25° surface pCO2 (µatm) and air–sea CO2 flux (mol C m⁻² yr⁻¹, positive into the
+ocean) from 1985, plus pH, TA, DIC and Ω, with uncertainties. `download_chau2022()` gets it with the Copernicus Marine
+toolbox; `open_chau2022(coarsen=4)` joins the multi-year and near-real-time datasets at 1°. `to_chau_units` puts the
+model on the same units and sign, `co2_flux_budget` integrates the fluxes (PgC/yr) globally, by latitude band or in any
+regions, and `compare_surface_carbon` compares the fields on the product grid. Here the product is synthetic.
+""")
+code(r"""
+# pp.cmems_login(); pp.download_chau2022()                   # real data: once
+obs_c = pp.open_chau2022(CHAU_DIR, coarsen=2)                # 2° here (the real product: coarsen=4 for 1°)
+diad = pp.open_nemo(DIAD, grid=grid)
+flux = pp.to_chau_units(diad[pp.find_model_carbon(diad, "fgco2")], "fgco2")   # mol/m2/s -> mol C m-2 yr-1
+pco2 = pp.to_chau_units(diad[pp.find_model_carbon(diad, "spco2")], "spco2")
+bm, bo = pp.co2_flux_budget(flux, grid), pp.co2_flux_budget(obs_c.fgco2)
+print("mean sink (PgC/yr):", bm.flux.mean("time").round(2).to_pandas().to_dict(), "| product:",
+      bo.flux.mean("time").round(2).to_pandas().to_dict())
+fig, axes = pp.plot_co2_flux_budget(bm, bo)
+""")
+code(r"""
+on_c, st_c = pp.compare_surface_carbon(pco2, grid, obs_c.spco2)
+print(st_c.attrs["months"]); print(st_c.to_dataframe().round(3))
+fig, axes = pp.plot_comparison(on_c.mean("time"), obs_c.spco2.mean("time"), cmap="RdYlBu_r",
+                               titles=("model pCO2", "Chau et al. (2022)", "model − product"), cbar_label="µatm")
+# per RECCAP2 basin
+print(pp.co2_flux_budget(flux, grid, regions=masks["open_ocean"]).flux.mean("time").round(3).to_pandas())
 """)
 
 md(r"""

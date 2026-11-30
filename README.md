@@ -350,6 +350,7 @@ obs = pp.download_observations(                               # -> data/obs/
         nsidc=True,                                         # NSIDC sea-ice extent/area (Arctic, Antarctic)
         mld=True,                                           # MLD atlases (de Boyer Montégut, Sallée et al.)
         nsidc0051=True,                                     # NSIDC-0051 sea-ice maps (Earthdata login)
+        chau2022=True,                                      # Chau et al. (2022) pCO2 and CO2 fluxes (Copernicus Marine)
         cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # Copernicus Marine (after pp.cmems_login())
 woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or obs["woa23_n00_01"]
 ```
@@ -360,6 +361,7 @@ woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or 
 | SOCAT v2026 | `socat.info/gridded_{yearly,monthly,decadal}_nc_ncei_v26` (NCEI 0315110) | gridded surface fCO2, 1° |
 | GLODAPv3 | `ncei.noaa.gov/data/oceans/ncei/ocads/data/0315582/GLODAPv3_Merged_Master_File.nc` | merged bottle data product (~1.5 M samples, 1972–2023) |
 | GLODAPv2.2016b mapped | NOAA NCEI archive `0162565/.../GLODAPv2.2016b_MappedClimatologies.tar.gz`, GEOMAR mirror (`glodap_mapped_source="erddap"`: EMODnet ERDDAP) | 1° climatology, 33 depth surfaces, all variables (optional) |
+| Chau et al. (2022) | Copernicus Marine `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008` (doi:10.48670/moi-00047): `cmems_obs-mob_glo_bgc-car_{my,nrt}_irr-i` | monthly surface pCO2, air-sea CO2 flux, pH, TA, DIC, Ω, 0.25°, 1985– |
 | MLD de Boyer Montégut | SEANOE `seanoe.org/data/00806/91774` (v2023, v2022) | monthly MLD, 0.03 kg/m³ from 10 m, 1° |
 | MLD Sallée et al. (2021) | Zenodo record 5776180 (`GlobalML_Climato_1970_2018.mat`; trends with `mld_sallee_trends=True`) | MLD climatology 1970–2018 (MATLAB) |
 | NSIDC Sea Ice Index v4 | `noaadata.apps.nsidc.org/NOAA/G02135/{north,south}/{daily,monthly}/data/` | daily extent, monthly extent and area (CSV) |
@@ -433,6 +435,51 @@ pp.glodap_mapped_in_model_units(density_kind="potential", errors=True)    # opti
   (cached), or `pp.woa_to_model_units(no3, temp=t_an, sal=s_an)` for any field.
   In the other direction, `pp.to_obs_units(ds.NO3, "NO3", temp=ds_T.votemper,
   sal=ds_T.vosaline)` converts the model with its own density.
+
+### Surface pCO2 and air-sea CO2 fluxes: Chau et al. (2022)
+
+The CMEMS-LSCE-FFNN reconstruction (Chau et al. 2022, Biogeosciences 19,
+1087–1109; Copernicus Marine product
+`MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008`, doi:10.48670/moi-00047) maps the
+SOCAT fCO2 with neural networks. It provides monthly, 0.25°, global
+coastal + open ocean fields from 1985: `spco2` (µatm), `fgco2` (mol C m⁻² yr⁻¹,
+**positive into the ocean**, already scaled by the ice-free fraction, no
+riverine correction), `ph`, `talk`, `tco2`, `omega_ar`, `omega_ca`, each with
+`<name>_uncertainty`.
+
+```python
+pp.cmems_login()                                          # once (free Copernicus Marine account)
+pp.download_chau2022()                                    # spco2, fgco2 + uncertainties, multi-year + NRT
+pp.download_chau2022(variables="all", datasets="my")      # the 7 variables
+obs = pp.open_chau2022(coarsen=4)                         # one monthly series, 0.25° -> 1° (area-weighted)
+diad = pp.open_nemo("ORCA2_1m_*_diad_T.nc", grid=grid)
+flux = pp.to_chau_units(diad[pp.find_model_carbon(diad, "fgco2")], "fgco2")   # e.g. Cflx mol/m2/s -> mol C m-2 yr-1
+pco2 = pp.to_chau_units(diad[pp.find_model_carbon(diad, "spco2")], "spco2")   # Pa -> µatm if needed
+bm, bo = pp.co2_flux_budget(flux, grid), pp.co2_flux_budget(obs.fgco2)        # PgC/yr: global, >30°N, tropics, <30°S
+pp.co2_flux_budget(flux, grid, regions=pp.reccap2_masks(target=grid)["open_ocean"])   # per RECCAP2 basin
+pp.plot_co2_flux_budget(bm, bo)                           # annual series and seasonal cycle per region
+on_obs, stats = pp.compare_surface_carbon(pco2, grid, obs.spco2)   # space / seasonal / interannual statistics
+pp.plot_comparison(on_obs.mean("time"), obs.spco2.mean("time"))
+```
+
+* **Download** needs `pip install copernicusmarine` and `pp.cmems_login()`
+  once. Files go to `data/obs/cmems/chau2022` and are not downloaded again.
+  `open_chau2022` joins the multi-year and near-real-time datasets, keeping
+  the multi-year values where they overlap.
+* **Units and sign.** `to_chau_units` converts model pCO2 (Pa, atm → µatm)
+  and fluxes (kg C m⁻² s⁻¹ as CMIP `fgco2`, mol m⁻² s⁻¹, mmol m⁻² d⁻¹,
+  g C m⁻² yr⁻¹ → mol C m⁻² yr⁻¹). `positive="out_of_ocean"` flips an
+  outgassing-positive flux. PISCES `Cflx` is the downward minus the upward flux
+  in the versions I know (`p4zflx.F90`), but check yours.
+* **Budgets** (`co2_flux_budget`) integrate with true cell areas: ORCA areas
+  for the model, spherical cell areas for the product. Missing values count as
+  zero.
+* **Comparison** (`compare_surface_carbon`) regrids the model monthly series
+  onto the product grid over the common months. It reports bias, RMSE,
+  correlation and std ratio of the time-mean maps (`space`), of the mean
+  seasonal anomalies (`seasonal`), and of the monthly anomalies
+  (`interannual`).
+* Cite Chau et al. (2022) and the Copernicus Marine product DOI.
 
 ## Sea-ice area and extent vs NSIDC
 
@@ -870,6 +917,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `obs.py` | `open_woa`, `to_obs_units`, `woa_to_model_units`, `woa_in_model_units`, `seawater_density`, `compare` |
 | `glodap_mapped.py` | GLODAPv2.2016b mapped climatology: `open_glodap_mapped`, `glodap_mapped_in_model_units` |
 | `mld.py` | MLD atlases, `mixed_layer_depth`, `compare_mld`, MLD plots |
+| `chau2022.py` | Chau et al. (2022) pCO2/CO2 flux product: `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
 | `derived.py` | cache of derived datasets in `data/derived`: `cached`, `clear_derived` |
 | `regions.py` | `RegionMask`, RECCAP2 and MEOW/PPOW loaders, per-region diagnostics |
 | `teos10.py` | TEOS-10 conversions (`to_teos10`, `sigma`, `freezing_temperature`) and `plot_ts` |

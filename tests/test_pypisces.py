@@ -1365,3 +1365,65 @@ def test_woa_in_model_units_cached(tmp_path):
             pp.woa_in_model_units("p")
     finally:
         pp.set_data_dir(None)
+
+
+# ----------------------------------------------------- Chau et al. (2022)
+def test_chau2022(grid, tmp_path, monkeypatch):
+    import sys
+    import types
+    import matplotlib.pyplot as plt
+    from pypisces import synthetic as sy
+    from pypisces import chau2022 as ch
+    d = tmp_path / "chau"
+    sy.make_chau2022_like(d / "chau2022_my_a.nc", "2000-01", "2001-12", resolution=2.0)
+    sy.make_chau2022_like(d / "chau2022_nrt_a.nc", "2001-07", "2002-06", resolution=2.0, kind="nrt", seed=3)
+    obs = pp.open_chau2022(d)
+    assert obs.sizes["time"] == 30 and obs.spco2.dims == ("time", "lat", "lon")
+    my = xr.open_dataset(d / "chau2022_my_a.nc").fgco2.sel(time="2001-09")
+    np.testing.assert_allclose(obs.fgco2.sel(time="2001-09").values, my.values)                # overlap: multi-year kept
+    assert obs.fgco2.attrs["units"] == "mol m-2 yr-1" and obs.attrs["fgco2_sign"] == "positive into the ocean"
+    c = pp.open_chau2022(d, coarsen=3, variables=["spco2"])
+    assert c.spco2.shape[1:] == (30, 60) and set(c.data_vars) == {"spco2", "spco2_uncertainty"}
+    # units and sign
+    one = xr.DataArray(1.0)
+    assert float(pp.to_chau_units(one.assign_attrs(units="Pa"), "spco2")) == pytest.approx(9.8692, rel=1e-4)
+    assert float(pp.to_chau_units(one.assign_attrs(units="mol/m2/s"), "fgco2")) == pytest.approx(31557600)
+    assert float(pp.to_chau_units(one.assign_attrs(units="kg m-2 s-1"), "fgco2")) == pytest.approx(31557600 / 0.012011)
+    assert float(pp.to_chau_units(one.assign_attrs(units="mol m-2 yr-1"), "fgco2", positive="out_of_ocean")) == -1
+    with pytest.raises(ValueError):
+        pp.to_chau_units(one.assign_attrs(units="furlong"), "fgco2")
+    # budgets: uniform 1 mol C m-2 yr-1 over the ocean
+    unit = xr.DataArray(np.ones((2,) + grid.lat.shape), dims=("time", "y", "x"),
+                        coords={"time": pd.date_range("2000-01-15", periods=2, freq="MS")}).where(grid.mask2d.values)
+    b = pp.co2_flux_budget(unit, grid)
+    expect = float((grid.area * grid.mask2d).sum()) * 0.012011e-12
+    assert float(b.flux.sel(region="global").isel(time=0)) == pytest.approx(expect, rel=1e-9)
+    parts = b.flux.sel(region=["north of 30°N", "tropics 30°S-30°N", "south of 30°S"]).sum("region")
+    np.testing.assert_allclose(parts, b.flux.sel(region="global"), rtol=1e-9)
+    bo = pp.co2_flux_budget(obs.fgco2)
+    assert 1 < float(bo.flux.sel(region="global").mean()) < 8
+    # model comparison
+    diad = sy.make_diad_co2(_mesh_like(grid), start="2000-01-01", nyears=3)
+    model = pp.to_chau_units(diad.Cflx.rename(time_counter="time"), "fgco2")
+    pco2 = pp.to_chau_units(diad.pCO2sea.rename(time_counter="time"), "spco2")
+    assert pp.find_model_carbon(diad, "fgco2") == "Cflx" and pp.find_model_carbon(diad, "spco2") == "pCO2sea"
+    on, st = pp.compare_surface_carbon(pco2, grid, obs.spco2)
+    assert st.attrs["months"].endswith("(30)") and float(st.corr.sel(component="space")) > 0.9
+    fig, _ = pp.plot_co2_flux_budget(pp.co2_flux_budget(model, grid), bo)
+    plt.close(fig)
+    # download through the Copernicus Marine toolbox (mocked)
+    calls = []
+    fake = types.SimpleNamespace(subset=lambda **kw: calls.append(kw) or types.SimpleNamespace(
+        file_path=os.path.join(kw["output_directory"], kw["output_filename"])))
+    monkeypatch.setitem(sys.modules, "copernicusmarine", fake)
+    out = pp.download_chau2022(directory=tmp_path / "dl", verbose=False)
+    assert [c["dataset_id"] for c in calls] == [ch.DATASETS["my"], ch.DATASETS["nrt"]]
+    assert set(calls[0]["variables"]) == {"spco2", "fgco2", "spco2_uncertainty", "fgco2_uncertainty"}
+    assert calls[0]["start_datetime"] == "1985-01-01" and calls[1]["start_datetime"] is None
+    assert out["my"].endswith("chau2022_my_fgco2_spco2_198501-latest.nc")
+
+
+def _mesh_like(grid):
+    """Minimal mesh-mask-like Dataset of a test grid for the synthetic generators."""
+    return xr.Dataset({"glamt": (("t", "y", "x"), grid.lon.values[None]), "gphit": (("t", "y", "x"), grid.lat.values[None]),
+                       "tmask": (("t", "z", "y", "x"), grid.mask2d.values[None, None].astype("i1"))})
