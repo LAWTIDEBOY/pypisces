@@ -757,7 +757,12 @@ def test_catalog_urls():
     assert len([s for s in src if s.group == "WOA23"]) == 2 * 13
     assert names["socat_v2026_yearly"].url == "https://socat.info/gridded_yearly_nc_ncei_v26"
     assert names["glodap_v3_merged"].url.endswith("/0315582/GLODAPv3_Merged_Master_File.nc")
-    assert "GLODAPv2_2016b_MappedClimatologies.nc?TCO2,TAlk" in names["glodap_v2_2016b_mapped"].url
+    gm = names["glodap_v2_2016b_mapped"]
+    assert gm.url.endswith("/0162565/1.1/data/0-data/mapped/GLODAPv2.2016b_MappedClimatologies.tar.gz")
+    assert gm.extra["mirrors"][0].endswith("GLODAPv2.2016b.MappedProduct.tar.gz")
+    er = pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=False, mld=False, glodap_mapped=True,
+                                glodap_mapped_source="erddap")[0]
+    assert "GLODAPv2_2016b_MappedClimatologies.nc?TCO2,PI_TCO2,Cant,TAlk" in er.url
     q = pp.woa23_sources(("o",), ("seasonal",), "0.25")
     assert [s.url.rsplit("/", 1)[1] for s in q] == [f"woa23_all_o{p}_04.nc" for p in (13, 14, 15, 16)]
 
@@ -1287,3 +1292,76 @@ def test_density_unit_conversion(grid):
     short = t.isel(depth=slice(0, 2))                                                         # T/S shallower than data
     part = pp.woa_to_model_units(no3, temp=short, sal=s.isel(depth=slice(0, 2)))
     np.testing.assert_allclose(part.isel(depth=2), 30.0 * 1025 * 1e-9)                       # falls back to 1025
+
+
+def test_glodap_mapped_and_derived_cache(tmp_path):
+    import gsw
+    import time
+    from pypisces import synthetic as sy
+    pp.set_data_dir(tmp_path / "data")
+    try:
+        files = sy.make_glodap_mapped_like(pp.obs_dir("glodap", "mapped"))
+        assert len(files) == 14
+        ds = pp.open_glodap_mapped()
+        assert set(ds.data_vars) == set(pp.glodap_mapped.GLODAP_MAPPED_VARIABLES)
+        assert ds.TCO2.dims == ("depth", "lat", "lon") and ds.depth.size == 33 and float(ds.depth[-1]) == 5500
+        assert float(ds.lon.min()) == -179.5 and np.all(np.diff(ds.lon) > 0)                      # 20.5-379.5 wrapped
+        assert "TCO2_error" in pp.open_glodap_mapped(errors=True)
+        m = pp.glodap_mapped_in_model_units(verbose=False)
+        i = dict(depth=29, lat=60, lon=100)
+        lat, lon = float(ds.lat[i["lat"]]), float(ds.lon[i["lon"]])
+        p = gsw.p_from_z(-float(ds.depth[i["depth"]]), lat)
+        sa = gsw.SA_from_SP(float(ds.salinity[i]), p, lon, lat)
+        rho = gsw.rho(sa, gsw.CT_from_t(sa, float(ds.temperature[i]), p), p)
+        assert abs(float(m.density[i]) - rho) < 1e-3
+        for v in ("TCO2", "PI_TCO2", "Cant", "TAlk", "NO3", "PO4", "silicate", "oxygen"):
+            np.testing.assert_allclose(float(m[v][i]), float(ds[v][i]) * rho * 1e-9, rtol=1e-6)
+        assert m.TAlk.attrs["units"] == "eq/L" and m.NO3.attrs["units"] == "mol/L"
+        for v in ("pHtsinsitutp", "pHts25p0", "OmegaA", "OmegaC", "temperature", "salinity"):
+            assert bool((m[v] == ds[v]).all()) or bool((m[v].fillna(-1) == ds[v].fillna(-1)).all())
+        pot = pp.glodap_mapped_in_model_units(density_kind="potential", verbose=False)
+        assert float(pot.density[i]) < float(m.density[i]) - 15                                   # no pressure effect
+        cache = pp.derived_path("glodap_v2_2016b_mapped_molL_insitu")
+        t0 = os.path.getmtime(cache)
+        pp.glodap_mapped_in_model_units(verbose=False)                                           # read back
+        assert os.path.getmtime(cache) == t0
+        time.sleep(1.1)
+        os.utime(files[0])                                                                        # newer source
+        pp.glodap_mapped_in_model_units(verbose=False)
+        assert os.path.getmtime(cache) > t0
+        sub = pp.glodap_mapped_in_model_units(variables=["NO3"], verbose=False)                   # other params
+        assert "NO3" in sub and "TCO2" not in sub
+        assert len(pp.clear_derived("glodap*")) == 2 and not os.path.exists(cache)
+        # generic cache with a DataArray
+        calls = []
+        f = lambda: (calls.append(1), xr.DataArray([1.0, 2.0], dims="x", name="a"))[1]
+        a = pp.cached("test_a", f, params={"k": 1}, verbose=False)
+        b = pp.cached("test_a", f, params={"k": 1}, verbose=False)
+        assert isinstance(b, xr.DataArray) and b.name == "a" and len(calls) == 1
+        pp.cached("test_a", f, params={"k": 2}, verbose=False)
+        assert len(calls) == 2
+        pp.cached("test_a", f, params={"k": 2}, cache=False)
+        assert len(calls) == 3
+        e = sy.make_glodap_mapped_like(tmp_path / "erddap", layout="erddap")                     # ERDDAP layout
+        d2 = pp.open_glodap_mapped(tmp_path / "erddap", variables=["NO3", "temperature"])
+        assert d2.NO3.dims == ("depth", "lat", "lon") and float(d2.depth[-1]) == 5500
+    finally:
+        pp.set_data_dir(None)
+
+
+def test_woa_in_model_units_cached(tmp_path):
+    from pypisces import synthetic as sy
+    pp.set_data_dir(tmp_path / "data")
+    try:
+        for v, bias in (("n", 2.0), ("t", 1.0), ("s", 1.0)):
+            os.makedirs(os.path.dirname(pp.obs_path(f"woa23_{v}00_01")), exist_ok=True)
+            sy.make_woa(v, bias=bias).to_netcdf(pp.obs_path(f"woa23_{v}00_01"))
+        a = pp.woa_in_model_units("n", verbose=False)
+        assert a.attrs["units"] == "mol/L" and os.path.exists(pp.derived_path("woa23_n00_01_molL_insitu"))
+        n = pp.open_woa("woa23_n00_01", "n")
+        rho = pp.seawater_density(pp.open_woa("woa23_t00_01", "t"), pp.open_woa("woa23_s00_01", "s"))
+        np.testing.assert_allclose(a.values, (n * rho.fillna(1025) * 1e-9).values, rtol=1e-6)
+        with pytest.raises(FileNotFoundError):
+            pp.woa_in_model_units("p")
+    finally:
+        pp.set_data_dir(None)

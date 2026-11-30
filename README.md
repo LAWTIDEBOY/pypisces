@@ -130,8 +130,11 @@ It can be moved anywhere, e.g. to a scratch file system (see below).
 
 ```
 data/
-  obs/        pp.download_observations(): woa23/, socat/, glodap/, nsidc/, nsidc0051/, cmems/, manifest.json
+  obs/        pp.download_observations(): woa23/, socat/, glodap/ (+ mapped/), nsidc/, nsidc0051/, mld/,
+              cmems/, manifest.json
   masks/      WWF_Arctic.geojson (versioned); RECCAP2, WWF/TNC MEOW, MEOW/PPOW (downloaded)
+  derived/    datasets computed from the observations, kept so they are computed once
+              (unit conversions with the seawater density, climatologies...)
   cartopy/    Natural Earth land and coastlines for the maps (pp.download_natural_earth)
   synthetic/  synthetic test case (demo, notebook)
 ```
@@ -148,6 +151,15 @@ pp.reccap2_subregions(target=grid)            # masks from data/masks
 pp.wwf_arctic_masks(target=grid)
 pp.load_nsidc()
 ```
+
+**Derived datasets are computed once.** Conversions and climatologies made
+from the observations (`pp.glodap_mapped_in_model_units()`,
+`pp.woa_in_model_units()`, the Sallée et al. MLD read from MATLAB, the
+NSIDC-0051 climatologies of `examples/nsidc0051_climatology.py`) are written
+to `data/derived/<name>.nc` and read back by later calls. A file is recomputed
+when a source file is newer or the parameters differ (`overwrite=True` forces
+it). `pp.cached(name, compute, sources=..., params=...)` does the same for
+your own derived fields, and `pp.clear_derived("glodap*")` deletes cached files.
 
 Only the custom Arctic WWF mask (`data/masks/WWF_Arctic.geojson`) is versioned;
 the official masks and the observations are downloaded (sources and citations
@@ -336,6 +348,8 @@ obs = pp.download_observations(                               # -> data/obs/
         socat=("yearly", "monthly"),                        # SOCAT v2026 gridded fCO2
         glodap=True, glodap_mapped=True,                    # GLODAPv3 bottles (+ GLODAPv2.2016b mapped)
         nsidc=True,                                         # NSIDC sea-ice extent/area (Arctic, Antarctic)
+        mld=True,                                           # MLD atlases (de Boyer Montégut, Sallée et al.)
+        nsidc0051=True,                                     # NSIDC-0051 sea-ice maps (Earthdata login)
         cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # Copernicus Marine (after pp.cmems_login())
 woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or obs["woa23_n00_01"]
 ```
@@ -345,7 +359,9 @@ woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or 
 | WOA23 | `ncei.noaa.gov/data/oceans/woa/WOA23/DATA/<var>/netcdf/<decade>/<res>/woa23_<decade>_<v><period>_<grid>.nc` | T, S (`decav`), O2, O2sat, AOU, NO3, PO4, Si (`all`); annual `00`, monthly `01–12`, seasonal `13–16`; 5°, 1°, 0.25° |
 | SOCAT v2026 | `socat.info/gridded_{yearly,monthly,decadal}_nc_ncei_v26` (NCEI 0315110) | gridded surface fCO2, 1° |
 | GLODAPv3 | `ncei.noaa.gov/data/oceans/ncei/ocads/data/0315582/GLODAPv3_Merged_Master_File.nc` | merged bottle data product (~1.5 M samples, 1972–2023) |
-| GLODAPv2.2016b mapped | EMODnet Physics ERDDAP `GLODAPv2_2016b_MappedClimatologies` | 1° climatology, 33 depth surfaces (optional) |
+| GLODAPv2.2016b mapped | NOAA NCEI archive `0162565/.../GLODAPv2.2016b_MappedClimatologies.tar.gz`, GEOMAR mirror (`glodap_mapped_source="erddap"`: EMODnet ERDDAP) | 1° climatology, 33 depth surfaces, all variables (optional) |
+| MLD de Boyer Montégut | SEANOE `seanoe.org/data/00806/91774` (v2023, v2022) | monthly MLD, 0.03 kg/m³ from 10 m, 1° |
+| MLD Sallée et al. (2021) | Zenodo record 5776180 (`GlobalML_Climato_1970_2018.mat`; trends with `mld_sallee_trends=True`) | MLD climatology 1970–2018 (MATLAB) |
 | NSIDC Sea Ice Index v4 | `noaadata.apps.nsidc.org/NOAA/G02135/{north,south}/{daily,monthly}/data/` | daily extent, monthly extent and area (CSV) |
 | Copernicus Marine | `copernicusmarine` toolbox | any dataset, e.g. DUACS altimetry (`pp.cmems.ALTIMETRY_MONTHLY`) |
 
@@ -385,6 +401,38 @@ interpolation, sample month of a climatology) rather than regridding.
 `open_glodap` strips the version prefix (`G2…`, `G3…`) and applies the WOCE
 flags (`secondary_qc=True` for the secondary-QC flag). `to_obs_units` also
 converts PISCES `DIC` and `Alkalini` (mol/L) to µmol/kg.
+
+### GLODAPv2.2016b mapped climatology in model units
+
+The GLODAPv2.2016b mapped climatology (Lauvset et al. 2016, 1°, 33 depth
+surfaces) holds TCO2 and pH normalised to 2002, pre-industrial TCO2
+(`PI_TCO2`), anthropogenic carbon (`Cant`, 2002), alkalinity, nitrate,
+phosphate, silicate, oxygen, Ω aragonite and calcite, temperature and salinity.
+All of it can be converted to the PISCES units with the seawater density of
+each cell, computed (TEOS-10) from the GLODAP temperature and salinity:
+
+```python
+pp.download_observations(glodap_mapped=True)              # official archive (~213 MB), once
+gm = pp.open_glodap_mapped()                              # µmol/kg, Dataset (depth, lat, lon)
+gmol = pp.glodap_mapped_in_model_units()                  # mol/L (TAlk eq/L); first call computes and saves
+gmol.TCO2, gmol.Cant, gmol.PI_TCO2, gmol.NO3, gmol.oxygen, gmol.density   # next calls read data/derived/
+model_dic = pp.regrid_like(ds.DIC.mean("time"), grid, gmol.TCO2)          # compare in mol/L
+pp.glodap_mapped_in_model_units(density_kind="potential", errors=True)    # options (cached separately)
+```
+
+* Concentrations (TCO2, PI_TCO2, Cant, TAlk, NO3, PO4, silicate, oxygen, and
+  their `_error` fields with `errors=True`) are multiplied by ρ × 10⁻⁹
+  (µmol/kg × kg/m³ → mol/L). pH, Ω, temperature and salinity are kept as they
+  are, and `density` (kg/m³) is added.
+* ρ is the in-situ density by default (S_A, Θ and the pressure of each depth
+  surface): the volume concentration a model holds at that depth. It is about
+  2 % larger than 1025 kg/m³ at 4000 m. `density_kind="potential"` uses
+  ρ(S_A, Θ, 0) instead. GLODAP temperature is taken as in-situ temperature
+  (`temp_kind=` to change it).
+* WOA fields get the same treatment: `pp.woa_in_model_units("n", "00", "01")`
+  (cached), or `pp.woa_to_model_units(no3, temp=t_an, sal=s_an)` for any field.
+  In the other direction, `pp.to_obs_units(ds.NO3, "NO3", temp=ds_T.votemper,
+  sal=ds_T.vosaline)` converts the model with its own density.
 
 ## Sea-ice area and extent vs NSIDC
 
@@ -442,10 +490,12 @@ bias = model - clim.siconc_mean
 
 **Climatology script.** `examples/nsidc0051_climatology.py` downloads what is
 missing, then writes one netCDF per hemisphere,
-`data/obs/nsidc0051/climatology/NSIDC0051_{N,S}25km_climatology_<first>-<last>.nc`.
-For each month and cell it holds the mean and standard deviation (or any
-statistic) of the concentration, the frequency of ice presence (≥ 15 %) and the
-number of valid years. It also prints the climatological extent and area.
+`data/derived/NSIDC0051_{N,S}25km_climatology_<first>-<last>.nc`, which later
+runs read back instead of recomputing (`--overwrite` to force; recomputed
+automatically if the maps or the options change). For each month and cell it
+holds the mean and standard deviation (or any statistic) of the concentration,
+the frequency of ice presence (≥ 15 %) and the number of valid years. It also
+prints the climatological extent and area.
 
 ```bash
 python examples/nsidc0051_climatology.py                          # 1991-2020, both hemispheres
@@ -476,6 +526,53 @@ python examples/nsidc0051_climatology.py --synthetic --plot       # offline test
 * **Daily maps.** `open_nsidc0051(..., frequency="daily", monthly_means=True)`
   averages daily maps into monthly means while reading, holding one month in
   memory. The full daily record otherwise needs about 9 GB per hemisphere.
+
+## Mixed-layer depth vs observed climatologies
+
+```python
+pp.download_observations(mld=True)                         # de Boyer Montégut v2023 + Sallée et al. (2021), once
+T = pp.open_nemo("ORCA2_1m_*_grid_T.nc", grid=grid)
+mld = T[pp.find_model_mld(T)]                              # mldr10_3 preferred (0.03 kg/m3 from 10 m)
+# or from T/S with the same criterion as the atlases:
+# mld = pp.mixed_layer_depth(T.votemper, T.vosaline, threshold=0.03, ref_depth=10, bottom=grid.bathymetry)
+atlases = pp.open_mld_atlases()                            # {"deboyer_v2023": ..., "sallee2021": ...}
+on_atlas, stats = pp.compare_mld(mld, grid, atlases, period=(1991, 2020))
+stats.to_dataframe()                                       # per atlas and season: bias, rmse, corr, corr_log...
+pp.plot_mld_maps(on_atlas["deboyer_v2023"], atlases["deboyer_v2023"])   # winter / summer: model, obs, bias
+pp.plot_mld_zonal(on_atlas, atlases)                       # zonal means of winter and summer MLD
+pp.plot_mld_seasonal(on_atlas, atlases)                    # seasonal cycle in regions (or regions=RegionMask)
+```
+
+`examples/mld_evaluation.py --mesh mesh_mask.nc --gridT "ORCA2_1m_*_grid_T.nc"`
+does all of this and saves the figures, a statistics table (CSV) and the model
+climatology on each atlas grid (`--from-ts` to compute the MLD from T/S,
+`--synthetic` to test offline).
+
+| atlas | method | grid |
+|---|---|---|
+| de Boyer Montégut (2023), SEANOE doi:10.17882/91774, CC BY 4.0 | σ0 threshold 0.03 kg/m³ from 10 m, ~7.3 M Argo and WOD profiles 1970–2021, mapped by kriging | 1°, monthly |
+| Sallée et al. (2021), Zenodo doi:10.5281/zenodo.5776180, CC BY 4.0 | method of Sallée et al. (2021, Nature 591, 592–598) without the 1970–2018 trend | monthly (MATLAB) |
+
+* **Same criterion.** The atlases use a density threshold (de Boyer
+  Montégut: 0.03 kg/m³ from 10 m). NEMO `mldr10_3` uses the same criterion
+  and is preferred; `mldr10_1` (0.01 kg/m³) gives shallower MLDs, so
+  `find_model_mld` warns. `mixed_layer_depth` computes the MLD from T/S with
+  any criterion: σ0 (TEOS-10) interpolated at the reference depth, the first
+  level exceeding it by the threshold, and linear interpolation between levels;
+  where the threshold is never reached, the MLD is the bottom. The MLD of
+  monthly-mean profiles is usually shallower than the monthly mean of the
+  instantaneous MLD, so prefer the online `mldr10_3` when it exists.
+* **Statistics** are area-weighted on each atlas grid. They are given for all
+  months, for the deepest month of each cell ("max (winter)"), the shallowest
+  ("min (summer)") and JFM/AMJ/JAS/OND. `corr_log` and `ratio_median` (median
+  model/atlas) are less dominated by the few very deep winter values.
+* **The Sallée et al. file** is MATLAB (v5 or v7.3/HDF5). Its MLD array and
+  coordinates are detected automatically; `pp.mat_inventory(path)` lists the
+  content, and `open_mld_sallee(variable=..., lon=..., lat=...)` sets them. It
+  is parsed once, then read from `data/derived`.
+* Citations: de Boyer Montégut (2023), SEANOE, doi:10.17882/91774 and de Boyer
+  Montégut et al. (2004), JGR 109, C12003; Sallée et al. (2021), Nature 591,
+  592–598.
 
 ## TEOS-10 Θ–S_A diagrams
 
@@ -770,7 +867,10 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `diagnostics.py` | horizontal/volume/vertical/zonal/meridional/time statistics, profiles, Hovmöller |
 | `sections.py` | great-circle sections, zonal/meridional sections |
 | `regrid.py` | `RegularRegridder`, `regrid_like`, `interp_depth`, `WOA_DEPTHS` |
-| `obs.py` | `open_woa`, `to_obs_units`, `compare` |
+| `obs.py` | `open_woa`, `to_obs_units`, `woa_to_model_units`, `woa_in_model_units`, `seawater_density`, `compare` |
+| `glodap_mapped.py` | GLODAPv2.2016b mapped climatology: `open_glodap_mapped`, `glodap_mapped_in_model_units` |
+| `mld.py` | MLD atlases, `mixed_layer_depth`, `compare_mld`, MLD plots |
+| `derived.py` | cache of derived datasets in `data/derived`: `cached`, `clear_derived` |
 | `regions.py` | `RegionMask`, RECCAP2 and MEOW/PPOW loaders, per-region diagnostics |
 | `teos10.py` | TEOS-10 conversions (`to_teos10`, `sigma`, `freezing_temperature`) and `plot_ts` |
 | `taylor.py` | `taylor_stats`, `taylor_diagram`, `TaylorDiagram` |
@@ -788,7 +888,10 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 ## Notes and caveats
 
 * **Units**: PISCES tracers are in mol/L; WOA nutrients/O2 in µmol/kg.
-  `to_obs_units` uses ρ = 1025 kg/m³. In some PISCES versions/output setups NO3 and
+  `to_obs_units` / `woa_to_model_units` use ρ = 1025 kg/m³ by default, or the
+  actual in-situ (or potential) seawater density with `temp=`/`sal=` or
+  `density=` (`pp.seawater_density`, TEOS-10): up to ~2 % difference at depth.
+  In some PISCES versions/output setups NO3 and
   PO4 are written in carbon units — check your `field_def` and divide by the
   Redfield ratio if needed (`to_obs_units(da, factor=...)`).
 * **Land values**: NEMO often writes 0 on land; `open_nemo(..., grid=grid)` masks

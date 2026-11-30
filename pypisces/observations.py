@@ -66,6 +66,11 @@ SOCAT_URLS = {
     "decadal": "https://socat.info/gridded_decadal_nc_ncei_v26",
 }
 GLODAP_V3_URL = "https://www.ncei.noaa.gov/data/oceans/ncei/ocads/data/0315582/GLODAPv3_Merged_Master_File.nc"
+#: GLODAPv2.2016b mapped climatology (Lauvset et al. 2016), official archive
+#: (one netCDF per variable) and the GEOMAR mirror.
+GLODAP_MAPPED_URL = ("https://www.nodc.noaa.gov/archive/arc0107/0162565/1.1/data/0-data/mapped/"
+                     "GLODAPv2.2016b_MappedClimatologies.tar.gz")
+GLODAP_MAPPED_MIRRORS = ["https://glodap.info/glodap_files/v2.2023/GLODAPv2.2016b.MappedProduct.tar.gz"]
 GLODAP_MAPPED_ERDDAP = ("https://erddap.emodnet-physics.eu/erddap/griddap/GLODAPv2_2016b_MappedClimatologies.nc?"
                         "{variables}")
 
@@ -106,8 +111,7 @@ def woa23_sources(variables=("t", "s", "o", "n", "p", "i"), periods=("annual", "
 def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_periods=("annual", "monthly"),
                         woa_resolution="1.00", socat=("yearly",), glodap=True, glodap_mapped=False, nsidc=True,
                         mld=True, mld_deboyer=("v2023",), mld_sallee_trends=False,
-                        glodap_mapped_variables=("TCO2", "TAlk", "pHtsinsitutp", "NO3", "PO4", "silicate",
-                                                 "oxygen", "temperature", "salinity")):
+                        glodap_mapped_variables=None, glodap_mapped_source="archive"):
     """List of :class:`ObsSource` to download (nothing is downloaded).
 
     ``mld``: mixed-layer depth atlases (de Boyer Montégut ``mld_deboyer``
@@ -131,11 +135,23 @@ def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_period
         from .mld import mld_sources
         src += mld_sources(deboyer=mld_deboyer, sallee=True, sallee_trends=mld_sallee_trends)
     if glodap_mapped:
-        src.append(ObsSource(
-            name="glodap_v2_2016b_mapped", url=GLODAP_MAPPED_ERDDAP.format(variables=",".join(glodap_mapped_variables)),
-            filename=os.path.join("glodap", "GLODAPv2.2016b_MappedClimatologies.nc"), group="GLODAP",
-            description="GLODAPv2.2016b mapped climatology, 1x1 deg, 33 depth surfaces (EMODnet ERDDAP mirror)",
-            citation="Lauvset et al. (2016) ESSD 8, 325-340, doi:10.5194/essd-8-325-2016"))
+        cit = "Lauvset et al. (2016) ESSD 8, 325-340, doi:10.5194/essd-8-325-2016"
+        if glodap_mapped_source == "erddap":
+            from .glodap_mapped import GLODAP_MAPPED_VARIABLES
+            names = glodap_mapped_variables or list(GLODAP_MAPPED_VARIABLES)
+            src.append(ObsSource(
+                name="glodap_v2_2016b_mapped", url=GLODAP_MAPPED_ERDDAP.format(variables=",".join(names)),
+                filename=os.path.join("glodap", "mapped", "GLODAPv2.2016b_MappedClimatologies.nc"), group="GLODAP",
+                description="GLODAPv2.2016b mapped climatology, 1x1 deg, 33 depth surfaces (EMODnet ERDDAP mirror)",
+                citation=cit))
+        else:
+            src.append(ObsSource(
+                name="glodap_v2_2016b_mapped", url=GLODAP_MAPPED_URL,
+                filename=os.path.join("glodap", "mapped", "GLODAPv2.2016b_MappedClimatologies.tar.gz"),
+                group="GLODAP", citation=cit,
+                description="GLODAPv2.2016b mapped climatology, 1x1 deg, 33 depth surfaces, one netCDF per variable "
+                            "(NOAA NCEI archive, ~213 MB)",
+                extra={"mirrors": GLODAP_MAPPED_MIRRORS, "archive_glob": "*GLODAPv2*2016b*.nc", "archive_min": 10}))
     return src
 
 
@@ -313,21 +329,36 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
         with open(manifest_path) as f:
             manifest = json.load(f)
     result, failed = {}, {}
+    import glob as _g
     for s in sources:
         dest = os.path.join(directory, s.filename)
         if dry_run:
             print(f"[dry run] {s.name}: {s.url} -> {dest}")
             result[s.name] = dest
             continue
-        if os.path.exists(dest) and os.path.getsize(dest) > 0 and not overwrite:
+        unpacked = sorted(_g.glob(os.path.join(os.path.dirname(dest), s.extra["archive_glob"]))) \
+            if s.extra.get("archive_glob") else []
+        if not overwrite and (len(unpacked) >= s.extra.get("archive_min", 1)
+                              or (os.path.exists(dest) and os.path.getsize(dest) > 0)):
             if verbose:
-                print(f"already there: {dest}")
-            result[s.name] = dest
+                print(f"already there: {os.path.dirname(dest) if unpacked else dest}")
+            result[s.name] = unpacked if unpacked else dest
             continue
         if verbose:
             print(f"downloading {s.name} ...")
         try:
-            files = download_file(s.url, dest, expect_netcdf=s.expect_netcdf, progress=verbose)
+            last = None
+            for url in [s.url] + list(s.extra.get("mirrors", [])):
+                try:
+                    files = download_file(url, dest, expect_netcdf=s.expect_netcdf and not s.extra.get("archive_glob"),
+                                          progress=verbose)
+                    break
+                except Exception as err:          # next mirror
+                    last = err
+                    if verbose and url != (list(s.extra.get("mirrors", [])) or [s.url])[-1]:
+                        print(f"  {url} failed ({type(err).__name__}), trying a mirror")
+            else:
+                raise last
             result[s.name] = files[0] if len(files) == 1 else files
             manifest[s.name] = {**{k: v for k, v in asdict(s).items() if k != "extra"},
                                 "files": [os.path.relpath(p, directory) for p in files],

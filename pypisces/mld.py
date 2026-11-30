@@ -197,18 +197,29 @@ def _axis_1d(a, axis):
     return np.ravel(a)
 
 
-def open_mld_sallee(path=None, variable=None, lon=None, lat=None):
+def open_mld_sallee(path=None, variable=None, lon=None, lat=None, cache=True):
     """Sallée et al. (2021) MLD climatology (MATLAB file) as a Dataset
     ``mld`` (month, lat, lon) in m.
 
     The MLD array (a numeric array whose name contains "mld", with 12
     months), the longitudes and latitudes are found automatically; give
     ``variable``, ``lon``, ``lat`` (names from :func:`mat_inventory`) if
-    needed. Depths stored as negative numbers are made positive."""
+    needed. Depths stored as negative numbers are made positive.
+
+    ``cache``: the standardised climatology is kept in ``<data>/derived``
+    (netCDF), so the large MATLAB file is parsed only once."""
     from .paths import obs_path
+    from .derived import cached
     path = obs_path("mld_sallee2021") if path is None else os.fspath(path)
     if not os.path.exists(path):
         raise FileNotFoundError(f"{path} not found: run pp.download_observations(mld=True) first")
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return cached(f"mld_sallee2021_{stem}", lambda: _read_sallee(path, variable, lon, lat), sources=[path],
+                  params={"path": os.path.abspath(path), "variable": variable, "lon": lon, "lat": lat},
+                  cache=cache, verbose=False)
+
+
+def _read_sallee(path, variable, lon, lat):
     content = read_mat(path)
     inv = "\n".join(f"  {k}: {np.shape(v)}" for k, v in content.items())
     lon_name = lon or next((k for k in content if _LON.search(k)), None)

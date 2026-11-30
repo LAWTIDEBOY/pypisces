@@ -915,3 +915,54 @@ def make_mld_sallee_like(path, seamask=None, mat_version="5", resolution=0.5, se
         from scipy.io import savemat
         savemat(path, data)
     return path
+
+
+def make_glodap_mapped_like(directory, seamask=None, layout="archive", seed=13):
+    """Write GLODAPv2.2016b mapped-like files to test the readers offline.
+
+    ``layout="archive"``: one file per variable named
+    ``GLODAPv2.2016b.<var>.nc`` with dims (depth_surface, lat, lon), a
+    ``Depth`` variable, longitudes 20.5-379.5 and ``<var>_error`` fields, as
+    in the NCEI archive; ``"erddap"``: one file with all variables, dims
+    (depth, latitude, longitude) where depth is the surface index 0-32.
+    Concentrations in µmol/kg; temperature in situ."""
+    import os
+    from .glodap_mapped import GLODAP_DEPTHS, GLODAP_MAPPED_VARIABLES
+    rng = np.random.default_rng(seed)
+    os.makedirs(directory, exist_ok=True)
+    lat = np.arange(-89.5, 90, 1.0)
+    lon = np.arange(20.5, 380, 1.0)
+    Z, LAT, LON = np.meshgrid(GLODAP_DEPTHS, lat, lon, indexing="ij")
+    ocean = np.ones(LAT.shape[1:], bool) if seamask is None else ~_land_from_seamask(
+        ((lon + 180) % 360 - 180)[None, :], lat[:, None], seamask)
+    deep = 1 - np.exp(-Z / 800)
+    fields = {
+        "temperature": 2 + 24 * np.cos(np.deg2rad(LAT)) ** 2 * np.exp(-Z / 600),
+        "salinity": 34.7 + 0.6 * np.cos(np.deg2rad(LAT)) * np.exp(-Z / 1000),
+        "oxygen": 250 - 120 * np.exp(-((Z - 700) / 400) ** 2) * np.cos(np.deg2rad(LAT)) ** 2,
+        "NO3": 2 + 33 * deep, "PO4": 0.2 + 2.2 * deep, "silicate": 2 + 120 * deep * (LAT < 30),
+        "TCO2": 2000 + 260 * deep, "PI_TCO2": 1950 + 300 * deep, "Cant": 50 * np.exp(-Z / 500),
+        "TAlk": 2300 + 80 * deep, "pHtsinsitutp": 8.1 - 0.3 * deep, "pHts25p0": 7.95 - 0.35 * deep,
+        "OmegaA": 0.5 + 3.5 * np.exp(-Z / 400), "OmegaC": 0.8 + 5 * np.exp(-Z / 600),
+    }
+    for k in fields:
+        fields[k] = np.where(ocean[None], fields[k] * (1 + 0.002 * rng.standard_normal(LAT.shape)), np.nan)
+    paths = []
+    if layout == "erddap":
+        ds = xr.Dataset({k: (("depth", "latitude", "longitude"), v.astype("f4")) for k, v in fields.items()},
+                        coords={"depth": ("depth", np.arange(33.0)), "latitude": lat,
+                                "longitude": (lon + 180) % 360 - 180})
+        ds = ds.sortby("longitude")
+        p = os.path.join(directory, "GLODAPv2.2016b_MappedClimatologies.nc")
+        ds.to_netcdf(p)
+        return [p]
+    for k, v in fields.items():
+        ds = xr.Dataset({k: (("depth_surface", "lat", "lon"), v.astype("f4"),
+                             {"units": GLODAP_MAPPED_VARIABLES[k][1]}),
+                         f"{k}_error": (("depth_surface", "lat", "lon"), (0.02 * np.abs(v)).astype("f4")),
+                         "Depth": (("depth_surface",), GLODAP_DEPTHS)},
+                        coords={"lat": ("lat", lat), "lon": ("lon", lon)})
+        p = os.path.join(directory, f"GLODAPv2.2016b.{k}.nc")
+        ds.to_netcdf(p, encoding={k: {"zlib": True}, f"{k}_error": {"zlib": True}})
+        paths.append(p)
+    return paths

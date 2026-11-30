@@ -9,9 +9,10 @@ data/
   obs/        observations from pp.download_observations()
     woa23/      World Ocean Atlas 2023 (T, S, O2, nutrients...)
     socat/      SOCAT v2026 gridded fCO2
-    glodap/     GLODAPv3 merged product (+ GLODAPv2.2016b mapped)
+    glodap/     GLODAPv3 merged product; mapped/: GLODAPv2.2016b mapped climatology
     nsidc/      NSIDC Sea Ice Index v4 (CSV)
-    nsidc0051/  NSIDC-0051 v2 sea-ice concentration maps: <hemisphere>/<frequency>/, climatology/
+    nsidc0051/  NSIDC-0051 v2 sea-ice concentration maps: <hemisphere>/<frequency>/
+    mld/        MLD climatologies: de Boyer Montégut (netCDF), Sallée et al. 2021 (MATLAB)
     cmems/      Copernicus Marine subsets (pp.cmems_subset)
     manifest.json
   masks/      region masks (see masks/README.md)
@@ -19,6 +20,7 @@ data/
     RECCAP2_region_masks_all_v20221025.nc   downloaded the first time (pp.download_masks)
     meow/                                   WWF/TNC MEOW shapefile, downloaded the first time
     meow_ppow.geojson                       UNEP-WCMC MEOW/PPOW, downloaded when first used
+  derived/    datasets computed once from the observations (unit conversions, climatologies)
   cartopy/    Natural Earth land and coastlines for the maps (pp.download_natural_earth)
   synthetic/  synthetic test case written by the demo and the notebook
 ```

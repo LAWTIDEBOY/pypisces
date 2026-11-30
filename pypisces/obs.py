@@ -168,3 +168,32 @@ def compare(model, obs, dims=("lat", "lon"), region=None):
         "std_ratio": np.sqrt(vm / vo),
         "n": valid.sum(dims),
     })
+
+
+def woa_in_model_units(var="n", period="00", resolution="01", density_kind="insitu", cache=True, overwrite=False,
+                       verbose=True):
+    """A downloaded WOA23 nutrient/oxygen field converted from µmol/kg to
+    mol/L with the seawater density computed from the WOA temperature and
+    salinity of the same period and resolution, cached in ``<data>/derived``.
+
+    ``var``: "n", "p", "i", "o" (or "A" AOU); ``period``: "00" annual,
+    "01".."12" monthly, "13".."16" seasonal; ``resolution``: "01" (1°),
+    "5d", "04" (0.25°) as in the catalogue names (``pp.obs_path``).
+    Monthly T/S stop at 1500 m: deeper levels (if any) use 1025 kg/m3."""
+    from .derived import cached
+    from .paths import obs_path
+    names = {k: f"woa23_{k}{period}_{resolution}" for k in (var, "t", "s")}
+    paths = {k: obs_path(n) for k, n in names.items()}
+    for k, p in paths.items():
+        import os
+        if not os.path.exists(p):
+            raise FileNotFoundError(f"{p} not found: download it with pp.download_observations()")
+
+    def compute():
+        da = open_woa(paths[var], var)
+        out = woa_to_model_units(da, temp=open_woa(paths["t"], "t"), sal=open_woa(paths["s"], "s"),
+                                 density_kind=density_kind)
+        return out.rename(f"{var}_molL")
+
+    return cached(f"{names[var]}_molL_{density_kind}", compute, sources=list(paths.values()),
+                  params={"density_kind": density_kind}, overwrite=overwrite, cache=cache, verbose=verbose)

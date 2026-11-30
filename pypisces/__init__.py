@@ -30,7 +30,8 @@ from .sections import section, zonal_section, meridional_section, great_circle_p
 from .regrid import (
     WOA_DEPTHS, PointInterpolator, RegularRegridder, regrid_to_regular, regrid_like, interp_depth, regular_axes,
 )
-from .obs import open_woa, to_obs_units, woa_to_model_units, seawater_density, compare, PISCES_TO_WOA
+from .obs import (open_woa, to_obs_units, woa_to_model_units, woa_in_model_units, seawater_density, compare,
+                  PISCES_TO_WOA)
 from .plotting import (
     plot_map, plot_depth_section, plot_section, plot_zonal_mean, plot_meridional_mean, plot_hovmoller,
     plot_profile, plot_timeseries, plot_comparison, plot_regions,
@@ -64,11 +65,13 @@ from .nsidc0051 import (
     nsidc0051_grid, nsidc0051_dir,
 )
 from .naturalearth import download_natural_earth
+from .derived import cached, clear_derived, derived_path
+from .glodap_mapped import open_glodap_mapped, glodap_mapped_in_model_units
 from .mld import (
     open_mld_deboyer, open_mld_sallee, open_mld_atlases, mixed_layer_depth, find_model_mld, compare_mld,
     model_mld_climatology, mld_on_atlas, plot_mld_maps, plot_mld_zonal, plot_mld_seasonal, mat_inventory,
 )
-from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld
+from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.17.0"
+__version__ = "0.18.0"

@@ -14,8 +14,8 @@ with --plot, maps March and September.
     python examples/nsidc0051_climatology.py --synthetic --plot    # offline test with fake files
 
 Inputs:  data/obs/nsidc0051/<hemisphere>/<frequency>/NSIDC0051_SEAICE_PS_*.nc
-Outputs: data/obs/nsidc0051/climatology/NSIDC0051_{N,S}25km_climatology_<first>-<last>.nc
-         (data/synthetic/nsidc0051/climatology/ with --synthetic)
+Outputs: data/derived/NSIDC0051_{N,S}25km_climatology_<first>-<last>[_<stats>].nc, reused by later
+         runs (recomputed if the maps change; --overwrite to force); data/synthetic/... with --synthetic
          examples/figures/nsidc0051_climatology_<hemisphere>.png (with --plot)
 
 Run it once to log in with ~/.netrc, or give EARTHDATA_USERNAME and
@@ -47,7 +47,8 @@ def main(argv=None):
                    help="Arctic pole hole: filled with ice (Sea Ice Index convention) or left missing")
     p.add_argument("--min-years", type=int, default=None, help="minimum valid years per cell (default: half)")
     p.add_argument("--no-download", action="store_true", help="use only the files already downloaded")
-    p.add_argument("--out", default=None, help="output folder (default: data/obs/nsidc0051/climatology)")
+    p.add_argument("--out", default=None, help="also copy the netCDF files to this folder")
+    p.add_argument("--overwrite", action="store_true", help="recompute even if the climatology is cached")
     p.add_argument("--plot", action="store_true", help="map the March and September climatologies")
     p.add_argument("--offline", action="store_true",
                    help="maps without Natural Earth coastlines even if on disk (by default they are used when "
@@ -59,10 +60,8 @@ def main(argv=None):
     first, last = a.period
     if a.offline:
         pp.plotting.MAP_DEFAULTS.update(coastlines=False)
-    # synthetic test files and their climatology stay apart from the real observations
-    out_dir = a.out or (pp.synthetic_dir("nsidc0051", "climatology") if a.synthetic
-                        else pp.obs_dir("nsidc0051", "climatology"))
-    os.makedirs(out_dir, exist_ok=True)
+    if a.out:
+        os.makedirs(a.out, exist_ok=True)
     src_dir = None
     if a.synthetic:
         from pypisces.synthetic import make_nsidc0051_like
@@ -82,27 +81,33 @@ def main(argv=None):
     written = []
     for hemi in a.hemispheres:
         folder = None if src_dir is None else os.path.join(src_dir, hemi, a.frequency)
-        print(f"\n== {hemi}: reading {a.frequency} maps {first}-{last}")
-        ds = pp.open_nsidc0051(folder, hemisphere=hemi, frequency=a.frequency,
-                               start=f"{first}-01-01", end=f"{last}-12-31",
-                               pole_hole=a.pole_hole, monthly_means=(a.frequency == "daily"))
-        years = sorted(set(ds.time.dt.year.values))
-        print(f"   {ds.sizes['time']} months, years {years[0]}-{years[-1]}, sensors "
-              f"{', '.join(sorted(set(s for s in ds.sensor.values if s)))}")
-
-        clim = pp.nsidc0051_climatology(ds, period=(first, last), stats=a.stats, threshold=a.threshold,
-                                        min_years=a.min_years)
-        clim.attrs.update(pole_hole=a.pole_hole, input_frequency=a.frequency,
-                          history=f"pypisces {pp.__version__}: examples/nsidc0051_climatology.py")
+        print(f"\n== {hemi}: {a.frequency} maps {first}-{last}")
         letter = "N" if hemi == "north" else "S"
-        path = os.path.join(out_dir, f"NSIDC0051_{letter}25km_climatology_{first}-{last}.nc")
-        enc = {v: {"zlib": True, "complevel": 4} for v in clim.data_vars if clim[v].dtype.kind == "f"}
-        clim.to_netcdf(path, encoding=enc)
+        files = pp.nsidc0051_files(hemi, a.frequency, folder, f"{first}-01-01", f"{last}-12-31")
+
+        def compute():
+            ds = pp.open_nsidc0051(files, hemisphere=hemi, frequency=a.frequency, pole_hole=a.pole_hole,
+                                   monthly_means=(a.frequency == "daily"))
+            print(f"   {ds.sizes['time']} months, sensors {', '.join(sorted(set(s for s in ds.sensor.values if s)))}")
+            c = pp.nsidc0051_climatology(ds, period=(first, last), stats=a.stats, threshold=a.threshold,
+                                         min_years=a.min_years)
+            return c.assign_attrs(pole_hole=a.pole_hole, input_frequency=a.frequency,
+                                  history=f"pypisces {pp.__version__}: examples/nsidc0051_climatology.py")
+
+        name = f"NSIDC0051_{letter}25km_climatology_{first}-{last}" + ("_synthetic" if a.synthetic else "")
+        params = dict(stats=a.stats, threshold=a.threshold, pole_hole=a.pole_hole, frequency=a.frequency,
+                      min_years=a.min_years, n_files=len(files))
+        clim = pp.derived.cached(name, compute, sources=files, params=params, overwrite=a.overwrite)
+        path = pp.derived.derived_path(name)
+        if a.out:
+            import shutil
+            shutil.copy(path, a.out)
         written.append(path)
-        print("   written:", path)
+        ds = clim                                                          # masks for the extent below
 
         # climatological extent and area of each month (from the mean concentration)
-        mean = clim[["siconc_mean", "pole_hole"]].rename(siconc_mean="siconc", month="time")
+        mean = clim[["siconc_mean", "pole_hole"]].rename(siconc_mean="siconc", month="time").assign_attrs(
+            pole_hole=a.pole_hole)
         ae = pp.nsidc0051_area_extent(mean, threshold=a.threshold)
         print("   month   extent  area  (10^6 km2, from the mean concentration)")
         for m in range(12):
