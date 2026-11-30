@@ -1148,3 +1148,49 @@ def test_data_dir_config_and_move(tmp_path, monkeypatch, capsys):
     assert "cli" in capsys.readouterr().out and pp.data_dir(create=False) == str(tmp_path / "cli")
     paths.main(["--reset"])
     assert pp.data_dir(create=False) == repo_data
+
+
+def test_natural_earth_when_available(grid, ds, tmp_path, monkeypatch):
+    """Natural Earth land/coastlines used only when on disk; never downloaded at plot time."""
+    import socket
+    import shapefile                                 # pyshp, a cartopy dependency
+    import matplotlib.pyplot as plt
+    from pypisces import naturalearth as ne
+    import cartopy
+    monkeypatch.setitem(cartopy.config, "pre_existing_data_dir", str(tmp_path / "none"))
+    monkeypatch.setitem(cartopy.config, "data_dir", str(tmp_path / "none2"))
+    monkeypatch.setattr(socket.socket, "connect", lambda *a, **k: pytest.fail("network used at plot time"))
+    pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="auto", scale="auto", land_color="0.6")
+    pp.set_data_dir(tmp_path / "data")
+    try:
+        assert ne.natural_earth_available("land") == [] and ne.choose_scale("land") is None
+        fig, ax, _ = pp.plot_map(ds.NO3.isel(time=0, depth=0))                  # falls back to the model land
+        assert len(ax._children) >= 1 and not any(type(a).__name__ == "FeatureArtist" for a in ax._children)
+        plt.close(fig)
+        for scale in ("110m", "50m"):                                           # tiny fake shapefiles
+            for name, kind in (("land", shapefile.POLYGON), ("coastline", shapefile.POLYLINE)):
+                p = tmp_path / "data" / "cartopy" / "shapefiles" / "natural_earth" / "physical" / f"ne_{scale}_{name}"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                with shapefile.Writer(str(p), shapeType=kind) as w:
+                    w.field("name", "C")
+                    pts = [[(-10, -10), (-10, 10), (10, 10), (10, -10), (-10, -10)]]
+                    (w.poly if kind == shapefile.POLYGON else w.line)(pts)
+                    w.record("box")
+        assert ne.natural_earth_available("coastline") == ["110m", "50m"]
+        assert ne.choose_scale("land") == "110m" and ne.choose_scale("land", 40) == "50m"
+        assert ne.choose_scale("land", 3) == "50m" and ne.choose_scale("land", scale="10m") is None
+        fig, ax, _ = pp.plot_map(ds.NO3.isel(time=0, depth=0), polar="north", lat_limit=60, coastlines=False)
+        assert sum(type(a).__name__ == "FeatureArtist" for a in ax._children) == 1   # land only (default)
+        assert ax.get_facecolor()[:3] == (0.6, 0.6, 0.6) or pp.plotting.MAP_DEFAULTS["land_color"] != "0.6"
+        plt.close(fig)
+        fig, ax, _ = pp.plot_map(ds.NO3.isel(time=0, depth=0), polar="north", lat_limit=60, coastlines="auto")
+        assert sum(type(a).__name__ == "FeatureArtist" for a in ax._children) == 2   # land + coastlines
+        plt.close(fig)
+        pp.plotting.MAP_DEFAULTS.update(land="mask", coastlines=False)
+        fig, ax, _ = pp.plot_map(ds.NO3.isel(time=0, depth=0))                  # forced off
+        assert not any(type(a).__name__ == "FeatureArtist" for a in ax._children)
+        plt.close(fig)
+        assert pp.download_natural_earth(scales=("110m",), verbose=False)[("land", "110m")].endswith("ne_110m_land.shp")
+    finally:
+        pp.set_data_dir(None)
+        pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")

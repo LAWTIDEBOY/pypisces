@@ -49,7 +49,9 @@ def main(argv=None):
     p.add_argument("--no-download", action="store_true", help="use only the files already downloaded")
     p.add_argument("--out", default=None, help="output folder (default: data/obs/nsidc0051/climatology)")
     p.add_argument("--plot", action="store_true", help="map the March and September climatologies")
-    p.add_argument("--offline", action="store_true", help="maps without Natural Earth coastlines")
+    p.add_argument("--offline", action="store_true",
+                   help="maps without Natural Earth coastlines even if on disk (by default they are used when "
+                        "downloaded, see pp.download_natural_earth)")
     p.add_argument("--synthetic", action="store_true",
                    help="offline test: build the climatology from synthetic NSIDC-0051-like files")
     a = p.parse_args(argv)

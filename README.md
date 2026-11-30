@@ -132,6 +132,7 @@ It can be moved anywhere, e.g. to a scratch file system (see below).
 data/
   obs/        pp.download_observations(): woa23/, socat/, glodap/, nsidc/, nsidc0051/, cmems/, manifest.json
   masks/      WWF_Arctic.geojson (versioned); RECCAP2, WWF/TNC MEOW, MEOW/PPOW (downloaded)
+  cartopy/    Natural Earth land and coastlines for the maps (pp.download_natural_earth)
   synthetic/  synthetic test case (demo, notebook)
 ```
 
@@ -139,6 +140,7 @@ First session (files already present are skipped later):
 
 ```python
 pp.download_masks()                           # RECCAP2 + WWF/TNC MEOW -> data/masks
+pp.download_natural_earth()                   # land and coastlines for the maps -> data/cartopy
 pp.download_observations(nsidc=True)          # -> data/obs
 pp.open_woa("woa23_n00_01", "n")              # downloaded files by catalogue name
 pp.obs_path("glodap_v3_merged")               # path of a downloaded file
@@ -779,6 +781,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `cmems.py` | Copernicus Marine toolbox wrappers: `cmems_login`, `cmems_subset`, `cmems_open`, `cmems_get`, `cmems_find` |
 | `nsidc0051.py` | NSIDC-0051 v2 maps: `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `nsidc0051_area_extent`, `model_on_nsidc0051`, `plot_nsidc0051` |
 | `seaice.py` | `sea_ice_area_extent`, NSIDC readers (`open_nsidc_daily`, `open_nsidc_monthly`, `load_nsidc`), `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
+| `naturalearth.py` | Natural Earth land/coastlines used when on disk; `download_natural_earth` |
 | `plotting.py` | all plots (incl. `plot_regions`); `MAP_DEFAULTS` to configure coastlines/land |
 | `synthetic.py` | synthetic test cases: simple or tripolar ORCA2-like grids (real coastlines from a sea mask), ptrc_T/grid_T, annual and monthly WOA-like files |
 
@@ -796,8 +799,20 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 * **Maps on the native grid** draw each cell with `pcolormesh`; very distorted
   cells near the north fold may show small artefacts at high latitude: plot the
   regridded field (`regrid_to_regular`) for publication maps of the Arctic.
-* Offline machines (no Natural Earth download):
-  `pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")`.
+* **Land on maps.** Land is drawn in dark grey (`land_color` "0.6"), without a
+  coastline line. Natural Earth land (cartopy) is used only when its shapefile
+  is on disk; otherwise maps show the model's own land (masked cells), and
+  nothing is downloaded at plot time (safe on HPC compute nodes). Download it
+  once on a machine with internet access: `pp.download_natural_earth()` (110m
+  and 50m land and coastlines, ~2.5 MB, into `<data>/cartopy`; `scales=("110m",
+  "50m", "10m")` for detailed regional maps). It tries the Natural Earth server,
+  then the GitHub copy; shapefiles that cartopy downloaded itself are used too.
+  The resolution follows the map size (110m global, 50m regional, 10m below
+  ~5°) among those on disk. `pp.plotting.MAP_DEFAULTS` changes the behaviour:
+  `land` = `"auto"` (default), `True` (always, cartopy downloads if needed),
+  `"mask"` (model land only) or `False`; `coastlines` = `False` (default),
+  `"auto"` (Natural Earth if on disk) or `True`; `land_color` (`"0.6"`);
+  `scale` = `"auto"`, `"110m"`, `"50m"`, `"10m"`.
 * Model and observations must be on the same grid for Taylor statistics: regrid
   the model first (`regrid_like` / `RegularRegridder` + `interp_depth`).
 * Vector (U/V) points are not treated; the toolkit targets T-point tracers and diagnostics.

@@ -30,7 +30,8 @@ p.add_argument("--reccap", help="RECCAP2 mask file (default: data/masks/, downlo
 p.add_argument("--meow", help="MEOW/PPOW GeoJSON or shapefile (default: UNEP-WCMC layer in data/masks/, downloaded)")
 p.add_argument("--meow_wwf", help="WWF/TNC MEOW shapefile (default: data/masks/meow/, downloaded the first time)")
 p.add_argument("--wwf_arctic", help="Arctic WWF GeoJSON (default: data/masks/WWF_Arctic.geojson, in the repository)")
-p.add_argument("--offline", action="store_true", help="no Natural Earth coastlines (model land mask instead)")
+p.add_argument("--offline", action="store_true",
+               help="never use Natural Earth (model land only), even if its shapefiles are on disk")
 a = p.parse_args()
 SYN = pp.synthetic_dir()                                   # data/synthetic
 # region masks: RECCAP2 and WWF/TNC MEOW downloaded into data/masks the first time (then reused)

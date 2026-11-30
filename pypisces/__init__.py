@@ -63,7 +63,8 @@ from .nsidc0051 import (
     nsidc0051_area_extent, nsidc0051_climatology, model_on_nsidc0051, plot_nsidc0051,
     nsidc0051_grid, nsidc0051_dir,
 )
-from . import cmems, carbon, observations, seaice, paths, nsidc0051
+from .naturalearth import download_natural_earth
+from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.15.0"
+__version__ = "0.16.0"

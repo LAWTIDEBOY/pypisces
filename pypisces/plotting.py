@@ -54,10 +54,66 @@ def get_fig_ax(ax=None, fig=None, figsize=None, projection=None, polar=False):
     return fig, _replace_axes(ax, fig, kind)
 
 
-#: Default options of :func:`plot_map`; change them once for a session, e.g.
-#: ``pypisces.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")``
-#: on a machine without access to the Natural Earth data.
-MAP_DEFAULTS = {"coastlines": True, "land": True, "land_color": "0.8"}
+#: Default options of the maps; change them once for a session, e.g.
+#: ``pypisces.plotting.MAP_DEFAULTS.update(land="mask", coastlines=False)``.
+#:
+#: * ``land``: ``"auto"`` (default) Natural Earth land if its shapefile is on
+#:   disk (see :mod:`pypisces.naturalearth`), else the data's own land (cells
+#:   without values drawn in ``land_color``); ``True`` Natural Earth land,
+#:   downloaded by cartopy if needed; ``"mask"`` data's land only; ``False``
+#:   nothing.
+#: * ``coastlines``: ``False`` (default: no coastline line, the land fill marks
+#:   the coast); ``"auto"`` Natural Earth coastlines if on disk; ``True``
+#:   always (cartopy downloads them if needed).
+#: * ``land_color``: grey of the land (``"0.6"``).
+#: * ``scale``: Natural Earth resolution, ``"auto"`` (by map extent among the
+#:   ones on disk) or ``"110m"``, ``"50m"``, ``"10m"``.
+#:
+#: Download the shapefiles once with ``pp.download_natural_earth()``.
+MAP_DEFAULTS = {"coastlines": False, "land": "auto", "land_color": "0.6", "scale": "auto"}
+
+
+def add_land_and_coastlines(ax, land=None, coastlines=None, extent_deg=None, land_color=None, scale=None,
+                            coast_kwargs=None):
+    """Land and coastlines of a map, following :data:`MAP_DEFAULTS` (see
+    there). The data's own land is always shown in ``land_color`` through
+    the axes background; Natural Earth land is added on top when wanted
+    and available. Returns ``(land_scale, coast_scale)`` (None when not
+    drawn from Natural Earth)."""
+    from . import naturalearth as ne
+    land = MAP_DEFAULTS["land"] if land is None else land
+    coastlines = MAP_DEFAULTS["coastlines"] if coastlines is None else coastlines
+    color = MAP_DEFAULTS["land_color"] if land_color is None else land_color
+    scale = MAP_DEFAULTS.get("scale", "auto") if scale is None else scale
+    ckw = dict(linewidth=0.5)
+    ckw.update(coast_kwargs or {})
+    if land is not False:
+        ax.set_facecolor(color)               # cells without values (model land) in the land colour
+    land_scale = coast_scale = None
+    if land is True:
+        land_scale = ne.add_land(ax, color, scale, extent_deg=extent_deg)
+        if land_scale is None:                # not on disk: let cartopy download it
+            ax.add_feature(cfeature.LAND, facecolor=color, zorder=1)
+            land_scale = "110m"
+    elif land == "auto":
+        land_scale = ne.add_land(ax, color, scale, extent_deg=extent_deg)
+    if coastlines is True:
+        coast_scale = ne.add_coastlines(ax, scale=scale, extent_deg=extent_deg, **ckw)
+        if coast_scale is None:
+            ax.coastlines(zorder=2, **ckw)
+            coast_scale = "auto"
+    elif coastlines == "auto":
+        coast_scale = ne.add_coastlines(ax, scale=scale, extent_deg=extent_deg, **ckw)
+    return land_scale, coast_scale
+
+
+def _extent_deg(extent=None, lat_limit=None):
+    """Rough size (degrees) of a map, to choose the Natural Earth scale."""
+    if extent is not None:
+        return max(abs(extent[1] - extent[0]), abs(extent[3] - extent[2]))
+    if lat_limit is not None:
+        return 2 * (90 - abs(lat_limit))
+    return None
 
 
 def _label(da, label=None):
@@ -138,8 +194,13 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     """Map of a 2-D field on the native ORCA grid (2-D lon/lat) or on a
     regular grid (1-D lon/lat).
 
-    ``land``: True draws Natural Earth land, ``"mask"`` shows the model land
-    (masked cells) in grey without any external data, False draws nothing.
+    ``land`` (default :data:`MAP_DEFAULTS`: ``"auto"``): Natural Earth land
+    when its shapefile is on disk (``pp.download_natural_earth()``),
+    otherwise the model land (masked cells), in grey (``land_color``,
+    "0.6"), without any download. ``True`` forces Natural Earth (cartopy
+    downloads it if needed), ``"mask"`` uses only the model land, ``False``
+    draws nothing. ``coastlines`` (default False): no coastline line;
+    ``"auto"`` / ``True`` draw the Natural Earth coastlines.
 
     ``polar="north"`` / ``"south"``: polar stereographic map poleward of
     ``lat_limit`` (default ±50°) with a round boundary. On azimuthal
@@ -204,14 +265,7 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     kw.update(dict(norm=norm) if norm is not None else dict(vmin=vmin, vmax=vmax))
     kw.update(kwargs)
     pm = ax.pcolormesh(X, Y, data, **kw)
-    coastlines = MAP_DEFAULTS["coastlines"] if coastlines is None else coastlines
-    land = MAP_DEFAULTS["land"] if land is None else land
-    if land == "mask":
-        ax.set_facecolor(MAP_DEFAULTS["land_color"])
-    elif land:
-        ax.add_feature(cfeature.LAND, facecolor=MAP_DEFAULTS["land_color"], zorder=1)
-    if coastlines:
-        ax.coastlines(linewidth=0.5, zorder=2)
+    add_land_and_coastlines(ax, land, coastlines, extent_deg=_extent_deg(extent, lat_limit if polar else None))
     if gridlines:
         gkw = dict(xlocs=np.arange(-180, 180, 30 if polar else 60)) if (polar or azimuthal) else {}
         ax.gridlines(linewidth=0.3, color="0.5", alpha=0.6, draw_labels=False, **gkw)

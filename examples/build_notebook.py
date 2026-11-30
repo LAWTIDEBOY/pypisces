@@ -19,7 +19,7 @@ md(r"""
 
 | # | Section | Main functions |
 |---|---|---|
-| 1 | Setup and data | `synthetic.write_demo_files`, `download_masks`, `download_meow_ppow`, `data_dir` |
+| 1 | Setup and data | `synthetic.write_demo_files`, `download_masks`, `download_meow_ppow`, `download_natural_earth`, `data_dir` |
 | 1b | Download the observational atlases once | `download_observations`, `observation_catalog`, `cmems_login`, `cmems_subset` |
 | 2 | Grid geometry | `ORCAGrid` (halo, area, volume, masks, nearest point, regions) |
 | 3 | Reading outputs | `open_nemo` |
@@ -64,7 +64,8 @@ print("pypisces", pp.__version__)
 """)
 code(r"""
 USE_SYNTHETIC = True     # False: use your own files below
-OFFLINE = True           # True: no Natural Earth download (land drawn from the model mask)
+# Maps: Natural Earth land and coastlines are drawn only if their shapefiles are on disk (pp.download_natural_earth(),
+# once, into data/cartopy); otherwise the land of the data itself is shown, without any download attempt.
 # All downloads and generated files live in the repository's data/ folder (see data/README.md):
 #   data/obs (observations), data/masks (region masks), data/synthetic (this synthetic case)
 print("data folder:", pp.data_dir())
@@ -104,8 +105,11 @@ else:
     N51_DIR = pp.obs_dir("nsidc0051")                # NSIDC-0051 maps, from pp.download_nsidc0051()
     WOA_MONTHLY = {v: [pp.obs_path(f"woa23_{v}{m:02d}_01") for m in range(1, 13)] for v in "nots"}
 
-if OFFLINE:
-    pp.plotting.MAP_DEFAULTS.update(coastlines=False, land="mask")
+try:
+    pp.download_natural_earth()             # 110m + 50m land and coastlines, once (skipped when present)
+except Exception as err:                      # no network: maps use the data's own land
+    print("Natural Earth not available:", err)
+print("Natural Earth on disk:", pp.naturalearth.natural_earth_available("coastline"))
 """)
 code(r"""
 # UNEP-WCMC MEOW/PPOW polygons (downloaded once)

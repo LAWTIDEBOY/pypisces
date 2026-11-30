@@ -535,15 +535,15 @@ def nsidc0051_projection(hemisphere="north"):
 
 
 def plot_nsidc0051(da, hemisphere=None, ax=None, fig=None, figsize=(7, 7), cmap="Blues_r", vmin=0, vmax=1,
-                   edge=0.15, title=None, colorbar=True, land_color="0.75", coastlines=None, **kwargs):
+                   edge=0.15, title=None, colorbar=True, land_color=None, coastlines=None, **kwargs):
     """Map of a field on the NSIDC-0051 grid (concentration, climatology,
     model-minus-obs...) in its own polar stereographic projection, with the
     ``edge`` contour (None to skip). Land and missing cells show in
-    ``land_color``. ``coastlines`` (Natural Earth, needs network the first
-    time) defaults to ``pp.plotting.MAP_DEFAULTS["coastlines"]``.
+    ``land_color`` (default ``pp.plotting.MAP_DEFAULTS["land_color"]``).
+    ``coastlines`` (default ``MAP_DEFAULTS["coastlines"]``, False): "auto"
+    draws the Natural Earth coastlines when the shapefile is on disk.
     Returns ``(fig, ax, mesh)``."""
     import matplotlib.pyplot as plt
-    import cartopy.feature as cfeature
     from .plotting import get_fig_ax
     hemisphere = _hemi(hemisphere or da.attrs.get("hemisphere") or ("north" if float(da["lat"].mean()) > 0 else "south"))
     proj = nsidc0051_projection(hemisphere)
@@ -552,16 +552,15 @@ def plot_nsidc0051(da, hemisphere=None, ax=None, fig=None, figsize=(7, 7), cmap=
     dx, dy = np.diff(x).mean(), np.diff(y).mean()
     xe = np.r_[x - dx / 2, x[-1] + dx / 2]
     ye = np.r_[y - dy / 2, y[-1] + dy / 2]
-    ax.set_facecolor(land_color)
     m = ax.pcolormesh(xe, ye, np.ma.masked_invalid(da.values), transform=proj, cmap=cmap, vmin=vmin, vmax=vmax,
                       shading="flat", **kwargs)
     if edge is not None and np.isfinite(da.values).any():
         ax.contour(x, y, np.ma.masked_invalid(da.values), levels=[edge], colors="tab:red", linewidths=1.2,
                    transform=proj)       # land/missing masked: the edge does not follow the coast
     ax.set_extent([xe.min(), xe.max(), ye.min(), ye.max()], crs=proj)
-    from .plotting import MAP_DEFAULTS
-    if MAP_DEFAULTS.get("coastlines", True) if coastlines is None else coastlines:
-        ax.add_feature(cfeature.COASTLINE, linewidth=0.4)
+    from .plotting import add_land_and_coastlines
+    add_land_and_coastlines(ax, land="mask", coastlines=coastlines, extent_deg=80, land_color=land_color,
+                            coast_kwargs=dict(linewidth=0.4))
     ax.gridlines(linewidth=0.3, color="0.5", alpha=0.6)
     if colorbar:
         plt.colorbar(m, ax=ax, shrink=0.75, label=da.attrs.get("long_name", da.name or ""))

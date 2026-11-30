@@ -19,6 +19,7 @@ data/
     RECCAP2_region_masks_all_v20221025.nc   downloaded the first time (pp.download_masks)
     meow/                                   WWF/TNC MEOW shapefile, downloaded the first time
     meow_ppow.geojson                       UNEP-WCMC MEOW/PPOW, downloaded when first used
+  cartopy/    Natural Earth land and coastlines for the maps (pp.download_natural_earth)
   synthetic/  synthetic test case written by the demo and the notebook
 ```
 
