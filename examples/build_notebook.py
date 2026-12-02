@@ -51,6 +51,7 @@ To use your own run, set `USE_SYNTHETIC = False` and fill in the paths in the ne
 
 md("## 1. Setup and data")
 code(r"""
+import glob
 import os
 import warnings
 
@@ -196,28 +197,42 @@ missing.
 | NSIDC Sea Ice Index v4 | Arctic / Antarctic daily extent and monthly extent and area (CSV), 1978–present |
 | Copernicus Marine (optional) | any dataset via the official toolbox, e.g. DUACS altimetry (free account) |
 
-Set `DOWNLOAD = True` to download (WOA 1° annual + monthly for 6 variables is about 3 GB).
+With `USE_SYNTHETIC = False` the next cells **download automatically everything the notebook uses**. Every file is
+checked first and only the missing ones are fetched, so after the first run (about 3 GB, mostly WOA monthly fields)
+this takes a second. Three datasets need a free account and are switched on separately:
+`USE_CMEMS = True` (Copernicus Marine: altimetry and Chau et al. 2022; run `pp.cmems_login()` once) and
+`USE_EARTHDATA = True` (NASA Earthdata: NSIDC-0051 sea-ice maps; credentials in `~/.netrc`). The sections that need
+a dataset that is not available are skipped with a message.
 """)
 code(r"""
-DOWNLOAD = False            # True: download everything into data/obs (run once)
+DOWNLOAD = not USE_SYNTHETIC   # your own run: fetch the observations (only the missing files)
+USE_CMEMS = False              # True: Copernicus Marine altimetry + Chau et al. (2022), after pp.cmems_login() once
+USE_EARTHDATA = False          # True: NSIDC-0051 sea-ice maps (NASA Earthdata login in ~/.netrc)
+NEEDED = dict(woa_variables=("t", "s", "o", "n"), woa_periods=("annual", "monthly"), woa_resolution="1.00",
+              socat=("monthly",), glodap=True, glodap_mapped=True, nsidc=True, mld=True)
 
-catalog = pp.observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_periods=("annual", "monthly"),
-                                 woa_resolution="1.00", socat=("yearly", "monthly"), glodap=True, glodap_mapped=True,
-                                 nsidc=True)
 import pandas as pd
-pd.DataFrame([{"name": s.name, "group": s.group, "url": s.url} for s in catalog]).groupby("group").head(3)
+catalog = pp.observation_catalog(**NEEDED)
+pd.DataFrame([{"name": s.name, "group": s.group, "file": s.filename} for s in catalog]).groupby("group").head(2)
 """)
 code(r"""
 if DOWNLOAD:
-    # Copernicus Marine: run pp.cmems_login() once (credentials are then stored by the toolbox)
-    obs = pp.download_observations(woa_variables=("t", "s", "o", "n", "p", "i"),
-                                   woa_periods=("annual", "monthly"), socat=("yearly", "monthly"),
-                                   glodap=True, glodap_mapped=True, nsidc=True,
-                                   cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])
-    print(obs["_failed"] or "all downloaded")
+    obs = pp.download_observations(
+        **NEEDED,
+        cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST] if USE_CMEMS else None,   # DUACS altimetry (ugos, vgos, adt)
+        chau2022=True if USE_CMEMS else None,                                # pCO2 and CO2 fluxes
+        nsidc0051=dict(start="1979-01-01") if USE_EARTHDATA else None,       # monthly sea-ice maps
+        verbose=False)
+    print(f"{len(obs) - 1} datasets checked;", obs["_failed"] or "all available")
 else:
-    pp.download_observations(sources=catalog[:2], dry_run=True)   # show what would happen
-print("Copernicus Marine altimetry dataset IDs:", pp.cmems.ALTIMETRY_MONTHLY, pp.cmems.ALTIMETRY_DAILY, sep="\n  ")
+    print("synthetic case: nothing to download")
+    pp.download_observations(sources=catalog[:2], dry_run=True)   # what would happen with real data
+
+# what is available for the sections that need an account
+HAVE_ALTIMETRY = os.path.exists(ALTIMETRY)
+HAVE_NSIDC0051 = len(pp.nsidc0051_files("north", "monthly", N51_DIR)) > 0
+HAVE_CHAU = len(glob.glob(os.path.join(CHAU_DIR or pp.chau2022.chau2022_dir(create=False), "*.nc"))) > 0
+print("altimetry:", HAVE_ALTIMETRY, "| NSIDC-0051:", HAVE_NSIDC0051, "| Chau et al. (2022):", HAVE_CHAU)
 """)
 md(r"""
 Any Copernicus Marine dataset can be subset with `pp.cmems_subset(dataset_id, variables, start_datetime,
@@ -1096,5 +1111,18 @@ nb = nbf.v4.new_notebook(cells=cells, metadata={
     "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
     "language_info": {"name": "python"}})
 import os
+import re as _re
+
+GUARDS = [("HAVE_ALTIMETRY", r"\b(ALTIMETRY|alt)\b", "altimetry (USE_CMEMS = True, section 1b)"),
+          ("HAVE_NSIDC0051", r"\b(N51_DIR|obs_n)\b", "NSIDC-0051 maps (USE_EARTHDATA = True, section 1b)"),
+          ("HAVE_CHAU", r"\b(CHAU_DIR|obs_c)\b", "Chau et al. (2022) (USE_CMEMS = True, section 1b)")]
+for cell in nb.cells:
+    if cell.cell_type != "code" or "USE_SYNTHETIC = True" in cell.source or "HAVE_ALTIMETRY =" in cell.source:
+        continue
+    for flag, pattern, what in GUARDS:
+        if _re.search(pattern, cell.source):
+            body = "\n".join(("    " + l) if l.strip() else l for l in cell.source.splitlines())
+            cell.source = f"if {flag}:\n{body}\nelse:\n    print('skipped: needs {what}')"
+            break
 nbf.write(nb, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pypisces_tutorial.ipynb"))
 print("written pypisces_tutorial.ipynb with", len(cells), "cells")
