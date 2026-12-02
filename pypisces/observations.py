@@ -227,15 +227,67 @@ def _unpack(tmp, dest, expect_netcdf=True):
     return [dest]
 
 
+#: Verify TLS certificates of the download servers. Set to False (or the
+#: environment variable ``PYPISCES_NO_CHECK_CERTIFICATE=1``) to never check
+#: them, like ``wget --no-check-certificate``.
+CHECK_CERTIFICATE = os.environ.get("PYPISCES_NO_CHECK_CERTIFICATE", "") in ("", "0", "false", "no")
+#: When a download fails (except a definitive HTTP 401/403/404), try once
+#: more without checking the certificate (expired or self-signed
+#: certificates, institutional proxies that rewrite TLS).
+NO_CHECK_CERTIFICATE_FALLBACK = True
+
+
+def _is_definitive(err):
+    """HTTP errors that a new attempt (with or without certificate check)
+    cannot fix."""
+    return isinstance(getattr(err, "__cause__", None), urllib.error.HTTPError) and \
+        err.__cause__.code in (401, 403, 404)
+
+
 def download_file(url, dest, retries=3, timeout=120, chunk=1 << 20, expect_netcdf=True, progress=True,
-                  user_agent="pypisces (https://github.com/) python-urllib"):
+                  user_agent="pypisces (https://github.com/) python-urllib", overwrite=False, check_certificate=None,
+                  no_check_certificate_fallback=None):
     """Download ``url`` to ``dest`` (atomic, resumable, with retries).
 
-    Partial downloads are kept as ``dest + ".part"`` and resumed with an
-    HTTP Range request. zip / gzip / tar archives are unpacked (a single
-    netCDF inside an archive is renamed to ``dest``). Returns the list of
-    files written.
+    * If ``dest`` already exists (non-empty), nothing is downloaded
+      (``overwrite=True`` to download again).
+    * Partial downloads are kept as ``dest + ".part"`` and resumed with an
+      HTTP Range request; zip / gzip / tar archives are unpacked (a single
+      netCDF inside an archive is renamed to ``dest``).
+    * If the download fails, it is tried again without checking the TLS
+      certificate (like ``wget --no-check-certificate``), with a warning,
+      unless the server answered 401/403/404 or
+      ``no_check_certificate_fallback=False``
+      (default :data:`NO_CHECK_CERTIFICATE_FALLBACK`).
+      ``check_certificate=False`` skips the check from the start (default
+      :data:`CHECK_CERTIFICATE`).
+
+    Returns the list of files written (``[dest]`` if it was already there).
     """
+    if not overwrite and os.path.exists(dest) and os.path.getsize(dest) > 0:
+        if progress:
+            print(f"  already there: {dest}")
+        return [dest]
+    check = CHECK_CERTIFICATE if check_certificate is None else check_certificate
+    fallback = NO_CHECK_CERTIFICATE_FALLBACK if no_check_certificate_fallback is None else no_check_certificate_fallback
+    try:
+        return _download_once(url, dest, retries, timeout, chunk, expect_netcdf, progress, user_agent, check)
+    except DownloadError as err:
+        if not check or not fallback or _is_definitive(err):
+            raise
+        import warnings
+        warnings.warn(f"download of {url} failed ({err}); trying again without checking the TLS certificate "
+                      "(--no-check-certificate)", stacklevel=2)
+        try:
+            return _download_once(url, dest, max(1, retries - 1), timeout, chunk, expect_netcdf, progress, user_agent,
+                                  False)
+        except DownloadError as err2:
+            raise DownloadError(f"{err}; without certificate check: {err2}") from err2
+
+
+def _download_once(url, dest, retries, timeout, chunk, expect_netcdf, progress, user_agent, check_certificate):
+    import ssl
+    context = None if check_certificate else ssl._create_unverified_context()
     os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
     part = dest + ".part"
     last = None
@@ -245,7 +297,7 @@ def download_file(url, dest, retries=3, timeout=120, chunk=1 << 20, expect_netcd
             req = urllib.request.Request(url, headers={"User-Agent": user_agent})
             if have:
                 req.add_header("Range", f"bytes={have}-")
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urllib.request.urlopen(req, timeout=timeout, context=context) as r:
                 status = getattr(r, "status", 200)
                 mode = "ab" if (have and status == 206) else "wb"
                 total = r.headers.get("Content-Length")
@@ -275,14 +327,16 @@ def download_file(url, dest, retries=3, timeout=120, chunk=1 << 20, expect_netcd
             last = err
         except DownloadError:
             raise
-        except Exception as err:  # network errors: retry
+        except Exception as err:  # network / TLS errors: retry
             last = err
-        time.sleep(min(2 ** attempt, 20))
+        if attempt < retries:
+            time.sleep(min(2 ** attempt, 20))
     raise DownloadError(f"failed after {retries} attempts: {url} ({last})")
 
 
 def download_observations(directory=None, sources=None, overwrite=False, dry_run=False, keep_going=True,
-                          cmems=None, nsidc0051=None, chau2022=None, verbose=True, **catalog_kwargs):
+                          cmems=None, nsidc0051=None, chau2022=None, no_check_certificate=False, verbose=True,
+                          **catalog_kwargs):
     """Download (once) all the observational datasets needed for the
     evaluation, into ``directory``.
 
@@ -294,7 +348,11 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
         Default: :func:`observation_catalog` built from ``catalog_kwargs``
         (``woa_variables``, ``woa_periods``, ``woa_resolution``, ``socat``,
         ``glodap``, ``glodap_mapped``...).
-    overwrite : download again even if the file exists.
+    overwrite : download again even if the file exists (otherwise every
+        file already present is skipped before any download).
+    no_check_certificate : do not check the TLS certificates at all (like
+        ``wget --no-check-certificate``). By default they are checked, and a
+        failed download is tried once more without the check.
     dry_run : only print/return what would be downloaded.
     keep_going : continue with the other files after a failure (the
         failures are reported in the result and the manifest).
@@ -355,7 +413,8 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
             for url in [s.url] + list(s.extra.get("mirrors", [])):
                 try:
                     files = download_file(url, dest, expect_netcdf=s.expect_netcdf and not s.extra.get("archive_glob"),
-                                          progress=verbose)
+                                          progress=verbose, overwrite=overwrite,
+                                          check_certificate=False if no_check_certificate else None)
                     break
                 except Exception as err:          # next mirror
                     last = err

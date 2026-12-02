@@ -368,10 +368,21 @@ woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or 
 | Copernicus Marine | `copernicusmarine` toolbox | any dataset, e.g. DUACS altimetry (`pp.cmems.ALTIMETRY_MONTHLY`) |
 
 * Files go into one directory with `manifest.json` (URL, bytes, SHA-256, date, citation).
-  Existing files are skipped, interrupted transfers resume (HTTP Range), and
-  zip/gzip/tar archives are unpacked. A web page served instead of data (moved
-  URL, login) is detected and reported. Failures don't stop the other downloads
-  and are listed in `obs["_failed"]`; run again to retry.
+  **Every file is checked first and downloaded only if it is not already there**
+  (`overwrite=True` to download again). Interrupted transfers resume (HTTP
+  Range), and zip/gzip/tar archives are unpacked. A web page served instead of
+  data (moved URL, login) is detected and reported. Failures don't stop the
+  other downloads and are listed in `obs["_failed"]`; run again to retry.
+* **Certificates.** If a download fails, for example because a server
+  certificate has expired or is self-signed, or a proxy rewrites TLS, it is
+  tried once more **without checking the certificate**, like `wget
+  --no-check-certificate`, with a warning. HTTP 401/403/404 are not retried.
+  To skip the check from the start, use `download_observations(...,
+  no_check_certificate=True)`, `pp.observations.CHECK_CERTIFICATE = False`,
+  the environment variable `PYPISCES_NO_CHECK_CERTIFICATE=1`, or
+  `--no-check-certificate` in the example scripts. This applies to every
+  download made by pypisces itself (observations, masks, Natural Earth); the
+  Copernicus Marine and NASA clients use their own settings.
 * `pp.observation_catalog(...)` lists the files without downloading.
   `dry_run=True` prints the plan. `sources=[pp.ObsSource(name, url, filename)]`
   adds any other file.

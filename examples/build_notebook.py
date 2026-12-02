@@ -65,67 +65,108 @@ warnings.filterwarnings("ignore", category=RuntimeWarning)   # all-NaN slices ov
 plt.rcParams.update({"figure.dpi": 80})
 print("pypisces", pp.__version__)
 """)
-code(r"""
-USE_SYNTHETIC = True     # False: use your own files below
-# Maps: Natural Earth land and coastlines are drawn only if their shapefiles are on disk (pp.download_natural_earth(),
-# once, into data/cartopy); otherwise the land of the data itself is shown, without any download attempt.
-# All downloads and generated files live in the repository's data/ folder (see data/README.md):
-#   data/obs (observations), data/masks (region masks), data/synthetic (this synthetic case)
-print("data folder:", pp.data_dir())
-SYN = pp.synthetic_dir()
-# Region masks: downloaded into data/masks the first time only (then reused), except the custom Arctic WWF
-# mask which is part of the repository. Paths come from pp.mask_path(...): nothing to set here.
-mask_files = pp.download_masks()
-RECCAP = mask_files["reccap2"]          # RECCAP2-ocean regions (GitHub)
-MEOW_WWF = mask_files["meow_wwf"]       # WWF/TNC Marine Ecoregions of the World shapefile
-WWF_ARCTIC = mask_files["wwf_arctic"]   # Arctic-only WWF ecoregions incl. central basins (data/masks, versioned)
+md(r"""
+### Input files
 
-if USE_SYNTHETIC:   # tripolar ORCA2-like grid with the real land/sea mask of the RECCAP2 file
-    f = synthetic.write_demo_files(SYN, seamask=xr.open_dataset(RECCAP).seamask)
-    MESH, PTRC, GRIDT = f["mesh"], f["ptrc"], f["gridT"]
+**Model outputs.** NEMO writes its outputs through XIOS, one file per output frequency and grid point type, named
+`<CONFIG>_<freq>_<start>_<end>_<type>.nc`, e.g. `ORCA2_1m_20000101_20001231_ptrc_T.nc`:
+
+| part | meaning |
+|---|---|
+| `ORCA2` | configuration (grid and resolution: ORCA2 ≈ 2°, ORCA1, ORCA025 ≈ 1/4°...) |
+| `1m` | output frequency: `1m` monthly means, `1d` daily, `5d`, `1y` yearly |
+| `20000101_20001231` | period covered by the file (one file per year or chunk) |
+| `ptrc_T`, `diad_T`, `grid_T`... | file type, ending with the point of the Arakawa C-grid where the fields live |
+
+The `*` in a pattern such as `ORCA2_1m_*_ptrc_T.nc` stands for the dates, so the pattern matches every file
+of the run; `pp.open_nemo` opens them all as one time series (lazily, with dask).
+
+| file type | content | point |
+|---|---|---|
+| `ptrc_T` | **p**assive **tr**a**c**ers: the PISCES state variables (NO3, PO4, Si, O2, DIC, Alkalini, Fer, CHL, PHY, ZOO, POC...) | T (cell centre) |
+| `diad_T` | PISCES **diag**nostics: air–sea CO2 flux (`Cflx`), pCO2, primary production, export, rates... | T |
+| `grid_T` | physics at cell centres: temperature (`votemper`/`thetao`), salinity (`vosaline`/`so`), SSH (`sossheig`/`zos`), mixed-layer depth (`mldr10_3`)... | T |
+| `grid_U`, `grid_V` | zonal / meridional velocities (`vozocrtx`, `vomecrty`), on the cell faces | U, V |
+| `grid_W` | vertical velocity, vertical diffusivity | W |
+| `icemod` | sea ice (SI3: `siconc`, thickness...) | T |
+| `mesh_mask.nc` | static grid geometry (positions, cell sizes `e1t`/`e2t`/`e3t`, land–sea masks, depths), written once by NEMO | all |
+
+The exact variables and files depend on the XML output settings of the run (`field_def`, `file_def`).
+
+**Observations** are downloaded once into `data/obs` (section 1b) and referred to by catalogue name
+(`pp.obs_path("woa23_n00_01")`) or folder, so no path needs editing. **Region masks** and the map background go to
+`data/masks` and `data/cartopy`. With `USE_SYNTHETIC = True`, every model and observation file is replaced by a
+synthetic one in `data/synthetic`, in the same format.
+""")
+code(r"""
+USE_SYNTHETIC = True     # True: synthetic test case; False: your own run (edit block 1)
+print("data folder:", pp.data_dir())      # data/obs, data/masks, data/derived, data/cartopy, data/synthetic
+
+# ==================================================================== 1. MODEL OUTPUTS (one NEMO-PISCES run)
+RUN    = "/path/to/my_run"                     # folder of the run's XIOS outputs
+MESH   = f"{RUN}/mesh_mask.nc"                 # grid geometry and masks
+PTRC   = f"{RUN}/ORCA2_1m_*_ptrc_T.nc"         # PISCES tracers (NO3, O2, DIC, Alkalini, CHL...), monthly, all years
+DIAD   = f"{RUN}/ORCA2_1m_*_diad_T.nc"         # PISCES diagnostics (Cflx, pCO2, production...)
+GRIDT  = f"{RUN}/ORCA2_1m_*_grid_T.nc"         # temperature, salinity, SSH, mixed-layer depth
+GRIDU  = f"{RUN}/ORCA2_1m_*_grid_U.nc"         # zonal velocity (vozocrtx / uo)
+GRIDV  = f"{RUN}/ORCA2_1m_*_grid_V.nc"         # meridional velocity (vomecrty / vo)
+ICEMOD = f"{RUN}/ORCA2_1m_*_icemod.nc"         # sea ice (siconc)
+SSH    = GRIDT                                 # sossheig / zos is usually in grid_T
+
+# ==================================================================== 2. OBSERVATIONS (data/obs, section 1b)
+WOA_N, WOA_O = pp.obs_path("woa23_n00_01"), pp.obs_path("woa23_o00_01")   # WOA23 annual nitrate, oxygen (1°)
+WOA_T, WOA_S = pp.obs_path("woa23_t00_01"), pp.obs_path("woa23_s00_01")   # WOA23 annual temperature, salinity
+WOA_MONTHLY = {v: [pp.obs_path(f"woa23_{v}{m:02d}_01") for m in range(1, 13)] for v in "nots"}   # monthly
+GLODAP_MAPPED_DIR = None                       # GLODAPv2.2016b mapped climatology (default folder)
+MLD_DEBOYER = pp.obs_path("mld_deboyer_v2023") # mixed-layer depth atlases
+MLD_SALLEE  = pp.obs_path("mld_sallee2021")
+CHAU_DIR    = None                             # Chau et al. (2022) pCO2 / CO2 fluxes (data/obs/cmems/chau2022)
+NSIDC_DIR   = pp.obs_dir("nsidc")              # NSIDC Sea Ice Index (extent, area)
+N51_DIR     = pp.obs_dir("nsidc0051")          # NSIDC-0051 sea-ice concentration maps
+ALTIMETRY   = pp.obs_dir("cmems", "duacs_l4_0.125deg_monthly_1993-2022.nc")   # DUACS altimetry: ugos, vgos, adt
+
+# ==================================================================== 3. REGION MASKS AND MAP BACKGROUND
+# RECCAP2 and WWF/TNC MEOW are downloaded into data/masks the first time only; the custom Arctic WWF mask is
+# part of the repository. Natural Earth land is drawn on maps only once on disk (data/cartopy).
+mask_files = pp.download_masks()
+RECCAP     = mask_files["reccap2"]             # RECCAP2-ocean regions
+MEOW_WWF   = mask_files["meow_wwf"]            # WWF/TNC Marine Ecoregions of the World (shapefile)
+WWF_ARCTIC = mask_files["wwf_arctic"]          # Arctic-only WWF ecoregions incl. central basins
+try:
+    pp.download_natural_earth()                # 110m + 50m land and coastlines (skipped when present)
+except Exception as err:                       # no network: maps show the data's own land
+    print("Natural Earth not available:", err)
+
+# ==================================================================== synthetic test case (replaces 1 and 2)
+if USE_SYNTHETIC:
+    SYN = pp.synthetic_dir()                   # data/synthetic
+    seamask = xr.open_dataset(RECCAP).seamask  # real coastlines for the fake files
+    f = synthetic.write_demo_files(SYN, seamask=seamask)       # tripolar ORCA2-like grid, 2000-2004
+    # -- model outputs
+    MESH, PTRC, GRIDT, GRIDU, GRIDV = f["mesh"], f["ptrc"], f["gridT"], f["gridU"], f["gridV"]
+    SSH = f["ssh"]
+    ICEMOD = os.path.join(SYN, "ORCA2_1m_icemod.nc")            # sea ice 1995-2004
+    synthetic.make_icemod(xr.open_dataset(MESH), nyears=10, start="1995-01-01").to_netcdf(ICEMOD)
+    DIAD = os.path.join(SYN, "ORCA2_1m_diad_T.nc")              # Cflx, pCO2sea 1995-2004
+    synthetic.make_diad_co2(xr.open_dataset(MESH), start="1995-01-01", nyears=10).to_netcdf(DIAD)
+    # -- observations (fake files in the real formats)
     WOA_N, WOA_O, WOA_T, WOA_S = f["woa_n"], f["woa_o"], f["woa_t"], f["woa_s"]
     WOA_MONTHLY = {v: f[f"woa_{v}_monthly"] for v in "nots"}
-    GRIDU, GRIDV, SSH, ALTIMETRY = f["gridU"], f["gridV"], f["ssh"], f["altimetry"]
-    ICEMOD = os.path.join(SYN, "ORCA2_1m_icemod.nc")              # SI3-like sea ice, 1995-2004
-    synthetic.make_icemod(xr.open_dataset(MESH), nyears=10, start="1995-01-01").to_netcdf(ICEMOD)
-    NSIDC_DIR = os.path.join(SYN, "nsidc"); synthetic.make_nsidc_like(NSIDC_DIR)    # fake NSIDC-format CSV files
-    N51_DIR = os.path.join(SYN, "nsidc0051")                      # fake NSIDC-0051 maps, 1995-2004
-    synthetic.make_nsidc0051_like(N51_DIR, ("north", "south"), "monthly", "1995-01-01", "2004-12-31",
-                                  seamask=xr.open_dataset(RECCAP).seamask)
-    GLODAP_MAPPED_DIR = os.path.join(SYN, "glodap_mapped")        # fake GLODAPv2.2016b mapped files
-    synthetic.make_glodap_mapped_like(GLODAP_MAPPED_DIR, seamask=xr.open_dataset(RECCAP).seamask)
-    MLD_DEBOYER, MLD_SALLEE = f["mld_deboyer"], f["mld_sallee"]   # fake MLD atlases (real formats)
-    CHAU_DIR = os.path.join(SYN, "chau2022")                      # fake Chau et al. (2022) files (product layout)
-    synthetic.make_chau2022_like(os.path.join(CHAU_DIR, "chau2022_my_like.nc"), "1995-01", "2004-12",
-                                 seamask=xr.open_dataset(RECCAP).seamask)
-    DIAD = os.path.join(SYN, "ORCA2_1m_diad_T.nc")                # PISCES diad_T-like: Cflx, pCO2sea
-    synthetic.make_diad_co2(xr.open_dataset(MESH), start="1995-01-01", nyears=10).to_netcdf(DIAD)
+    GLODAP_MAPPED_DIR = os.path.join(SYN, "glodap_mapped")
+    synthetic.make_glodap_mapped_like(GLODAP_MAPPED_DIR, seamask=seamask)
+    MLD_DEBOYER, MLD_SALLEE = f["mld_deboyer"], f["mld_sallee"]
+    CHAU_DIR = os.path.join(SYN, "chau2022")
+    synthetic.make_chau2022_like(os.path.join(CHAU_DIR, "chau2022_my_like.nc"), "1995-01", "2004-12", seamask=seamask)
+    NSIDC_DIR = os.path.join(SYN, "nsidc")
+    synthetic.make_nsidc_like(NSIDC_DIR)
+    N51_DIR = os.path.join(SYN, "nsidc0051")
+    synthetic.make_nsidc0051_like(N51_DIR, ("north", "south"), "monthly", "1995-01-01", "2004-12-31", seamask=seamask)
+    ALTIMETRY = f["altimetry"]
 else:
-    MESH  = "/path/to/mesh_mask.nc"
-    PTRC  = "/path/to/ORCA2_1m_*_ptrc_T.nc"        # glob patterns are accepted
-    GRIDT = "/path/to/ORCA2_1m_*_grid_T.nc"
-    # observations: catalogue names of the files downloaded by pp.download_observations() into data/obs
-    WOA_N, WOA_O = pp.obs_path("woa23_n00_01"), pp.obs_path("woa23_o00_01")   # WOA23 annual, 1 deg
-    WOA_T, WOA_S = pp.obs_path("woa23_t00_01"), pp.obs_path("woa23_s00_01")
-    GRIDU = "/path/to/ORCA2_1m_*_grid_U.nc"          # vozocrtx / uo
-    GRIDV = "/path/to/ORCA2_1m_*_grid_V.nc"          # vomecrty / vo
-    SSH = GRIDT                                      # sossheig / zos is usually in grid_T
-    ALTIMETRY = "/path/to/cmems_obs-sl_glo_phy-ssh_my_allsat-l4-duacs-0.25deg_P1D_*.nc"   # ugos, vgos, adt...
-    ICEMOD = "/path/to/ORCA2_1m_*_icemod.nc"         # siconc (SI3) / ileadfra (LIM2)
-    NSIDC_DIR = pp.obs_dir("nsidc")                  # from download_observations(nsidc=True)
-    N51_DIR = pp.obs_dir("nsidc0051")                # NSIDC-0051 maps, from pp.download_nsidc0051()
-    GLODAP_MAPPED_DIR = None                         # data/obs/glodap/mapped (download_observations(glodap_mapped=True))
-    MLD_DEBOYER = pp.obs_path("mld_deboyer_v2023")   # MLD atlases (download_observations(mld=True))
-    MLD_SALLEE = pp.obs_path("mld_sallee2021")
-    CHAU_DIR = None                                  # data/obs/cmems/chau2022 (pp.download_chau2022())
-    DIAD = "/path/to/ORCA2_1m_*_diad_T.nc"           # Cflx, pCO2 (or CMIP fgco2, spco2)
-    WOA_MONTHLY = {v: [pp.obs_path(f"woa23_{v}{m:02d}_01") for m in range(1, 13)] for v in "nots"}
+    SYN = pp.synthetic_dir()                   # still used for a few fallbacks (fake MEOW/PPOW)
 
-try:
-    pp.download_natural_earth()             # 110m + 50m land and coastlines, once (skipped when present)
-except Exception as err:                      # no network: maps use the data's own land
-    print("Natural Earth not available:", err)
-print("Natural Earth on disk:", pp.naturalearth.natural_earth_available("coastline"))
+for name in ("MESH", "PTRC", "DIAD", "GRIDT", "GRIDU", "GRIDV", "ICEMOD"):
+    print(f"{name:7s}", globals()[name])
 """)
 code(r"""
 # UNEP-WCMC MEOW/PPOW polygons (downloaded once)

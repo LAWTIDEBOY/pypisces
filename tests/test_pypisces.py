@@ -1512,3 +1512,48 @@ def test_matchup_stats_and_plot():
         plt.close(fig)
     fig, ax, s = pp.plot_matchup(model=y, obs=x, regression="ols")
     plt.close(fig)
+
+
+def test_download_existing_and_no_check_certificate(tmp_path):
+    """Existing files are not downloaded again; a TLS failure is retried without certificate check."""
+    import http.server, ssl, subprocess, threading, functools, warnings
+    from pypisces.observations import download_file, DownloadError
+    key, cert = tmp_path / "k.pem", tmp_path / "c.pem"
+    r = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out",
+                        str(cert), "-days", "1", "-subj", "/CN=127.0.0.1"], capture_output=True)
+    if r.returncode != 0:
+        pytest.skip("openssl not available")
+    www = tmp_path / "www"
+    www.mkdir()
+    (www / "a.bin").write_bytes(os.urandom(3000))
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(www))
+    handler.log_message = lambda *a: None
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(str(cert), str(key))
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"https://127.0.0.1:{srv.server_address[1]}/a.bin"
+    try:
+        with pytest.raises(DownloadError, match="CERTIFICATE|certificate"):
+            download_file(url, str(tmp_path / "x.bin"), expect_netcdf=False, progress=False, retries=1,
+                          no_check_certificate_fallback=False)
+        with pytest.warns(UserWarning, match="no-check-certificate"):
+            out = download_file(url, str(tmp_path / "x.bin"), expect_netcdf=False, progress=False, retries=1)
+        assert os.path.getsize(out[0]) == 3000
+        (tmp_path / "x.bin").write_bytes(b"kept")                                      # already there: not replaced
+        assert download_file(url, str(tmp_path / "x.bin"), expect_netcdf=False, progress=False) == [str(tmp_path / "x.bin")]
+        assert (tmp_path / "x.bin").read_bytes() == b"kept"
+        download_file(url, str(tmp_path / "x.bin"), expect_netcdf=False, progress=False, overwrite=True,
+                      check_certificate=False)
+        assert os.path.getsize(tmp_path / "x.bin") == 3000
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")                                             # 404: no second attempt
+            with pytest.raises(DownloadError, match="404"):
+                download_file(url.replace("a.bin", "none.bin"), str(tmp_path / "n.bin"), expect_netcdf=False,
+                              progress=False, retries=1, check_certificate=False)
+        src = [pp.ObsSource("a", url, "sub/a.bin", "test", expect_netcdf=False)]
+        res = pp.download_observations(tmp_path / "obs", sources=src, no_check_certificate=True, verbose=False)
+        assert os.path.getsize(res["a"]) == 3000 and not res["_failed"]
+    finally:
+        srv.shutdown()
