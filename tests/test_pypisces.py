@@ -1427,3 +1427,88 @@ def _mesh_like(grid):
     """Minimal mesh-mask-like Dataset of a test grid for the synthetic generators."""
     return xr.Dataset({"glamt": (("t", "y", "x"), grid.lon.values[None]), "gphit": (("t", "y", "x"), grid.lat.values[None]),
                        "tmask": (("t", "z", "y", "x"), grid.mask2d.values[None, None].astype("i1"))})
+
+
+# --------------------------------------------------------------- match-ups
+def test_matchup_exact_and_rejections(grid):
+    z = grid.ds.depth.values
+    times = pd.date_range("2000-01-01", periods=24, freq="MS") + pd.Timedelta(days=14)
+    tm = grid.ds.tmask.values
+    vals = (0.01 * z[None, :, None, None] + np.arange(24)[:, None, None, None]) * np.ones((1, 1) + grid.lat.shape)
+    model = xr.DataArray(np.where(tm[None], vals, np.nan), dims=("time", "depth", "y", "x"),
+                         coords={"time": times, "depth": z}, name="X", attrs={"units": "u"})
+    rng = np.random.default_rng(0)
+    n = 20000
+    jj, ii = rng.integers(0, grid.lat.shape[0], n), rng.integers(0, grid.lat.shape[1], n)
+    lon, lat = grid.lon.values[jj, ii], grid.lat.values[jj, ii]
+    dep = rng.uniform(0, 5500, n)
+    t = times[rng.integers(0, 24, n)] + pd.to_timedelta(rng.uniform(-10, 10, n), "D")
+    for m in (model, model.chunk({"time": 1})):                      # in memory and lazy: same result
+        df = pp.matchup(m, grid, lon, lat, dep, t, obs=dep)
+        ok = df.reason == ""
+        kb = grid.ds.tmask.values.sum(0)[df.j, df.i] - 1
+        expect = np.clip(np.minimum(dep, z[kb]), z[0], None) * 0.01 + df.tidx.values
+        assert ok.sum() > 0.3 * n
+        np.testing.assert_allclose(df.model[ok], expect[ok], atol=1e-9)
+    floor = grid.bathymetry.values[df.j, df.i]
+    assert (df.reason[dep > floor + 1e-6].isin(["below sea floor", "too far"])).all()
+    assert set(df.reason.unique()) <= {"", "too far", "below sea floor"}
+    # time tolerance, missing time, nearest vertical, surface field, month climatology
+    one = pp.matchup(model, grid, lon[:5], lat[:5], np.full(5, 12.0), [pd.Timestamp("1990-01-01")] * 5)
+    assert one.reason.isin(["no model time", "too far"]).all() and (one.reason == "no model time").any()
+    assert one.model.isna().all()
+    near = pp.matchup(model, grid, lon, lat, dep, t, vertical="nearest")
+    okn = near.reason == ""
+    np.testing.assert_allclose(near.model[okn], z[near.k[okn]] * 0.01 + near.tidx[okn])
+    clim = model.groupby("time.month").mean("time")
+    mc = pp.matchup(clim, grid, lon, lat, dep, t)
+    assert (mc.reason == df.reason).mean() > 0.99
+    surf = pp.matchup(model.isel(depth=0), grid, lon, lat, time=t)
+    np.testing.assert_allclose(surf.model[surf.reason == ""], z[0] * 0.01 + surf.tidx[surf.reason == ""])
+    with pytest.raises(ValueError, match="depth"):
+        pp.matchup(model, grid, lon, lat, time=t)
+    with pytest.raises(ValueError, match="time"):
+        pp.matchup(model, grid, lon, lat, dep)
+    # DataFrame input, extra columns, aggregation per model cell
+    tab = pd.DataFrame({"x": lon, "y": lat, "z": dep, "when": t, "v": dep * 0.01, "id": np.arange(n)})
+    d2 = pp.matchup(model, grid, "x", "y", "z", "when", obs="v", data=tab, keep="id")
+    assert list(d2["id"][:3]) == [0, 1, 2] and d2.attrs["n_input"] == n
+    dup = pd.concat([tab.iloc[:50]] * 3)
+    ag = pp.matchup(model, grid, "x", "y", "z", "when", obs="v", data=dup, aggregate="cell")
+    assert ag.n_obs.max() >= 3 and len(ag) <= 50 and (ag.reason == "").all()
+    # regular grid
+    reg = xr.DataArray(np.where(np.arange(18)[None, :, None] > -1, 1.0, 0) * (np.arange(5)[:, None, None] + 0.0)
+                       * np.ones((5, 18, 36)), dims=("depth", "lat", "lon"),
+                       coords={"depth": [0.0, 10, 20, 50, 100], "lat": np.arange(-85, 90, 10.0),
+                               "lon": np.arange(-175, 180, 10.0)})
+    r = pp.matchup(reg, None, [0.0, 10.0], [0.0, 10.0], [15.0, 300.0])
+    assert r.model[0] == pytest.approx(1.5) and r.reason[1] == "below sea floor"
+
+
+def test_matchup_stats_and_plot():
+    import matplotlib.pyplot as plt
+    from scipy import stats as ss
+    rng = np.random.default_rng(3)
+    x = rng.lognormal(1, 1, 3000)
+    y = x * np.exp(0.3 * rng.standard_normal(3000))
+    st = pp.matchup_stats(y, x)
+    r, pv = ss.pearsonr(x, y)
+    assert st["n"] == 3000 and st["pearson_r"] == pytest.approx(r) and st["pearson_p"] == pytest.approx(pv)
+    assert st["bias"] == pytest.approx(np.mean(y - x)) and st["rmse"] == pytest.approx(np.sqrt(np.mean((y - x) ** 2)))
+    assert st["spearman_rho"] == pytest.approx(ss.spearmanr(x, y)[0])
+    lg = pp.matchup_stats(y, x, log=True)
+    assert lg["pearson_r"] == pytest.approx(ss.pearsonr(np.log10(x), np.log10(y))[0])
+    assert abs(lg["bias"]) < 0.02 and lg["ratio_geomean"] == pytest.approx(10 ** lg["bias"])
+    assert 0.9 < lg["rma_slope"] < 1.1 and 0.9 < lg["within_factor_2"] < 1
+    yy = np.r_[y, -1.0, np.nan]
+    xx = np.r_[x, 2.0, 1.0]
+    assert pp.matchup_stats(yy, xx, log=True)["n"] == 3000 and pp.matchup_stats(yy, xx)["n"] == 3001
+    df = pd.DataFrame({"obs": x, "model": y, "reason": "", "depth": rng.uniform(0, 100, 3000)})
+    df.loc[:9, "reason"] = "too far"
+    assert pp.matchup_stats(df)["n"] == 2990
+    for log, kw in ((False, {}), (True, {"color_by": "depth"}), (True, {"kind": "hexbin"})):
+        fig, ax, s = pp.plot_matchup(df, log=log, **kw)
+        assert s["n"] == 2990 and ax.get_xscale() == ("log" if log else "linear")
+        plt.close(fig)
+    fig, ax, s = pp.plot_matchup(model=y, obs=x, regression="ols")
+    plt.close(fig)

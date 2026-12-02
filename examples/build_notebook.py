@@ -36,6 +36,7 @@ md(r"""
 | 14 | Multi-model benchmark heat map | `benchmark`, `plot_benchmark`, `benchmark_table`, `rank_models` |
 | 14c | SOCAT fCO2, CO2 fluxes, GLODAP bottles and mapped climatology | `open_socat`, `co2_flux`, `fco2_from_pco2`, `open_glodap`, `glodap_to_grid`, `sample_model_at`, `glodap_mapped_in_model_units` |
 | 14d | Sea-ice area and extent vs NSIDC | `sea_ice_area_extent`, `load_nsidc`, `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
+| 14h | Match-ups with scattered observations | `matchup`, `matchup_stats`, `plot_matchup` |
 | 14g | Surface pCO2 and CO2 fluxes vs Chau et al. (2022) | `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
 | 14f | Mixed-layer depth vs atlases | `open_mld_deboyer`, `open_mld_sallee`, `find_model_mld`, `mixed_layer_depth`, `compare_mld`, `plot_mld_maps`, `plot_mld_zonal`, `plot_mld_seasonal` |
 | 14e | Sea-ice concentration maps (NSIDC-0051) | `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `model_on_nsidc0051`, `nsidc0051_area_extent`, `plot_nsidc0051` |
@@ -902,6 +903,41 @@ fig, axes = pp.plot_comparison(on_c.mean("time"), obs_c.spco2.mean("time"), cmap
                                titles=("model pCO2", "Chau et al. (2022)", "model − product"), cbar_label="µatm")
 # per RECCAP2 basin
 print(pp.co2_flux_budget(flux, grid, regions=masks["open_ocean"]).flux.mean("time").round(3).to_pandas())
+""")
+
+md(r"""
+## 14h. Match-ups with scattered observations
+
+`matchup` pairs every observation (lon, lat, depth, time) with the model: nearest wet model cell (k-d tree, built once
+per grid), linear interpolation between the model levels around the observation depth, nearest model time step (or
+the month of a climatology). It rejects points too far from the ocean, below the model sea floor or outside the
+model period, and gives the reason. It reads each model time step once (only the needed columns for lazy data):
+about 1.5 s for a million observations on ORCA2. `matchup_stats` gives N, Pearson r and p-value, Spearman ρ and p-value,
+bias, RMSE, the std ratio and OLS / reduced-major-axis regressions, in linear or log10 space; `plot_matchup` draws them.
+`examples/matchup_analysis.py` does the same from a CSV/Parquet/netCDF table of observations.
+""")
+code(r"""
+bottles = pd.DataFrame({"lon": gl.lon.values, "lat": gl.lat.values, "depth": gl.depth.values,
+                        "time": gl.time.values, "no3": gl.nitrate.values}).dropna()
+# the bottles span 1972-2023 but the run 1995-2004: with the time series (no3) most would be rejected as
+# "no model time"; with the monthly climatology (model_no3, section 14c) each bottle uses its month
+print("time series:", pp.matchup(no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles).attrs["n_matched"])
+mu = pp.matchup(model_no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles)   # µmol/kg
+print(mu.attrs["n_matched"], "of", mu.attrs["n_input"], "matched; rejected:",
+      mu.loc[mu.reason != "", "reason"].value_counts().to_dict())
+mu[["lon", "lat", "depth", "time", "obs", "model", "dist_km", "model_month"]].head()
+""")
+code(r"""
+fig, axes = plt.subplots(1, 2, figsize=(14, 6.2))
+pp.plot_matchup(mu, ax=axes[0], color_by="depth", title="NO3 match-ups (linear)",
+                label_obs="GLODAP NO3", label_model="model NO3")
+pp.plot_matchup(mu, log=True, ax=axes[1], color_by="depth", title="log10-log10")
+pd.DataFrame({"linear": pp.matchup_stats(mu), "log10": pp.matchup_stats(mu, log=True)}).round(4)
+""")
+code(r"""
+# one match-up per model cell, level and month (densely sampled cells no longer dominate the statistics)
+mu_cell = pp.matchup(model_no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles, aggregate="cell")
+print(len(mu), "->", len(mu_cell), "match-ups;", pp.matchup_stats(mu_cell)["pearson_r"])
 """)
 
 md(r"""

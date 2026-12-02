@@ -481,6 +481,51 @@ pp.plot_comparison(on_obs.mean("time"), obs.spco2.mean("time"))
   (`interannual`).
 * Cite Chau et al. (2022) and the Copernicus Marine product DOI.
 
+## Match-ups with scattered observations
+
+```python
+obs = pd.read_csv("bottles.csv")                           # lon, lat, depth (m), time, value
+no3 = pp.to_obs_units(ds.NO3, "NO3")                       # model in the units of the observations
+mu = pp.matchup(no3, grid, "lon", "lat", "depth", "time", obs="nitrate", data=obs)   # DataFrame, one row per obs
+pp.matchup_stats(mu)                                       # N, Pearson r and p, Spearman rho and p, bias, RMSE...
+pp.matchup_stats(mu, log=True)                             # on log10 values (e.g. chlorophyll)
+fig, ax, st = pp.plot_matchup(mu, log=True, color_by="depth")   # scatter, 1:1, factor-2 lines, fit, statistics
+pp.matchup(no3, grid, ..., aggregate="cell")               # one match-up per model cell, level and time step
+pp.matchup(woa_like, None, lon, lat, depth)                # regular-grid fields too (grid=None)
+```
+
+`examples/matchup_analysis.py --mesh mesh_mask.nc --model "ORCA2_1m_*_ptrc_T.nc"
+--variable NO3 --obs bottles.csv --value nitrate --to-obs-units --both` reads
+a CSV, Parquet, Excel or netCDF table (or a GLODAP file with `--glodap`). It
+saves the figure, every pair (CSV) and the statistics.
+
+* **Matching.** Horizontally, the nearest wet model cell is found with a
+  k-d tree on the sphere, built once per grid. Points farther than
+  `max_dist_km` (default 1.5 × the resolution) are rejected. Vertically, the
+  value is interpolated linearly between the two levels around the observation
+  depth: the first level above it, the deepest wet level between that level
+  and the sea floor. Points below the model sea floor (grid bathymetry) are
+  rejected, or `below_bottom="nearest"` keeps them. `vertical="nearest"` takes
+  the closest level. In time, the nearest model step is used within
+  `time_tolerance` (default half a model step), or the observation's month for
+  a climatology. Each rejected point keeps its `reason`.
+* **Speed.** Everything is vectorised: the points are located once, and each
+  model time step is read once (only the needed columns when the field is
+  lazy/dask). On ORCA2 with 120 monthly 3-D fields, 10⁵ observations take
+  0.2 s and 10⁶ take ~1.5 s (~2.2 s lazy). Results are exact for fields
+  linear in depth (tested).
+* **Statistics.** N, Pearson r and p-value, R², Spearman ρ and p-value, bias,
+  RMSE, MAE, std ratio, normalised RMSE, OLS slope/intercept (± standard
+  error), and the reduced-major-axis (type II) slope/intercept, which is
+  symmetric in model and observations. In log10 space you also get the
+  geometric-mean ratio and the fraction of pairs within a factor of 2. The
+  p-values assume independent pairs; match-ups close in space and time are
+  not independent, so `aggregate="cell"` gives more honest numbers.
+* **Plot.** Scatter (coloured by any column) or density hexbin (automatic
+  above 20 000 points), 1:1 line, factor-of-2 lines in log mode, RMA or OLS
+  fit, and the statistics box. It works as its own figure or in an existing
+  `ax`.
+
 ## Sea-ice area and extent vs NSIDC
 
 ```python
@@ -918,6 +963,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `glodap_mapped.py` | GLODAPv2.2016b mapped climatology: `open_glodap_mapped`, `glodap_mapped_in_model_units` |
 | `mld.py` | MLD atlases, `mixed_layer_depth`, `compare_mld`, MLD plots |
 | `chau2022.py` | Chau et al. (2022) pCO2/CO2 flux product: `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
+| `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup` |
 | `derived.py` | cache of derived datasets in `data/derived`: `cached`, `clear_derived` |
 | `regions.py` | `RegionMask`, RECCAP2 and MEOW/PPOW loaders, per-region diagnostics |
 | `teos10.py` | TEOS-10 conversions (`to_teos10`, `sigma`, `freezing_temperature`) and `plot_ts` |
