@@ -231,13 +231,14 @@ def _unpack(tmp, dest, expect_netcdf=True):
     return [dest]
 
 
-#: Verify TLS certificates of the download servers. Set to False (or the
-#: environment variable ``PYPISCES_NO_CHECK_CERTIFICATE=1``) to never check
-#: them, like ``wget --no-check-certificate``.
-CHECK_CERTIFICATE = os.environ.get("PYPISCES_NO_CHECK_CERTIFICATE", "") in ("", "0", "false", "no")
-#: When a download fails (except a definitive HTTP 401/403/404), try once
-#: more without checking the certificate (expired or self-signed
-#: certificates, institutional proxies that rewrite TLS).
+#: Verify the TLS certificates of the download servers. False by default:
+#: downloads behave like ``wget --no-check-certificate``, which avoids the
+#: failures and warnings caused on HPC machines by institutional proxies
+#: and incomplete certificate stores. Set to True (or the environment
+#: variable ``PYPISCES_CHECK_CERTIFICATE=1``) to check them.
+CHECK_CERTIFICATE = os.environ.get("PYPISCES_CHECK_CERTIFICATE", "").lower() in ("1", "true", "yes")
+#: With the check on, try a failed download once more without it (with a
+#: warning); HTTP 401/403/404 are not retried.
 NO_CHECK_CERTIFICATE_FALLBACK = True
 
 
@@ -258,13 +259,11 @@ def download_file(url, dest, retries=3, timeout=120, chunk=1 << 20, expect_netcd
     * Partial downloads are kept as ``dest + ".part"`` and resumed with an
       HTTP Range request; zip / gzip / tar archives are unpacked (a single
       netCDF inside an archive is renamed to ``dest``).
-    * If the download fails, it is tried again without checking the TLS
-      certificate (like ``wget --no-check-certificate``), with a warning,
-      unless the server answered 401/403/404 or
-      ``no_check_certificate_fallback=False``
-      (default :data:`NO_CHECK_CERTIFICATE_FALLBACK`).
-      ``check_certificate=False`` skips the check from the start (default
-      :data:`CHECK_CERTIFICATE`).
+    * TLS certificates are not checked by default (like ``wget
+      --no-check-certificate``, :data:`CHECK_CERTIFICATE`).
+      ``check_certificate=True`` checks them; a download that then fails
+      is tried once more without the check, with a warning (unless the
+      server answered 401/403/404 or ``no_check_certificate_fallback=False``).
 
     Returns the list of files written (``[dest]`` if it was already there).
     """
@@ -339,7 +338,7 @@ def _download_once(url, dest, retries, timeout, chunk, expect_netcdf, progress, 
 
 
 def download_observations(directory=None, sources=None, overwrite=False, dry_run=False, keep_going=True,
-                          cmems=None, nsidc0051=None, chau2022=None, no_check_certificate=False, verbose=True,
+                          cmems=None, nsidc0051=None, chau2022=None, check_certificate=None, verbose=True,
                           **catalog_kwargs):
     """Download (once) all the observational datasets needed for the
     evaluation, into ``directory``.
@@ -354,9 +353,8 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
         ``glodap``, ``glodap_mapped``...).
     overwrite : download again even if the file exists (otherwise every
         file already present is skipped before any download).
-    no_check_certificate : do not check the TLS certificates at all (like
-        ``wget --no-check-certificate``). By default they are checked, and a
-        failed download is tried once more without the check.
+    check_certificate : check the TLS certificates of the servers (default
+        :data:`CHECK_CERTIFICATE`, False: like ``wget --no-check-certificate``).
     dry_run : only print/return what would be downloaded.
     keep_going : continue with the other files after a failure (the
         failures are reported in the result and the manifest).
@@ -386,6 +384,8 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
     >>> woa_no3 = pp.open_woa("woa23_n00_01", "n")      # catalogue name or path
     """
     from .paths import obs_dir
+    if "no_check_certificate" in catalog_kwargs:          # older keyword
+        check_certificate = not catalog_kwargs.pop("no_check_certificate")
     directory = obs_dir() if directory is None else os.fspath(directory)
     sources = observation_catalog(**catalog_kwargs) if sources is None else sources
     os.makedirs(directory, exist_ok=True)
@@ -418,7 +418,7 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
                 try:
                     files = download_file(url, dest, expect_netcdf=s.expect_netcdf and not s.extra.get("archive_glob"),
                                           progress=verbose, overwrite=overwrite,
-                                          check_certificate=False if no_check_certificate else None)
+                                          check_certificate=check_certificate)
                     break
                 except Exception as err:          # next mirror
                     last = err

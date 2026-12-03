@@ -1535,11 +1535,16 @@ def test_download_existing_and_no_check_certificate(tmp_path):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     url = f"https://127.0.0.1:{srv.server_address[1]}/a.bin"
     try:
-        with pytest.raises(DownloadError, match="CERTIFICATE|certificate"):
+        with warnings.catch_warnings():                                               # default: no check, no warning
+            warnings.simplefilter("error")
+            out = download_file(url, str(tmp_path / "d.bin"), expect_netcdf=False, progress=False, retries=1)
+        assert os.path.getsize(out[0]) == 3000
+        with pytest.raises(DownloadError, match="CERTIFICATE|certificate"):            # check on request
             download_file(url, str(tmp_path / "x.bin"), expect_netcdf=False, progress=False, retries=1,
-                          no_check_certificate_fallback=False)
-        with pytest.warns(UserWarning, match="no-check-certificate"):
-            out = download_file(url, str(tmp_path / "x.bin"), expect_netcdf=False, progress=False, retries=1)
+                          check_certificate=True, no_check_certificate_fallback=False)
+        with pytest.warns(UserWarning, match="no-check-certificate"):                 # check on, then fallback
+            out = download_file(url, str(tmp_path / "x.bin"), expect_netcdf=False, progress=False, retries=1,
+                                check_certificate=True)
         assert os.path.getsize(out[0]) == 3000
         (tmp_path / "x.bin").write_bytes(b"kept")                                      # already there: not replaced
         assert download_file(url, str(tmp_path / "x.bin"), expect_netcdf=False, progress=False) == [str(tmp_path / "x.bin")]
@@ -1553,8 +1558,24 @@ def test_download_existing_and_no_check_certificate(tmp_path):
                 download_file(url.replace("a.bin", "none.bin"), str(tmp_path / "n.bin"), expect_netcdf=False,
                               progress=False, retries=1, check_certificate=False)
         src = [pp.ObsSource("a", url, "sub/a.bin", "test", expect_netcdf=False)]
-        res = pp.download_observations(tmp_path / "obs", sources=src, no_check_certificate=True, verbose=False)
+        res = pp.download_observations(tmp_path / "obs", sources=src, verbose=False)
         assert os.path.getsize(res["a"]) == 3000 and not res["_failed"]
+        res = pp.download_observations(tmp_path / "obs2", sources=src, check_certificate=True, verbose=False,
+                                       keep_going=True)
+        assert os.path.getsize(res["a"]) == 3000                                        # via the fallback
+        # Natural Earth zips go through the same downloader (no certificate check)
+        import zipfile
+        from pypisces import naturalearth as ne
+        with zipfile.ZipFile(www / "ne_110m_land.zip", "w") as z:
+            for ext in ("shp", "shx", "dbf"):
+                z.writestr(f"ne_110m_land.{ext}", b"x")
+        old_url = ne.NE_URL
+        ne.NE_URL = f"https://127.0.0.1:{srv.server_address[1]}/ne_{{scale}}_{{name}}.zip"
+        try:
+            got = pp.download_natural_earth(scales=("110m",), layers=("land",), directory=tmp_path / "ne", verbose=False)
+        finally:
+            ne.NE_URL = old_url
+        assert os.path.isfile(got[("land", "110m")]) and got[("land", "110m")].endswith("physical/ne_110m_land.shp")
     finally:
         srv.shutdown()
 

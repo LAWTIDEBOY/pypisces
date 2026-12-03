@@ -32,12 +32,11 @@ p.add_argument("--meow_wwf", help="WWF/TNC MEOW shapefile (default: data/masks/m
 p.add_argument("--wwf_arctic", help="Arctic WWF GeoJSON (default: data/masks/WWF_Arctic.geojson, in the repository)")
 p.add_argument("--offline", action="store_true",
                help="never use Natural Earth (model land only), even if its shapefiles are on disk")
-p.add_argument("--no-check-certificate", action="store_true",
-               help="do not check TLS certificates when downloading (a failed download is "
-                    "anyway retried once without the check)")
+p.add_argument("--check-certificate", action="store_true",
+               help="check the TLS certificates when downloading (not checked by default)")
 a = p.parse_args()
-if a.no_check_certificate:
-    pp.observations.CHECK_CERTIFICATE = False
+if a.check_certificate:
+    pp.observations.CHECK_CERTIFICATE = True
 SYN = pp.synthetic_dir()                                   # data/synthetic
 # region masks: RECCAP2 and WWF/TNC MEOW downloaded into data/masks the first time (then reused)
 try:

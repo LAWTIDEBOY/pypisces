@@ -47,12 +47,11 @@ def main(argv=None):
     p.add_argument("--no-download", action="store_true", help="use only atlases already downloaded")
     p.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures"))
     p.add_argument("--synthetic", action="store_true", help="offline test with synthetic model and atlas files")
-    p.add_argument("--no-check-certificate", action="store_true",
-                   help="do not check TLS certificates when downloading (a failed download is "
-                        "anyway retried once without the check)")
+    p.add_argument("--check-certificate", action="store_true",
+                   help="check the TLS certificates when downloading (not checked by default)")
     a = p.parse_args(argv)
-    if a.no_check_certificate:
-        pp.observations.CHECK_CERTIFICATE = False
+    if a.check_certificate:
+        pp.observations.CHECK_CERTIFICATE = True
     os.makedirs(a.out, exist_ok=True)
 
     if a.synthetic:

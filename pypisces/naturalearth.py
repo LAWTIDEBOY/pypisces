@@ -24,6 +24,8 @@ import os
 #: Natural Earth layers used by the maps: name -> category.
 LAYERS = {"land": "physical", "coastline": "physical"}
 SCALES = ("110m", "50m", "10m")
+#: Natural Earth server (zip archives), as used by cartopy.
+NE_URL = "https://naturalearth.s3.amazonaws.com/{scale}_{category}/ne_{scale}_{name}.zip"
 #: Mirror used when the Natural Earth server cannot be reached.
 GITHUB_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/{scale}_{category}/ne_{scale}_{name}.{ext}"
 SHP_EXT = ("shp", "shx", "dbf", "prj", "cpg")
@@ -150,8 +152,10 @@ def download_natural_earth(scales=("110m", "50m"), layers=("land", "coastline"),
     """Download Natural Earth land and coastlines once, into ``<data>/cartopy``
     (or ``directory``), for maps on machines without internet access.
 
-    Tries the Natural Earth server (as cartopy does), then the GitHub copy of
-    the Natural Earth vector repository. Sizes: 110m ~0.2 MB, 50m ~3 MB, 10m
+    Tries the Natural Earth server, then the GitHub copy of the Natural
+    Earth vector repository, with the downloader of pypisces (no
+    certificate check by default, see
+    :data:`pypisces.observations.CHECK_CERTIFICATE`). Sizes: 110m ~0.2 MB, 50m ~3 MB, 10m
     ~25 MB per layer. Returns ``{(layer, scale): path}``.
     """
     from .observations import download_file
@@ -168,16 +172,9 @@ def download_natural_earth(scales=("110m", "50m"), layers=("land", "coastline"),
                 continue
             os.makedirs(os.path.dirname(target), exist_ok=True)
             ok = False
-            try:   # official server, through cartopy (zip unpacked to the same layout)
-                import cartopy
-                from cartopy.io import shapereader
-                old = cartopy.config["data_dir"]
-                cartopy.config["data_dir"] = base
-                try:
-                    shapereader.NEShpDownloader.default_downloader().path(
-                        {"category": category, "name": name, "resolution": scale, "config": cartopy.config})
-                finally:
-                    cartopy.config["data_dir"] = old
+            try:   # official Natural Earth server (zip unpacked next to the target)
+                download_file(NE_URL.format(scale=scale, category=category, name=name), target,
+                              expect_netcdf=False, progress=False)
                 ok = os.path.isfile(target)
             except Exception as err:
                 if verbose:
