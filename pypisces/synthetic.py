@@ -1037,3 +1037,42 @@ def make_diad_co2(mesh, start="1995-01-01", nyears=10, seed=15):
                        "pCO2sea": (d3, np.array(pc, "f4"), {"units": "uatm"})},
                       coords={"time_counter": times, "nav_lon": (("y", "x"), lon.astype("f4")),
                               "nav_lat": (("y", "x"), lat.astype("f4"))})
+
+
+
+def tutorial_files(directory=None, seamask=None, overwrite=False):
+    """Synthetic stand-ins for every input of the tutorial notebook, in
+    ``directory`` (default ``<data>/synthetic``): returns ``(model_files,
+    obs_files)`` with the same keys as :func:`pypisces.model_files` and
+    :func:`pypisces.obs_files`, so the rest of the notebook is the same for
+    synthetic and real data. Files are written once (``overwrite=True`` to
+    write them again). ``seamask``: 1° sea mask for real coastlines (e.g.
+    the RECCAP2 ``seamask``)."""
+    import os
+    from .paths import synthetic_dir
+    d = synthetic_dir() if directory is None else os.fspath(directory)
+    os.makedirs(d, exist_ok=True)
+    p = lambda *a: os.path.join(d, *a)                                       # noqa: E731
+    stamp = p(".tutorial_files_complete")
+    if overwrite or not os.path.exists(stamp):
+        f = write_demo_files(d, seamask=seamask)                             # grid, ptrc, grid_T/U/V, WOA, MLD...
+        mesh = xr.open_dataset(f["mesh"])
+        make_icemod(mesh, nyears=10, start="1995-01-01").to_netcdf(p("ORCA2_1m_icemod.nc"))
+        make_diad_co2(mesh, start="1995-01-01", nyears=10).to_netcdf(p("ORCA2_1m_diad_T.nc"))
+        make_glodap_mapped_like(p("glodap_mapped"), seamask=seamask)
+        make_chau2022_like(p("chau2022", "chau2022_my_like.nc"), "1995-01", "2004-12", seamask=seamask)
+        make_nsidc_like(p("nsidc"))
+        make_nsidc0051_like(p("nsidc0051"), ("north", "south"), "monthly", "1995-01-01", "2004-12-31", seamask=seamask)
+        make_socat_like("monthly").to_netcdf(p("SOCAT_like_monthly.nc"))
+        make_glodap_like(n=30000).to_netcdf(p("GLODAP_like.nc"))
+        open(stamp, "w").write("synthetic tutorial files complete\n")
+    model = {"mesh": p("mesh_mask.nc"), "ptrc": p("ORCA2_1m_ptrc_T.nc"), "diad": p("ORCA2_1m_diad_T.nc"),
+             "gridT": p("ORCA2_1m_grid_T.nc"), "gridU": p("ORCA2_1m_grid_U.nc"), "gridV": p("ORCA2_1m_grid_V.nc"),
+             "icemod": p("ORCA2_1m_icemod.nc"), "ssh": p("ORCA2_1m_SSH.nc")}
+    obs = {"woa_t": p("woa_t00.nc"), "woa_s": p("woa_s00.nc"), "woa_o": p("woa_o00.nc"), "woa_n": p("woa_n00.nc"),
+           "woa_monthly": {v: p(f"woa_{v}_monthly.nc") for v in "nots"},
+           "socat": p("SOCAT_like_monthly.nc"), "glodap": p("GLODAP_like.nc"), "glodap_mapped": p("glodap_mapped"),
+           "mld_deboyer": p("mld_dr003_ref10m_like.nc"), "mld_sallee": p("GlobalML_Climato_like.mat"),
+           "nsidc": p("nsidc"), "nsidc0051": p("nsidc0051"), "chau2022": p("chau2022"),
+           "altimetry": p("cmems_like_altimetry_monthly.nc")}
+    return model, obs

@@ -1,0 +1,56 @@
+# Input files of pypisces: model output patterns, downloaded observations, and what to download.
+#
+# Read by pp.model_files(), pp.obs_files() and pp.download_settings().
+# To change something, put only the entries to change in ~/.config/pypisces/datasets.yaml
+# (or in the file named by $PYPISCES_DATASETS); it is merged over this file.
+
+# NEMO / XIOS output files of one run. {run}: folder of the run, {config}: configuration (ORCA2, ORCA1,
+# ORCA025...), {freq}: output frequency (1m monthly, 1d daily, 5d, 1y). File names are
+# <config>_<freq>_<start>_<end>_<type>.nc: the * matches the dates, so a pattern covers every year.
+model:
+  mesh:   "{run}/mesh_mask.nc"                     # grid geometry and masks (static)
+  ptrc:   "{run}/{config}_{freq}_*_ptrc_T.nc"      # PISCES tracers: NO3, PO4, Si, O2, DIC, Alkalini, Fer, CHL...
+  diad:   "{run}/{config}_{freq}_*_diad_T.nc"      # PISCES diagnostics: Cflx, pCO2, production, export...
+  gridT:  "{run}/{config}_{freq}_*_grid_T.nc"      # temperature, salinity, SSH, mixed-layer depth
+  gridU:  "{run}/{config}_{freq}_*_grid_U.nc"      # zonal velocity (U points)
+  gridV:  "{run}/{config}_{freq}_*_grid_V.nc"      # meridional velocity (V points)
+  gridW:  "{run}/{config}_{freq}_*_grid_W.nc"      # vertical velocity, vertical diffusivity
+  icemod: "{run}/{config}_{freq}_*_icemod.nc"      # sea ice (SI3)
+  ssh:    "{run}/{config}_{freq}_*_grid_T.nc"      # sea-surface height (sossheig / zos), usually in grid_T
+
+# Downloaded observations, inside <data>/obs (see pp.data_dir). Each entry is one of
+#   name:   a catalogue name (pp.obs_path, pp.observation_catalog)
+#   folder: a folder relative to <data>/obs
+#   file:   a file relative to <data>/obs
+# woa_monthly gives, for each variable, the list of the 12 monthly files.
+observations:
+  woa_t:         {name: woa23_t00_01, description: "WOA23 temperature, annual, 1°"}
+  woa_s:         {name: woa23_s00_01, description: "WOA23 salinity, annual, 1°"}
+  woa_o:         {name: woa23_o00_01, description: "WOA23 dissolved oxygen, annual, 1°"}
+  woa_n:         {name: woa23_n00_01, description: "WOA23 nitrate, annual, 1°"}
+  woa_p:         {name: woa23_p00_01, description: "WOA23 phosphate, annual, 1°"}
+  woa_i:         {name: woa23_i00_01, description: "WOA23 silicate, annual, 1°"}
+  woa_A:         {name: woa23_A00_01, description: "WOA23 apparent oxygen utilisation, annual, 1°"}
+  woa_monthly:   {name: "woa23_{var}{month:02d}_01", variables: [t, s, o, n, p, i, A],
+                  description: "WOA23 monthly climatologies, 1°"}
+  socat:         {name: socat_v2026_monthly, description: "SOCAT v2026 gridded fCO2, monthly"}
+  glodap:        {name: glodap_v3_merged, description: "GLODAPv3 merged bottle data"}
+  glodap_mapped: {folder: glodap/mapped, description: "GLODAPv2.2016b mapped climatology"}
+  mld_deboyer:   {name: mld_deboyer_v2023, description: "de Boyer Montégut (2023) MLD climatology"}
+  mld_sallee:    {name: mld_sallee2021, description: "Sallée et al. (2021) MLD climatology"}
+  nsidc:         {folder: nsidc, description: "NSIDC Sea Ice Index v4 (extent, area)"}
+  nsidc0051:     {folder: nsidc0051, description: "NSIDC-0051 sea-ice concentration maps (Earthdata login)"}
+  chau2022:      {folder: cmems/chau2022, description: "Chau et al. (2022) pCO2 and CO2 fluxes (Copernicus Marine)"}
+  altimetry:     {file: cmems/duacs_l4_0.125deg_monthly_1993-2022.nc,
+                  description: "DUACS altimetry, monthly (Copernicus Marine)"}
+
+# What pp.download_observations(**pp.download_settings()) fetches (no account needed).
+download:
+  woa_variables: [t, s, o, n, p, i, A]   # temperature, salinity, O2, NO3, PO4, Si, AOU
+  woa_periods: [annual, monthly]
+  woa_resolution: "1.00"
+  socat: [monthly]
+  glodap: true
+  glodap_mapped: true
+  nsidc: true
+  mld: true

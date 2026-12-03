@@ -167,6 +167,33 @@ in `data/masks/README.md`). Every location is defined once in
 `pypisces/paths.py` (`pp.obs_path(name)`, `pp.mask_path(name)`); functions
 that need a missing mask download it on first use.
 
+### Where the input files are: `pypisces/datasets.yaml`
+
+The standard NEMO output patterns, the locations of the downloaded
+observations and the list of what to download are written once in
+`pypisces/datasets.yaml`:
+
+```python
+model_files = pp.model_files("/scratch/me/run42", config="ORCA1", freq="1m")
+model_files["ptrc"]                  # '/scratch/me/run42/ORCA1_1m_*_ptrc_T.nc'  (also mesh, diad, gridT/U/V/W, icemod, ssh)
+obs_files = pp.obs_files()           # downloaded observations in <data>/obs
+obs_files["woa_n"], obs_files["woa_monthly"]["p"], obs_files["mld_deboyer"], obs_files["glodap_mapped"]
+pp.observation_status()              # every file to download: group, file, "present" / "to download", size
+pp.download_observations(**pp.download_settings())   # fetch the missing ones (WOA T, S, O2, NO3, PO4, Si, AOU...)
+```
+
+To change a pattern (another file layout), an observation file or the download
+list, put only the entries to change in `~/.config/pypisces/datasets.yaml`, or
+in the file named by `$PYPISCES_DATASETS`; it is merged over the packaged file.
+For example:
+
+```yaml
+model:
+  ptrc: "{run}/OUTPUTS/{config}_{freq}_*_ptrc_T.nc"
+download:
+  woa_variables: [t, s, o, n]
+```
+
 ### Putting the data elsewhere (HPC: scratch or work file systems)
 
 The observations take several GB (more with daily NSIDC-0051 maps), often
@@ -964,6 +991,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | module | content |
 |---|---|
 | `grid.py` | `ORCAGrid` (mesh mask, halo, masks, areas, volumes, regions, nearest point) |
+| `datasets.py` | `model_files`, `obs_files`, `observation_status`, `download_settings` (from `datasets.yaml`) |
 | `paths.py` | data folder and file locations: `data_dir`, `set_data_dir`, `move_data_dir`, `data_dir_info`, `pypisces-data` command, `obs_path`, `mask_path`, `MASK_FILES` |
 | `io.py` | `open_nemo` (XIOS files → standard dims `time, depth, y, x`, land masked; lazy multi-file loading with dask) |
 | `stats.py` | weighted statistics kernels (mean, integral, std, quantiles…) used by every reduction |

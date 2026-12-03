@@ -67,6 +67,7 @@ from .nsidc0051 import (
 from .naturalearth import download_natural_earth
 from .derived import cached, clear_derived, derived_path
 from .matchup import matchup, matchup_stats, plot_matchup
+from .datasets import model_files, obs_files, observation_status, download_settings, datasets_config
 from .glodap_mapped import open_glodap_mapped, glodap_mapped_in_model_units
 from .chau2022 import (
     download_chau2022, open_chau2022, to_chau_units, find_model_carbon, co2_flux_budget, compare_surface_carbon,
@@ -79,4 +80,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.20.0"
+__version__ = "0.21.0"

@@ -17,6 +17,7 @@ dependencies:
   - cartopy
   - shapely>=2
   - pyproj
+  - pyyaml
   - gsw
   # optional extras
   - dask

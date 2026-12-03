@@ -1557,3 +1557,47 @@ def test_download_existing_and_no_check_certificate(tmp_path):
         assert os.path.getsize(res["a"]) == 3000 and not res["_failed"]
     finally:
         srv.shutdown()
+
+
+def test_datasets_yaml_and_status(tmp_path, monkeypatch):
+    from pypisces import datasets
+    m = pp.model_files("/scratch/run42", "ORCA1", "5d")
+    assert m["ptrc"] == "/scratch/run42/ORCA1_5d_*_ptrc_T.nc" and m["mesh"] == "/scratch/run42/mesh_mask.nc"
+    assert pp.model_files("/r", ptrc="/x/*.nc")["ptrc"] == "/x/*.nc"
+    pp.set_data_dir(tmp_path / "data")
+    try:
+        o = pp.obs_files()
+        assert o["woa_A"] == pp.obs_path("woa23_A00_01") and o["woa_A"].endswith("woa23_all_A00_01.nc")
+        assert set(o["woa_monthly"]) == set("tsonpiA") and len(o["woa_monthly"]["i"]) == 12
+        assert o["woa_monthly"]["p"][4] == pp.obs_path("woa23_p05_01")
+        assert o["glodap_mapped"] == os.path.join(pp.obs_dir(create=False), "glodap", "mapped")
+        d = pp.download_settings()
+        assert d["woa_variables"] == ("t", "s", "o", "n", "p", "i", "A") and d["mld"] is True
+        st = pp.observation_status()
+        assert len(st) == 7 * 13 + 26 + 2 + 2 + 1 and (st.status == "to download").all()
+        os.makedirs(os.path.dirname(pp.obs_path("woa23_p00_01")), exist_ok=True)
+        open(pp.obs_path("woa23_p00_01"), "wb").write(b"x" * 2000)
+        from pypisces import synthetic as sy
+        sy.make_glodap_mapped_like(pp.obs_dir("glodap", "mapped"))
+        st = pp.observation_status()
+        row = st.set_index("name").loc["woa23_p00_01"]
+        assert row.status == "present" and row.size_MB == 0.0
+        gm = st.set_index("name").loc["glodap_v2_2016b_mapped"]
+        assert gm.status == "present" and "14 files" in gm.file
+        # user override, merged over the packaged file
+        user = tmp_path / "datasets.yaml"
+        user.write_text("model:\n  ptrc: '{run}/OUT/{config}_{freq}_*_ptrc_T.nc'\n"
+                        "observations:\n  mld_deboyer: {name: mld_deboyer_v2022}\n"
+                        "download:\n  woa_variables: [t, s]\n")
+        monkeypatch.setenv("PYPISCES_DATASETS", str(user))
+        assert pp.model_files("/r")["ptrc"] == "/r/OUT/ORCA2_1m_*_ptrc_T.nc" and pp.model_files("/r")["diad"].endswith("diad_T.nc")
+        assert pp.obs_files()["mld_deboyer"] == pp.obs_path("mld_deboyer_v2022")
+        assert pp.download_settings()["woa_variables"] == ("t", "s") and pp.download_settings()["mld"] is True
+    finally:
+        pp.set_data_dir(None)
+    # synthetic stand-ins have the same keys
+    import inspect
+    src = inspect.getsource(sy.tutorial_files)
+    for k in ("mesh", "ptrc", "diad", "gridT", "gridU", "gridV", "icemod", "ssh", "woa_n", "socat", "glodap",
+              "glodap_mapped", "mld_deboyer", "mld_sallee", "nsidc", "nsidc0051", "chau2022", "altimetry"):
+        assert f'"{k}"' in src and (k in pp.model_files("/r") or k in o)

@@ -1,0 +1,119 @@
+"""Input files: NEMO output patterns and downloaded observations.
+
+The locations are written once in ``pypisces/datasets.yaml`` (shipped with
+the package). Entries can be changed in ``~/.config/pypisces/datasets.yaml``
+(or the file named by ``$PYPISCES_DATASETS``), which is merged over it.
+
+>>> model_files = pp.model_files("/scratch/me/run42", config="ORCA1", freq="1m")
+>>> model_files["ptrc"]          # '/scratch/me/run42/ORCA1_1m_*_ptrc_T.nc'
+>>> obs_files = pp.obs_files()
+>>> obs_files["woa_n"]           # '<data>/obs/woa23/woa23_all_n00_01.nc'
+>>> pp.observation_status()      # every file to download, present or not
+"""
+from __future__ import annotations
+
+import copy
+import glob
+import os
+
+DEFAULT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "datasets.yaml")
+ENV_VAR = "PYPISCES_DATASETS"
+
+
+def user_datasets_file():
+    """``$PYPISCES_DATASETS``, else ``datasets.yaml`` next to the pypisces
+    configuration file (``~/.config/pypisces/``)."""
+    if os.environ.get(ENV_VAR):
+        return os.path.expanduser(os.environ[ENV_VAR])
+    from .paths import config_path
+    return str(config_path().with_name("datasets.yaml"))
+
+
+def _merge(base, over):
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def datasets_config(path=None):
+    """The settings of ``datasets.yaml``, with the user file merged over
+    them (or ``path`` instead of the user file)."""
+    import yaml
+    with open(DEFAULT_FILE, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+    user = os.fspath(path) if path is not None else user_datasets_file()
+    if os.path.isfile(user):
+        with open(user, encoding="utf-8") as f:
+            cfg = _merge(cfg, yaml.safe_load(f) or {})
+    return cfg
+
+
+def model_files(run, config="ORCA2", freq="1m", path=None, **override):
+    """Paths / glob patterns of the NEMO output files of a run, from the
+    ``model`` section of ``datasets.yaml``: ``mesh``, ``ptrc``, ``diad``,
+    ``gridT``, ``gridU``, ``gridV``, ``gridW``, ``icemod``, ``ssh``.
+    Keyword arguments replace single entries (``ptrc="/other/*_ptrc_T.nc"``)."""
+    run = os.path.expanduser(os.fspath(run))
+    out = {k: v.format(run=run, config=config, freq=freq) for k, v in datasets_config(path)["model"].items()}
+    out.update({k: os.fspath(v) for k, v in override.items()})
+    return out
+
+
+def obs_files(path=None):
+    """Paths of the downloaded observations, from the ``observations``
+    section of ``datasets.yaml``, in the data folder (``<data>/obs``). The
+    files need not exist yet (see :func:`observation_status`)."""
+    from .paths import obs_dir, obs_path
+    out = {}
+    for key, e in datasets_config(path)["observations"].items():
+        if "variables" in e:
+            out[key] = {v: [obs_path(e["name"].format(var=v, month=m)) for m in range(1, 13)] for v in e["variables"]}
+        elif "name" in e:
+            out[key] = obs_path(e["name"])
+        elif "folder" in e:
+            out[key] = obs_dir(*e["folder"].split("/"), create=False)
+        else:
+            out[key] = obs_dir(*e["file"].split("/"), create=False)
+    return out
+
+
+def download_settings(path=None):
+    """Arguments of :func:`pypisces.download_observations` for the
+    evaluation (``download`` section of ``datasets.yaml``)."""
+    d = dict(datasets_config(path)["download"])
+    for k in ("woa_variables", "woa_periods", "socat"):
+        if isinstance(d.get(k), list):
+            d[k] = tuple(d[k])
+    return d
+
+
+def observation_status(sources=None, directory=None, **catalog_kwargs):
+    """Table of the observation files to download (default: those of
+    :func:`download_settings`), with ``status`` "present" or "to download"
+    and the size of the files present.
+
+    ``sources``: a list of :class:`~pypisces.ObsSource`; otherwise
+    :func:`~pypisces.observation_catalog` with ``catalog_kwargs`` (or the
+    download settings). Archives unpacked into several files (GLODAP
+    mapped) count as present when their files are there."""
+    import pandas as pd
+    from .observations import observation_catalog
+    from .paths import obs_dir
+    if sources is None:
+        sources = observation_catalog(**(catalog_kwargs or download_settings()))
+    base = obs_dir(create=False) if directory is None else os.fspath(directory)
+    rows = []
+    for s in sources:
+        dest = os.path.join(base, s.filename)
+        files = [dest] if os.path.exists(dest) and os.path.getsize(dest) > 0 else []
+        if not files and s.extra.get("archive_glob"):
+            found = glob.glob(os.path.join(os.path.dirname(dest), s.extra["archive_glob"]))
+            files = found if len(found) >= s.extra.get("archive_min", 1) else []
+        size = sum(os.path.getsize(f) for f in files)
+        rows.append({"name": s.name, "group": s.group, "description": s.description,
+                     "file": os.path.relpath(dest, base) if not files or len(files) == 1 else
+                     f"{os.path.relpath(os.path.dirname(dest), base)}/ ({len(files)} files)",
+                     "status": "present" if files else "to download",
+                     "size_MB": round(size / 1e6, 1) if files else None})
+    return pd.DataFrame(rows)
