@@ -1,35 +1,33 @@
 # data/masks/
 
-The four region masks. Their locations are defined once in
-`pypisces/paths.py` (`MASK_FILES`, `pp.mask_path(name)`), so no path has to
-be given.
+The region masks. Their locations are defined once in `pypisces/paths.py`
+(`MASK_FILES`, `pp.mask_path(name)`), so no path has to be given.
 
 | name | location | in git? | used by |
 |---|---|---|---|
 | `wwf_arctic` | `WWF_Arctic.geojson` | **yes** (custom Arctic-only WWF mask) | `pp.wwf_arctic_masks(target=grid)` |
 | `reccap2` | `RECCAP2_region_masks_all_v20221025.nc` | no, downloaded the first time | `pp.reccap2_masks(target=grid)`, `pp.reccap2_subregions(target=grid)` |
-| `meow` | `meow/*.shp` (+ `.shx .dbf .prj .cpg`) | no, downloaded the first time | `pp.meow_masks(grid, level="ecoregion" \| "province" \| "realm")` |
-| `ppow` | `ppow/*.shp` (+ `.shx .dbf .prj .cpg`) | no, downloaded the first time | `pp.ppow_masks(grid, level="province" \| "realm" \| "biome")` |
+| `meow_ppow` | `meow_ppow/*.shp` (+ `.shx .dbf .prj .cpg`) | no, downloaded the first time | `pp.meow_masks(grid, ...)` (MEOW), `pp.ppow_masks(grid, ...)` (PPOW) |
 
-`pp.download_masks()` fetches the last three at the start of a first session
-and returns `{"wwf_arctic", "reccap2", "meow", "ppow"}` paths (files already
-present are skipped).
+**MEOW and PPOW are one shapefile** (UNEP-WCMC WCMC036, 269 features: 232
+MEOW coastal ecoregions and 37 PPOW pelagic provinces, told apart by the
+attribute `TYPE`). `pp.meow_masks` keeps the MEOW features (levels
+`ecoregion`, `province`, `realm`), `pp.ppow_masks` the PPOW features (levels
+`province`, `realm`, `biome`).
 
-* **MEOW and PPOW come from one download** (UNEP-WCMC WCMC036, whose features
-  carry `TYPE = "MEOW"` or `"PPOW"`) and are saved as two separate shapefiles,
-  `meow/meow.shp` and `ppow/ppow.shp`. They are never merged on disk;
-  `pp.meow_ppow_masks(None, grid)` can read both together when you want the
-  full coastal + open-ocean coverage.
-* A shapefile already in `meow/` or `ppow/` is used as is, whatever its name
-  (e.g. `Marine_Ecoregions_Of_the_World__MEOW_.shp`), and that half is not
-  downloaded again. To install them by hand (HPC node without internet), copy
-  the `.shp/.shx/.dbf/.prj` files into the folder.
-* If the UNEP-WCMC server cannot be reached, MEOW falls back to the official
-  WWF/TNC zip (`MEOW_FINAL.zip`); PPOW has no other source, so its entry is
-  None, with a one-line message.
-* A `meow_ppow.geojson` left by pypisces ≤ 0.21 is split into `meow/` and
-  `ppow/` without downloading, then removed.
-* The shapefiles are written and read with pyshp: geopandas is not needed.
+**The data folder is checked first.** `pp.mask_status()` shows what is there
+(present / to download) without downloading anything. `pp.download_masks()`
+downloads only what is missing and prints nothing when everything is
+present; it returns `{"wwf_arctic", "reccap2", "meow_ppow"}` paths.
+
+* Any shapefile in `meow_ppow/` is used, whatever its name. To install it by
+  hand (HPC node without internet), copy the `.shp/.shx/.dbf/.prj` files there.
+* Files of earlier pypisces versions are moved without downloading: a
+  MEOW+PPOW shapefile in `meow/` (or `ppow/`) goes to `meow_ppow/`, and a
+  `meow_ppow.geojson` is converted to a shapefile there.
+* If the server cannot be reached and nothing is on disk, the entry is None,
+  with a one-line message.
+* Shapefiles are read and written with pyshp: geopandas is not needed.
 
 Sources (cite them when you use the masks):
 * **WWF_Arctic.geojson**: Arctic-only adaptation of the WWF marine ecoregions,

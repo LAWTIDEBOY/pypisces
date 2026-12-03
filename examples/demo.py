@@ -27,8 +27,7 @@ p.add_argument("--woa_o_monthly", help="monthly WOA oxygen for the benchmark")
 p.add_argument("--var", default="NO3")
 p.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "figures"))
 p.add_argument("--reccap", help="RECCAP2 mask file (default: data/masks/, downloaded the first time)")
-p.add_argument("--meow", help="MEOW shapefile (default: data/masks/meow/, downloaded the first time)")
-p.add_argument("--ppow", help="PPOW shapefile (default: data/masks/ppow/, downloaded the first time)")
+p.add_argument("--meow_ppow", help="MEOW/PPOW shapefile (default: data/masks/meow_ppow/, downloaded the first time)")
 p.add_argument("--wwf_arctic", help="Arctic WWF GeoJSON (default: data/masks/WWF_Arctic.geojson, in the repository)")
 p.add_argument("--offline", action="store_true",
                help="never use Natural Earth (model land only), even if its shapefiles are on disk")
@@ -38,10 +37,10 @@ a = p.parse_args()
 if a.check_certificate:
     pp.observations.CHECK_CERTIFICATE = True
 SYN = pp.synthetic_dir()                                   # data/synthetic
-# region masks: RECCAP2, MEOW and PPOW downloaded into data/masks the first time (then reused)
-if not (a.reccap and a.meow and a.ppow):
+# region masks: data/masks checked first; RECCAP2 and MEOW/PPOW downloaded only if missing
+if not (a.reccap and a.meow_ppow):
     masks = pp.download_masks()                # failures: one-line message, entry None
-    a.reccap, a.meow, a.ppow = a.reccap or masks["reccap2"], a.meow or masks["meow"], a.ppow or masks["ppow"]
+    a.reccap, a.meow_ppow = a.reccap or masks["reccap2"], a.meow_ppow or masks["meow_ppow"]
 if a.wwf_arctic is None and os.path.exists(pp.mask_path("wwf_arctic")):
     a.wwf_arctic = pp.mask_path("wwf_arctic")              # custom Arctic WWF mask, part of the repository
 if a.mesh is None:
@@ -239,13 +238,13 @@ if reccap:
                              weights=[grid.volume, grid.volume], title=r"$\Theta$–$S_A$ by RECCAP2 basin (volume-weighted sampling)")
         save(fig, "17c_ts_by_basin.png")
 
-if a.ppow:
-    ppow = pp.ppow_masks(grid, level="province", path=a.ppow)
-if a.ppow and ppow.regions:
+if a.meow_ppow:
+    ppow = pp.ppow_masks(grid, level="province", path=a.meow_ppow)
+if a.meow_ppow and ppow.regions:
     ppow.to_netcdf(os.path.join(SYN, "ppow_provinces_on_orca.nc"))      # reuse later: RegionMask.from_netcdf
     fig, ax, _ = ppow.plot(title="PPOW pelagic provinces on the ORCA grid")
     save(fig, "18_ppow_provinces.png")
-    biomes = pp.ppow_masks(grid, level="biome", path=a.ppow)
+    biomes = pp.ppow_masks(grid, level="biome", path=a.meow_ppow)
     bs = biomes.stat(no3_clim, grid, ["mean", "std"])
     fig, ax = pp.plot_profile([bs["mean"].sel(region=r) for r in biomes.regions], labels=biomes.regions,
                               envelopes=[(bs["mean"].sel(region=r) - bs["std"].sel(region=r),
@@ -256,8 +255,8 @@ if a.ppow and ppow.regions:
 # ------------------------------------------- polar maps, MEOW Arctic realm
 fig, ax, _ = pp.plot_map(no3_clim.isel(depth=0), polar="north", lat_limit=50, title="Surface NO3 north of 50°N")
 save(fig, "20_polar_map.png")
-if a.meow:
-    arctic = pp.meow_masks(grid, level="ecoregion", realm="Arctic", path=a.meow)
+if a.meow_ppow:
+    arctic = pp.meow_masks(grid, level="ecoregion", realm="Arctic", path=a.meow_ppow)
     if arctic.regions:
         fig, ax, _ = arctic.plot(polar="north", lat_limit=45, figsize=(12, 9), title="MEOW Arctic realm on the ORCA grid")
         save(fig, "21_meow_arctic_realm.png")

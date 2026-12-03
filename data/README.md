@@ -18,8 +18,7 @@ data/
   masks/      region masks (see masks/README.md)
     WWF_Arctic.geojson                      custom Arctic WWF mask, versioned
     RECCAP2_region_masks_all_v20221025.nc   downloaded the first time (pp.download_masks)
-    meow/                                   MEOW shapefile (coastal ecoregions), downloaded the first time
-    ppow/                                   PPOW shapefile (pelagic provinces), downloaded the first time
+    meow_ppow/                              MEOW + PPOW shapefile (269 features), downloaded the first time
   derived/    datasets computed once from the observations (unit conversions, climatologies)
   cartopy/    Natural Earth land and coastlines for the maps (pp.download_natural_earth)
   synthetic/  synthetic test case written by the demo and the notebook

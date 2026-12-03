@@ -107,17 +107,18 @@ USE_SYNTHETIC = True                              # True: synthetic test case; F
 RUN, CONFIG, FREQ = "/path/to/my_run", "ORCA2", "1m"
 MESH = "/path/to/mesh_mask.nc"                    # often shared by several runs (None: in RUN)
 
+print("data folder:", pp.data_dir())              # checked first: everything below is read from / written to it
+display(pp.mask_status())                         # region masks already there (nothing downloaded yet)
+
 model_files = pp.model_files(RUN, CONFIG, FREQ, mesh=MESH)   # NEMO output patterns (pypisces/datasets.yaml)
 obs_files = pp.obs_files()                        # downloaded observations in data/obs (section 1b)
-mask_files = pp.download_masks()                  # WWF Arctic, RECCAP2, MEOW, PPOW (downloaded the first time)
+mask_files = pp.download_masks()                  # downloads only the missing masks (silent when all are present)
 try:
-    pp.download_natural_earth()                   # land on the maps (first time only)
+    pp.download_natural_earth()                   # land on the maps, only if not on disk
 except Exception as err:
     print("Natural Earth not available:", err)
 if USE_SYNTHETIC:                                 # same keys, synthetic files in data/synthetic
     model_files, obs_files = synthetic.tutorial_files(seamask=xr.open_dataset(mask_files["reccap2"]).seamask)
-
-print("data folder:", pp.data_dir())
 pd.Series(model_files, name="model files").to_frame()
 """)
 md(r"""
@@ -441,19 +442,20 @@ print(inv_basin.isel(time=0).round(1).to_series(), "\n", zs.dims)
 md(r"""
 ### 10.2 MEOW / PPOW
 Marine Ecoregions of the World (MEOW: coastal, to 200 m) and Pelagic Provinces of the World (PPOW: open ocean), as
-two separate shapefiles in `data/masks/meow/` and `data/masks/ppow/`, both fetched once by `pp.download_masks()` (one
-UNEP-WCMC download, split in two). `pp.meow_masks(grid, level="ecoregion" | "province" | "realm")` and
-`pp.ppow_masks(grid, level="province" | "realm" | "biome")` map them on the grid; `realm=`, `province=` and `select=`
-filter the polygons. If the PPOW shapefile is missing (server unreachable), MEOW provinces and realms are shown.
+one UNEP-WCMC shapefile in `data/masks/meow_ppow/` (269 features: 232 MEOW, 37 PPOW, attribute `TYPE`), fetched once
+by `pp.download_masks()`. `pp.meow_masks(grid, level="ecoregion" | "province" | "realm")` and
+`pp.ppow_masks(grid, level="province" | "realm" | "biome")` take each kind from it; `realm=`, `province=` and
+`select=` filter the polygons. If the file has no PPOW feature, MEOW provinces and realms are shown.
 """)
 code(r"""
-if mask_files["ppow"]:               # PPOW shapefile: open-ocean pelagic provinces and biomes
-    prov = pp.ppow_masks(grid, level="province", path=mask_files["ppow"])
-    groups = pp.ppow_masks(grid, level="biome", path=mask_files["ppow"])
+src = mask_files["meow_ppow"]         # MEOW + PPOW shapefile
+prov = pp.ppow_masks(grid, level="province", path=src) if src else None
+if prov is not None and prov.regions:  # PPOW: open-ocean pelagic provinces and biomes
+    groups = pp.ppow_masks(grid, level="biome", path=src)
     names = ("PPOW pelagic provinces", "PPOW biome")
-else:                                # MEOW shapefile: coastal provinces and realms
-    prov = pp.meow_masks(grid, level="province", path=mask_files["meow"])
-    groups = pp.meow_masks(grid, level="realm", path=mask_files["meow"])
+else:                                 # MEOW: coastal provinces and realms
+    prov = pp.meow_masks(grid, level="province", path=src)
+    groups = pp.meow_masks(grid, level="realm", path=src)
     names = ("MEOW provinces (coastal)", "MEOW realm")
 print(prov, groups, sep="\n")
 fig, axes = plt.subplots(1, 2, figsize=(17, 4.5))
@@ -560,7 +562,7 @@ md(r"""
 `plot_map(..., polar="north")` (or `"south"`) draws a polar stereographic map poleward of `lat_limit`, with a
 round boundary. The ORCA cells are drawn in projected coordinates, which are continuous across the pole and the
 north fold of the tripolar grid. `pp.meow_masks(grid, realm="Arctic")` keeps the 19 ecoregions of the MEOW
-Arctic realm (Spalding et al. 2007), read from the MEOW shapefile in `data/masks/meow/`.
+Arctic realm (Spalding et al. 2007), read from the MEOW/PPOW shapefile in `data/masks/meow_ppow/`.
 MEOW polygons extend about 200 nautical miles offshore: the central Arctic basin belongs to no ecoregion (light blue).
 """)
 code(r"""
@@ -569,9 +571,9 @@ pp.plot_map(clim.isel(depth=0), ax=axes[0], polar="north", lat_limit=50, title="
 pp.plot_map(grid.bathymetry, ax=axes[1], polar="south", lat_limit=-50, cmap="Blues", title="Bathymetry, south of 50°S");
 """)
 code(r"""
-src = mask_files["meow"]
+src = mask_files["meow_ppow"]
 if src is None:
-    print("No MEOW shapefile: run pp.download_masks() with network access, or copy it into data/masks/meow/.")
+    print("No MEOW/PPOW shapefile: run pp.download_masks() with network access, or copy it into data/masks/meow_ppow/.")
 else:
     arctic = pp.meow_masks(grid, level="ecoregion", realm="Arctic", path=src)
     print(arctic)

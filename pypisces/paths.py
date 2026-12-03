@@ -283,23 +283,22 @@ def masks_dir(*parts, create=True):
 MASK_FILES = {
     "wwf_arctic": "WWF_Arctic.geojson",                                 # versioned with pypisces (Arctic only)
     "reccap2": "RECCAP2_region_masks_all_v20221025.nc",                 # downloaded (GitHub, RECCAP2-ocean)
-    "meow": os.path.join("meow", "meow.shp"),                           # downloaded (UNEP-WCMC WCMC036, MEOW part)
-    "ppow": os.path.join("ppow", "ppow.shp"),                           # downloaded (UNEP-WCMC WCMC036, PPOW part)
+    "meow_ppow": os.path.join("meow_ppow", "meow_ppow.shp"),            # downloaded (UNEP-WCMC WCMC036: MEOW + PPOW)
 }
 
 
 def mask_path(name, create=True):
     """Path of a region mask file in ``<data>/masks``: ``"reccap2"``,
-    ``"meow"``, ``"ppow"`` or ``"wwf_arctic"`` (see :data:`MASK_FILES`).
-    For ``meow``/``ppow``, a shapefile already in the folder is returned
-    whatever its name. The file may not exist yet: the ``download_*``
+    ``"meow_ppow"`` or ``"wwf_arctic"`` (see :data:`MASK_FILES`). For
+    ``meow_ppow``, a shapefile already in the folder is returned whatever
+    its name. The file may not exist yet: the ``download_*``
     functions and :func:`pypisces.download_masks` fetch it."""
     try:
         rel = MASK_FILES[name]
     except KeyError:
         raise KeyError(f"unknown mask {name!r}; one of {sorted(MASK_FILES)}") from None
     path = masks_dir(rel, create=create)
-    if name in ("meow", "ppow") and not os.path.exists(path) and os.path.isdir(os.path.dirname(path)):
+    if name == "meow_ppow" and not os.path.exists(path) and os.path.isdir(os.path.dirname(path)):
         shps = sorted(f for f in os.listdir(os.path.dirname(path)) if f.lower().endswith(".shp"))
         if shps:
             return os.path.join(os.path.dirname(path), shps[0])

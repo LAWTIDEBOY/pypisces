@@ -132,7 +132,7 @@ It can be moved anywhere, e.g. to a scratch file system (see below).
 data/
   obs/        pp.download_observations(): woa23/, socat/, glodap/ (+ mapped/), nsidc/, nsidc0051/, mld/,
               cmems/, manifest.json
-  masks/      WWF_Arctic.geojson (versioned); RECCAP2 .nc, meow/ and ppow/ shapefiles (downloaded)
+  masks/      WWF_Arctic.geojson (versioned); RECCAP2 .nc and meow_ppow/ shapefile (downloaded)
   derived/    datasets computed from the observations, kept so they are computed once
               (unit conversions with the seawater density, climatologies...)
   cartopy/    Natural Earth land and coastlines for the maps (pp.download_natural_earth)
@@ -142,7 +142,8 @@ data/
 First session (files already present are skipped later):
 
 ```python
-pp.download_masks()                           # RECCAP2, MEOW, PPOW -> data/masks (+ WWF Arctic, versioned)
+pp.mask_status()                              # what is already in data/masks (no download)
+pp.download_masks()                           # only the missing ones: RECCAP2, MEOW/PPOW -> data/masks
 pp.download_natural_earth()                   # land and coastlines for the maps -> data/cartopy
 pp.download_observations(nsidc=True)          # -> data/obs
 pp.open_woa("woa23_n00_01", "n")              # downloaded files by catalogue name
@@ -792,12 +793,12 @@ sub_obs = pp.reccap2_subregions(target=woa)
 prof_obs = sub_obs.stat(woa, None, ["mean", "std"])       # cos(lat)-weighted on the regular grid
 pp.compare(model, woa, region=sub_obs.mask("PEQU-E"))
 
-# MEOW and PPOW: two shapefiles, data/masks/meow/ and data/masks/ppow/ (one UNEP-WCMC WCMC036 download, split)
+# MEOW and PPOW: one shapefile, data/masks/meow_ppow/ (UNEP-WCMC WCMC036, 269 features, attribute TYPE)
 prov = pp.ppow_masks(grid, level="province")             # 37 pelagic provinces
 biom = pp.ppow_masks(grid, level="biome")                # 7 pelagic biomes
 eco  = pp.meow_masks(grid, level="ecoregion")            # 232 coastal ecoregions (shelf)
 arc  = pp.meow_masks(grid, realm="Arctic")               # 19 Arctic ecoregions
-both = pp.meow_ppow_masks(None, grid, level="province")  # both shapefiles read together (coast + open ocean)
+both = pp.meow_ppow_masks(None, grid, level="province")  # MEOW and PPOW together (coast + open ocean)
 pp.meow_ppow_masks("my_regions.shp", grid, level="province")    # any other shapefile / GeoJSON / GeoPackage
 prov.to_netcdf("ppow_on_orca.nc"); prov = pp.RegionMask.from_netcdf("ppow_on_orca.nc", grid)
 
@@ -829,16 +830,16 @@ How the masks are mapped:
 
 ```python
 pp.plot_map(clim.isel(depth=0), polar="north", lat_limit=50)      # also polar="south"
-arctic = pp.meow_masks(grid, level="ecoregion", realm="Arctic")  # MEOW shapefile (downloaded once): 19 ecoregions
+arctic = pp.meow_masks(grid, level="ecoregion", realm="Arctic")  # MEOW features (downloaded once): 19 ecoregions
 arctic.plot(polar="north", lat_limit=45)                         # categorical polar map
 arctic.stat(clim, grid, ["mean", "std"])                          # any statistic per ecoregion
 pp.plot_map(arctic.where(clim.isel(depth=0)), polar="north")
 ```
 
-The MEOW and PPOW shapefiles come from one UNEP-WCMC download, split into
-`data/masks/meow/` and `data/masks/ppow/`. A shapefile already in either folder is
-used as is, whatever its name (copy it there by hand if the server is
-unreachable); MEOW alone falls back to the official WWF/TNC zip. The reader
+MEOW and PPOW are one UNEP-WCMC shapefile in `data/masks/meow_ppow/` (232 MEOW +
+37 PPOW features). Any shapefile already in that folder is used, whatever its
+name (copy it there by hand if the server is unreachable); nothing is downloaded
+when it is there. The reader
 accepts the UNEP-WCMC and the original WWF/TNC attribute names (`PROVINC` or
 `PROVINCE`, with or without `TYPE`, any CRS) and needs no geopandas; `realm=`,
 `province=`, `kind=` and `select=` filter the polygons. MEOW polygons extend about
