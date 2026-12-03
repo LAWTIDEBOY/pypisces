@@ -19,7 +19,7 @@ md(r"""
 
 | # | Section | Main functions |
 |---|---|---|
-| 1 | Setup and data | `model_files`, `obs_files`, `download_masks`, `synthetic.tutorial_files`, `download_meow_ppow`, `download_natural_earth`, `data_dir` |
+| 1 | Setup and data | `model_files`, `obs_files`, `download_masks`, `synthetic.tutorial_files`, `download_natural_earth`, `data_dir` |
 | 1b | Download the observational atlases once | `observation_status`, `download_settings`, `download_observations`, `cmems_login`, `cmems_subset` |
 | 2 | Grid geometry | `ORCAGrid` (halo, area, volume, masks, nearest point, regions) |
 | 3 | Reading outputs | `open_nemo` |
@@ -109,7 +109,7 @@ MESH = "/path/to/mesh_mask.nc"                    # often shared by several runs
 
 model_files = pp.model_files(RUN, CONFIG, FREQ, mesh=MESH)   # NEMO output patterns (pypisces/datasets.yaml)
 obs_files = pp.obs_files()                        # downloaded observations in data/obs (section 1b)
-mask_files = pp.download_masks()                  # RECCAP2, WWF/TNC MEOW (first time), WWF Arctic (repository)
+mask_files = pp.download_masks()                  # RECCAP2, MEOW, MEOW/PPOW (first time), WWF Arctic
 try:
     pp.download_natural_earth()                   # land on the maps (first time only)
 except Exception as err:
@@ -120,17 +120,6 @@ if USE_SYNTHETIC:                                 # same keys, synthetic files i
 print("data folder:", pp.data_dir())
 pd.Series(model_files, name="model files").to_frame()
 """)
-code(r"""
-# UNEP-WCMC MEOW/PPOW polygons (downloaded once)
-try:
-    MEOW = pp.download_meow_ppow()           # data/masks/meow_ppow.geojson
-    MEOW_IS_REAL = True
-except Exception as err:          # no access to data-gis.unep-wcmc.org
-    print("MEOW/PPOW download failed (%s): using a tiny FAKE polygon file instead" % type(err).__name__)
-    MEOW = synthetic.make_fake_meow_ppow(pp.synthetic_dir("fake_meow_ppow.geojson"))
-    MEOW_IS_REAL = False
-""")
-
 md(r"""
 ## 1b. Download the observational atlases once
 
@@ -450,28 +439,34 @@ print(inv_basin.isel(time=0).round(1).to_series(), "\n", zs.dims)
 """)
 
 md(r"""
-### 10.2 MEOW / PPOW (UNEP-WCMC)
-Marine Ecoregions of the World (coastal, to 200 m) and Pelagic Provinces of the World, as polygons. Group by
-`level="ecoregion" | "province" | "realm" | "biome"`, keep `kind="MEOW"` or `"PPOW"`, or filter with `select=`.
+### 10.2 MEOW / PPOW
+Marine Ecoregions of the World (MEOW: coastal, to 200 m) and Pelagic Provinces of the World (PPOW: open ocean), as
+polygons, both fetched by `pp.download_masks()`. Group by `level="ecoregion" | "province" | "realm" | "biome"`, keep
+`kind="MEOW"` or `"PPOW"`, or filter with `select=`. The pelagic provinces come only with the UNEP-WCMC layer; when
+its server cannot be reached, the WWF/TNC MEOW shapefile (coastal provinces and realms) is used here instead.
 """)
 code(r"""
-if not MEOW_IS_REAL:
-    print("NOTE: the polygons below are a tiny FAKE file (no access to UNEP-WCMC from this machine).")
-ppow = pp.meow_ppow_masks(MEOW, grid, level="province", kind="PPOW")
-biomes = pp.meow_ppow_masks(MEOW, grid, level="biome", kind="PPOW")
-print(ppow, biomes, sep="\n")
+if mask_files["meow_ppow"]:          # UNEP-WCMC MEOW + PPOW: open-ocean pelagic provinces and biomes
+    prov = pp.meow_ppow_masks(mask_files["meow_ppow"], grid, level="province", kind="PPOW")
+    groups = pp.meow_ppow_masks(mask_files["meow_ppow"], grid, level="biome", kind="PPOW")
+    names = ("PPOW pelagic provinces", "PPOW biome")
+else:                                # WWF/TNC MEOW shapefile: coastal provinces and realms
+    prov = pp.meow_ppow_masks(mask_files["meow_wwf"], grid, level="province", kind="MEOW")
+    groups = pp.meow_ppow_masks(mask_files["meow_wwf"], grid, level="realm", kind="MEOW")
+    names = ("MEOW provinces (coastal)", "MEOW realm")
+print(prov, groups, sep="\n")
 fig, axes = plt.subplots(1, 2, figsize=(17, 4.5))
-ppow.plot(ax=axes[0], title="PPOW provinces")
-bs = biomes.stat(clim, grid, ["mean", "std"])
-pp.plot_profile([bs["mean"].sel(region=r) for r in biomes.regions], labels=biomes.regions, ax=axes[1],
+prov.plot(ax=axes[0], title=names[0])
+bs = groups.stat(clim, grid, ["mean", "std"])
+pp.plot_profile([bs["mean"].sel(region=r) for r in groups.regions], labels=groups.regions, ax=axes[1],
                 envelopes=[(bs["mean"].sel(region=r) - bs["std"].sel(region=r),
-                            bs["mean"].sel(region=r) + bs["std"].sel(region=r)) for r in biomes.regions],
-                depth_max=1000, title="NO3 per PPOW biome (mean ± std)");
+                            bs["mean"].sel(region=r) + bs["std"].sel(region=r)) for r in groups.regions],
+                depth_max=1000, title=f"NO3 per {names[1]} (mean ± std)");
 """)
 code(r"""
 # save / reload (rasterising polygons is done once), custom masks, polygons
-ppow.to_netcdf(pp.synthetic_dir("ppow_on_orca.nc"))
-ppow2 = pp.RegionMask.from_netcdf(pp.synthetic_dir("ppow_on_orca.nc"), grid)
+prov.to_netcdf(pp.synthetic_dir("provinces_on_orca.nc"))
+prov2 = pp.RegionMask.from_netcdf(pp.synthetic_dir("provinces_on_orca.nc"), grid)
 
 # any integer mask on a regular grid (here: |lat| < 20 -> 1, else 2)
 bands = xr.where(np.abs(woa.lat) < 20, 1, 2) * xr.ones_like(woa.lon, dtype=int)
@@ -574,9 +569,9 @@ pp.plot_map(clim.isel(depth=0), ax=axes[0], polar="north", lat_limit=50, title="
 pp.plot_map(grid.bathymetry, ax=axes[1], polar="south", lat_limit=-50, cmap="Blues", title="Bathymetry, south of 50°S");
 """)
 code(r"""
-src = mask_files["meow_wwf"] if os.path.exists(mask_files["meow_wwf"]) else (MEOW if MEOW_IS_REAL else None)
+src = mask_files["meow_wwf"] or mask_files["meow_ppow"]
 if src is None:
-    print("No MEOW file available: run pp.download_meow_wwf() with network access.")
+    print("No MEOW file available: run pp.download_masks() with network access.")
 else:
     arctic = pp.meow_ppow_masks(src, grid, level="ecoregion", realm="Arctic", kind="MEOW")
     print(arctic)

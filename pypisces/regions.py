@@ -464,15 +464,33 @@ def download_meow_wwf(path=None, url=MEOW_WWF_URL):
     return stem + ".shp"
 
 
-def download_masks(meow_ppow=False):
-    """Download once the region masks not shipped with pypisces: RECCAP2 and
-    the WWF/TNC MEOW shapefile (plus the UNEP-WCMC MEOW/PPOW layer with
-    ``meow_ppow=True``). The Arctic-only WWF mask is part of the repository.
-    Returns ``{name: path}``; files already present are not downloaded again."""
+def download_masks(meow_ppow=True, verbose=True):
+    """Download once the region masks not shipped with pypisces, into
+    ``<data>/masks`` (files already present are not downloaded again):
+
+    * ``reccap2``: RECCAP2-ocean regions (GitHub);
+    * ``meow_wwf``: WWF/TNC Marine Ecoregions of the World shapefile (coastal
+      ecoregions, provinces, realms; ``data/masks/meow/``);
+    * ``meow_ppow``: UNEP-WCMC MEOW + PPOW layer (adds the pelagic provinces
+      and biomes of the open ocean; ``meow_ppow.geojson``). Its ArcGIS server
+      is often unreachable from HPC machines: then a one-line message is
+      printed and the entry is None (the WWF/TNC shapefile covers MEOW);
+    * ``wwf_arctic``: Arctic-only WWF ecoregions, part of the repository.
+
+    Returns ``{name: path or None}``."""
     from .paths import mask_path
-    out = {"reccap2": download_reccap2(), "meow_wwf": download_meow_wwf()}
-    if meow_ppow:
-        out["meow_ppow"] = download_meow_ppow()
+    out = {"reccap2": download_reccap2()}
+    for key, func in (("meow_wwf", download_meow_wwf), ("meow_ppow", download_meow_ppow if meow_ppow else None)):
+        if func is None:
+            continue
+        try:
+            out[key] = func()
+        except Exception as err:
+            out[key] = None
+            if verbose:
+                what = {"meow_wwf": "WWF/TNC MEOW shapefile",
+                        "meow_ppow": "UNEP-WCMC MEOW/PPOW layer (pelagic provinces)"}[key]
+                print(f"{what} not available ({type(err).__name__}); continuing without it")
     out["wwf_arctic"] = mask_path("wwf_arctic", create=False)
     return out
 
@@ -556,7 +574,10 @@ def download_meow_ppow(path=None, url=MEOW_PPOW_URL, page_size=50, timeout=120):
         q = urllib.parse.urlencode({"where": "1=1", "outFields": "*", "outSR": 4326, "f": "geojson",
                                     "resultOffset": offset, "resultRecordCount": page_size,
                                     "orderByFields": "objectid"})
-        with urllib.request.urlopen(f"{url}/query?{q}", timeout=timeout) as r:
+        import ssl
+        from . import observations as _obs
+        ctx = None if _obs.CHECK_CERTIFICATE else ssl._create_unverified_context()
+        with urllib.request.urlopen(f"{url}/query?{q}", timeout=timeout, context=ctx) as r:
             batch = json.load(r).get("features", [])
         feats += batch
         if len(batch) < page_size:

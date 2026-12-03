@@ -8,11 +8,13 @@ Region masks. Their locations are defined once in `pypisces/paths.py`
 | `wwf_arctic` | `WWF_Arctic.geojson` | **yes** (custom Arctic-only WWF mask) | `pp.wwf_arctic_masks(target=grid)` |
 | `reccap2` | `RECCAP2_region_masks_all_v20221025.nc` | no, downloaded the first time | `pp.reccap2_masks(target=grid)`, `pp.reccap2_subregions(target=grid)` |
 | `meow_wwf` | `meow/Marine_Ecoregions_Of_the_World__MEOW_.*` | no, downloaded the first time | `pp.meow_ppow_masks("wwf", grid, ...)` |
-| `meow_ppow` | `meow_ppow.geojson` | no, downloaded when first used | `pp.meow_ppow_masks(target=grid, ...)` |
+| `meow_ppow` | `meow_ppow.geojson` | no, downloaded the first time if the UNEP-WCMC server answers | `pp.meow_ppow_masks(target=grid, ...)` (pelagic provinces) |
 
-`pp.download_masks()` fetches the official masks at the start of a first
-session (files already present are skipped); the functions above also
-download them on first use.
+`pp.download_masks()` fetches all of them at the start of a first session
+(files already present are skipped). The UNEP-WCMC server is often
+unreachable from HPC machines: its entry is then None, with a one-line
+message, and the WWF/TNC shapefile covers the MEOW ecoregions, provinces and
+realms (only the pelagic provinces need the UNEP-WCMC layer).
 
 Sources (cite them when you use the masks):
 * **WWF_Arctic.geojson**: Arctic-only adaptation of the WWF marine ecoregions,
