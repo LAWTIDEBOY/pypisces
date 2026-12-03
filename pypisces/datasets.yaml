@@ -7,6 +7,7 @@
 # NEMO / XIOS output files of one run. {run}: folder of the run, {config}: configuration (ORCA2, ORCA1,
 # ORCA025...), {freq}: output frequency (1m monthly, 1d daily, 5d, 1y). File names are
 # <config>_<freq>_<start>_<end>_<type>.nc: the * matches the dates, so a pattern covers every year.
+# The mesh mask is often elsewhere: pp.model_files(run, mesh="/path/to/mesh_mask.nc").
 model:
   mesh:   "{run}/mesh_mask.nc"                     # grid geometry and masks (static)
   ptrc:   "{run}/{config}_{freq}_*_ptrc_T.nc"      # PISCES tracers: NO3, PO4, Si, O2, DIC, Alkalini, Fer, CHL...
@@ -22,7 +23,7 @@ model:
 #   name:   a catalogue name (pp.obs_path, pp.observation_catalog)
 #   folder: a folder relative to <data>/obs
 #   file:   a file relative to <data>/obs
-# woa_monthly gives, for each variable, the list of the 12 monthly files.
+# woa_monthly / woa_seasonal give, for each variable, the list of the 12 monthly / 4 seasonal files.
 observations:
   woa_t:         {name: woa23_t00_01, description: "WOA23 temperature, annual, 1°"}
   woa_s:         {name: woa23_s00_01, description: "WOA23 salinity, annual, 1°"}
@@ -31,8 +32,10 @@ observations:
   woa_p:         {name: woa23_p00_01, description: "WOA23 phosphate, annual, 1°"}
   woa_i:         {name: woa23_i00_01, description: "WOA23 silicate, annual, 1°"}
   woa_A:         {name: woa23_A00_01, description: "WOA23 apparent oxygen utilisation, annual, 1°"}
-  woa_monthly:   {name: "woa23_{var}{month:02d}_01", variables: [t, s, o, n, p, i, A],
-                  description: "WOA23 monthly climatologies, 1°"}
+  woa_monthly:   {name: "woa23_{var}{period}_01", periods: monthly, variables: [t, s, o, n, p, i, A],
+                  description: "WOA23 monthly climatologies (12 files per variable), 1°"}
+  woa_seasonal:  {name: "woa23_{var}{period}_01", periods: seasonal, variables: [t, s, o, n, p, i, A],
+                  description: "WOA23 seasonal climatologies (winter Jan-Mar, spring, summer, autumn), 1°"}
   socat:         {name: socat_v2026_monthly, description: "SOCAT v2026 gridded fCO2, monthly"}
   glodap:        {name: glodap_v3_merged, description: "GLODAPv3 merged bottle data"}
   glodap_mapped: {folder: glodap/mapped, description: "GLODAPv2.2016b mapped climatology"}
@@ -47,7 +50,7 @@ observations:
 # What pp.download_observations(**pp.download_settings()) fetches (no account needed).
 download:
   woa_variables: [t, s, o, n, p, i, A]   # temperature, salinity, O2, NO3, PO4, Si, AOU
-  woa_periods: [annual, monthly]
+  woa_periods: [annual, seasonal, monthly]   # annual: 00, seasonal: 13-16, monthly: 01-12
   woa_resolution: "1.00"
   socat: [monthly]
   glodap: true

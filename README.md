@@ -174,12 +174,14 @@ observations and the list of what to download are written once in
 `pypisces/datasets.yaml`:
 
 ```python
-model_files = pp.model_files("/scratch/me/run42", config="ORCA1", freq="1m")
+model_files = pp.model_files("/scratch/me/run42", config="ORCA1", freq="1m",
+                             mesh="/scratch/me/meshes/ORCA1_mesh_mask.nc")   # mesh: default <run>/mesh_mask.nc
 model_files["ptrc"]                  # '/scratch/me/run42/ORCA1_1m_*_ptrc_T.nc'  (also mesh, diad, gridT/U/V/W, icemod, ssh)
 obs_files = pp.obs_files()           # downloaded observations in <data>/obs
-obs_files["woa_n"], obs_files["woa_monthly"]["p"], obs_files["mld_deboyer"], obs_files["glodap_mapped"]
+obs_files["woa_n"], obs_files["woa_seasonal"]["n"], obs_files["woa_monthly"]["p"], obs_files["mld_deboyer"]
 pp.observation_status()              # every file to download: group, file, "present" / "to download", size
-pp.download_observations(**pp.download_settings())   # fetch the missing ones (WOA T, S, O2, NO3, PO4, Si, AOU...)
+pp.download_observations(**pp.download_settings())   # fetch the missing ones: WOA T, S, O2, NO3, PO4, Si, AOU
+                                                     # (annual 00, seasonal 13-16, monthly 01-12), SOCAT, GLODAP...
 ```
 
 To change a pattern (another file layout), an observation file or the download

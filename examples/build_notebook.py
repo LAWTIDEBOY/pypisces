@@ -96,7 +96,7 @@ of the run; `pp.open_nemo` opens them all as one time series (lazily, with dask)
 The exact variables and files depend on the XML output settings of the run (`field_def`, `file_def`).
 
 These patterns, and the locations of the downloaded observations, are written once in `pypisces/datasets.yaml`:
-`pp.model_files(RUN, CONFIG, FREQ)` fills in the patterns for your run, `pp.obs_files()` gives the observation
+`pp.model_files(RUN, CONFIG, FREQ, mesh=MESH)` fills in the patterns for your run (the mesh mask can be elsewhere), `pp.obs_files()` gives the observation
 files in the data folder (`data/obs`, downloaded in section 1b), and `pp.download_masks()` the region masks.
 The observation paths never change; to adapt a pattern or a location, copy only the entries to change into
 `~/.config/pypisces/datasets.yaml`. With `USE_SYNTHETIC = True`, `synthetic.tutorial_files()` returns the same
@@ -105,8 +105,9 @@ dictionaries pointing to synthetic files in `data/synthetic`, so the rest of the
 code(r"""
 USE_SYNTHETIC = True                              # True: synthetic test case; False: your own run
 RUN, CONFIG, FREQ = "/path/to/my_run", "ORCA2", "1m"
+MESH = "/path/to/mesh_mask.nc"                    # often shared by several runs (None: in RUN)
 
-model_files = pp.model_files(RUN, CONFIG, FREQ)   # NEMO output patterns (pypisces/datasets.yaml)
+model_files = pp.model_files(RUN, CONFIG, FREQ, mesh=MESH)   # NEMO output patterns (pypisces/datasets.yaml)
 obs_files = pp.obs_files()                        # downloaded observations in data/obs (section 1b)
 mask_files = pp.download_masks()                  # RECCAP2, WWF/TNC MEOW (first time), WWF Arctic (repository)
 try:
@@ -148,9 +149,9 @@ missing.
 | Copernicus Marine (optional) | any dataset via the official toolbox, e.g. DUACS altimetry (free account) |
 
 The first cell lists **every file the evaluation needs** (the `download` section of `pypisces/datasets.yaml`:
-WOA23 temperature, salinity, O2, nitrate, phosphate, silicate and AOU, annual and monthly; SOCAT; GLODAP; NSIDC;
+WOA23 temperature, salinity, O2, nitrate, phosphate, silicate and AOU, annual, seasonal and monthly; SOCAT; GLODAP; NSIDC;
 MLD atlases) and whether it is already in `data/obs`. With `USE_SYNTHETIC = False` the next cell **downloads the
-missing ones**; files already present are skipped, so after the first run (about 4 GB, mostly WOA monthly fields)
+missing ones**; files already present are skipped, so after the first run (about 5 GB, mostly WOA fields)
 this takes a second. Three datasets need a free account and are switched on separately:
 `USE_CMEMS = True` (Copernicus Marine: altimetry and Chau et al. 2022; run `pp.cmems_login()` once) and
 `USE_EARTHDATA = True` (NASA Earthdata: NSIDC-0051 sea-ice maps; credentials in `~/.netrc`). The sections that need

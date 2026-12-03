@@ -58,6 +58,10 @@ WOA23_VARIABLES = {"t": ("temperature", "decav"), "s": ("salinity", "decav"), "o
                    "p": ("phosphate", "all"), "i": ("silicate", "all")}
 WOA23_GRIDS = {"5.00": "5d", "1.00": "01", "0.25": "04"}
 WOA23_PERIODS = {"annual": ["00"], "monthly": [f"{m:02d}" for m in range(1, 13)], "seasonal": ["13", "14", "15", "16"]}
+#: Meaning of the WOA time-period codes (seasons as defined by WOA: northern-hemisphere months).
+WOA23_PERIOD_NAMES = {"00": "annual", **{f"{m:02d}": n for m, n in zip(range(1, 13), (
+    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+    "December"))}, "13": "winter (Jan-Mar)", "14": "spring (Apr-Jun)", "15": "summer (Jul-Sep)", "16": "autumn (Oct-Dec)"}
 
 SOCAT_URLS = {
     # links given on socat.info for the v2026 gridded products archived at NCEI
@@ -103,7 +107,7 @@ def woa23_sources(variables=("t", "s", "o", "n", "p", "i"), periods=("annual", "
                 out.append(ObsSource(
                     name=f"woa23_{v}{tp}_{grid}", url=f"{WOA23_BASE}/{dirname}/netcdf/{deca}/{resolution}/{fn}",
                     filename=os.path.join("woa23", fn), group="WOA23",
-                    description=f"World Ocean Atlas 2023 {dirname}, period {tp}, {resolution} deg",
+                    description=f"WOA23 {dirname}, {WOA23_PERIOD_NAMES[tp]}, {resolution}°",
                     citation="Reagan et al. (2024), World Ocean Atlas 2023, NOAA NCEI, doi:10.25921/va26-hv25"))
     return out
 

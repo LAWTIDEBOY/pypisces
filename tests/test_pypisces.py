@@ -1564,6 +1564,8 @@ def test_datasets_yaml_and_status(tmp_path, monkeypatch):
     m = pp.model_files("/scratch/run42", "ORCA1", "5d")
     assert m["ptrc"] == "/scratch/run42/ORCA1_5d_*_ptrc_T.nc" and m["mesh"] == "/scratch/run42/mesh_mask.nc"
     assert pp.model_files("/r", ptrc="/x/*.nc")["ptrc"] == "/x/*.nc"
+    mm = pp.model_files("/r", mesh="/meshes/ORCA2_mesh_mask.nc")
+    assert mm["mesh"] == "/meshes/ORCA2_mesh_mask.nc" and mm["ptrc"] == "/r/ORCA2_1m_*_ptrc_T.nc"
     pp.set_data_dir(tmp_path / "data")
     try:
         o = pp.obs_files()
@@ -1573,8 +1575,11 @@ def test_datasets_yaml_and_status(tmp_path, monkeypatch):
         assert o["glodap_mapped"] == os.path.join(pp.obs_dir(create=False), "glodap", "mapped")
         d = pp.download_settings()
         assert d["woa_variables"] == ("t", "s", "o", "n", "p", "i", "A") and d["mld"] is True
+        assert d["woa_periods"] == ("annual", "seasonal", "monthly")
         st = pp.observation_status()
-        assert len(st) == 7 * 13 + 26 + 2 + 2 + 1 and (st.status == "to download").all()
+        assert len(st) == 7 * 17 + 26 + 2 + 2 + 1 and (st.status == "to download").all()     # WOA annual+seasonal+monthly
+        assert st.set_index("name").loc["woa23_A14_01"].description == "WOA23 AOU, spring (Apr-Jun), 1.00°"
+        assert o["woa_seasonal"]["n"] == [pp.obs_path(f"woa23_n{c}_01") for c in ("13", "14", "15", "16")]
         os.makedirs(os.path.dirname(pp.obs_path("woa23_p00_01")), exist_ok=True)
         open(pp.obs_path("woa23_p00_01"), "wb").write(b"x" * 2000)
         from pypisces import synthetic as sy

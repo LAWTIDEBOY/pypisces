@@ -49,14 +49,19 @@ def datasets_config(path=None):
     return cfg
 
 
-def model_files(run, config="ORCA2", freq="1m", path=None, **override):
+def model_files(run, config="ORCA2", freq="1m", mesh=None, path=None, **override):
     """Paths / glob patterns of the NEMO output files of a run, from the
     ``model`` section of ``datasets.yaml``: ``mesh``, ``ptrc``, ``diad``,
     ``gridT``, ``gridU``, ``gridV``, ``gridW``, ``icemod``, ``ssh``.
-    Keyword arguments replace single entries (``ptrc="/other/*_ptrc_T.nc"``)."""
+
+    ``mesh``: path of the mesh mask when it is not in the run folder (it is
+    often shared by several runs). Other keyword arguments replace single
+    entries (``ptrc="/other/*_ptrc_T.nc"``)."""
     run = os.path.expanduser(os.fspath(run))
     out = {k: v.format(run=run, config=config, freq=freq) for k, v in datasets_config(path)["model"].items()}
-    out.update({k: os.fspath(v) for k, v in override.items()})
+    if mesh is not None:
+        out["mesh"] = os.path.expanduser(os.fspath(mesh))
+    out.update({k: os.path.expanduser(os.fspath(v)) for k, v in override.items()})
     return out
 
 
@@ -65,10 +70,13 @@ def obs_files(path=None):
     section of ``datasets.yaml``, in the data folder (``<data>/obs``). The
     files need not exist yet (see :func:`observation_status`)."""
     from .paths import obs_dir, obs_path
+    from .observations import WOA23_PERIODS
     out = {}
     for key, e in datasets_config(path)["observations"].items():
         if "variables" in e:
-            out[key] = {v: [obs_path(e["name"].format(var=v, month=m)) for m in range(1, 13)] for v in e["variables"]}
+            codes = WOA23_PERIODS[e.get("periods", "monthly")]
+            out[key] = {v: [obs_path(e["name"].format(var=v, period=c, month=int(c))) for c in codes]
+                        for v in e["variables"]}
         elif "name" in e:
             out[key] = obs_path(e["name"])
         elif "folder" in e:
