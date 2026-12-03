@@ -281,23 +281,28 @@ def masks_dir(*parts, create=True):
 #: Location of each region mask inside ``<data>/masks`` (single definition,
 #: used by every function that needs a mask).
 MASK_FILES = {
+    "wwf_arctic": "WWF_Arctic.geojson",                                 # versioned with pypisces (Arctic only)
     "reccap2": "RECCAP2_region_masks_all_v20221025.nc",                 # downloaded (GitHub, RECCAP2-ocean)
-    "meow_wwf": os.path.join("meow", "Marine_Ecoregions_Of_the_World__MEOW_.shp"),   # downloaded (WWF/TNC MEOW)
-    "meow_ppow": "meow_ppow.geojson",                                   # downloaded (UNEP-WCMC MEOW/PPOW)
-    "wwf_arctic": "WWF_Arctic.geojson",                                 # versioned with pypisces
+    "meow": os.path.join("meow", "meow.shp"),                           # downloaded (UNEP-WCMC WCMC036, MEOW part)
+    "ppow": os.path.join("ppow", "ppow.shp"),                           # downloaded (UNEP-WCMC WCMC036, PPOW part)
 }
 
 
 def mask_path(name, create=True):
     """Path of a region mask file in ``<data>/masks``: ``"reccap2"``,
-    ``"meow_wwf"``, ``"meow_ppow"`` or ``"wwf_arctic"`` (see
-    :data:`MASK_FILES`). The file may not exist yet: the ``download_*``
+    ``"meow"``, ``"ppow"`` or ``"wwf_arctic"`` (see :data:`MASK_FILES`).
+    For ``meow``/``ppow``, a shapefile already in the folder is returned
+    whatever its name. The file may not exist yet: the ``download_*``
     functions and :func:`pypisces.download_masks` fetch it."""
     try:
         rel = MASK_FILES[name]
     except KeyError:
         raise KeyError(f"unknown mask {name!r}; one of {sorted(MASK_FILES)}") from None
     path = masks_dir(rel, create=create)
+    if name in ("meow", "ppow") and not os.path.exists(path) and os.path.isdir(os.path.dirname(path)):
+        shps = sorted(f for f in os.listdir(os.path.dirname(path)) if f.lower().endswith(".shp"))
+        if shps:
+            return os.path.join(os.path.dirname(path), shps[0])
     if name == "wwf_arctic" and not os.path.exists(path):
         root = repository_root()            # versioned copy, when the data folder is elsewhere
         if root is not None and (root / "data" / "masks" / rel).is_file():

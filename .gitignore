@@ -25,7 +25,7 @@ examples/figures/
 *.prj
 *.cpg
 
-# only the custom Arctic WWF mask is versioned; RECCAP2 and MEOW are downloaded
+# only the custom Arctic WWF mask is versioned; RECCAP2, MEOW and PPOW are downloaded
 !data/masks/
 data/masks/*
 !data/masks/README.md

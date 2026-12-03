@@ -21,7 +21,7 @@ numpy / scipy / xarray / matplotlib / cartopy.
   102 **World Ocean Atlas** levels, WOA reader, unit conversion and model-obs
   statistics (bias, RMSE, correlation, std ratio, per depth).
 * **Regional masks**: RECCAP2-ocean regions (basins and Fay & McKinley biomes)
-  and the UNEP-WCMC MEOW/PPOW marine ecoregions and pelagic provinces (or any
+  the MEOW coastal ecoregions, the PPOW pelagic provinces, a custom WWF Arctic mask (or any
   gridded mask or polygon file) mapped onto the ORCA grid or a regular grid.
   You can mask data, and get mean profiles, time series and totals for every
   region in one call.
@@ -132,7 +132,7 @@ It can be moved anywhere, e.g. to a scratch file system (see below).
 data/
   obs/        pp.download_observations(): woa23/, socat/, glodap/ (+ mapped/), nsidc/, nsidc0051/, mld/,
               cmems/, manifest.json
-  masks/      WWF_Arctic.geojson (versioned); RECCAP2, WWF/TNC MEOW, MEOW/PPOW (downloaded)
+  masks/      WWF_Arctic.geojson (versioned); RECCAP2 .nc, meow/ and ppow/ shapefiles (downloaded)
   derived/    datasets computed from the observations, kept so they are computed once
               (unit conversions with the seawater density, climatologies...)
   cartopy/    Natural Earth land and coastlines for the maps (pp.download_natural_earth)
@@ -142,7 +142,7 @@ data/
 First session (files already present are skipped later):
 
 ```python
-pp.download_masks()                           # RECCAP2 + WWF/TNC MEOW (official WWF zip) -> data/masks
+pp.download_masks()                           # RECCAP2, MEOW, PPOW -> data/masks (+ WWF Arctic, versioned)
 pp.download_natural_earth()                   # land and coastlines for the maps -> data/cartopy
 pp.download_observations(nsidc=True)          # -> data/obs
 pp.open_woa("woa23_n00_01", "n")              # downloaded files by catalogue name
@@ -792,12 +792,13 @@ sub_obs = pp.reccap2_subregions(target=woa)
 prof_obs = sub_obs.stat(woa, None, ["mean", "std"])       # cos(lat)-weighted on the regular grid
 pp.compare(model, woa, region=sub_obs.mask("PEQU-E"))
 
-# MEOW / PPOW (UNEP-WCMC WCMC036): 269 polygons, downloaded once as GeoJSON
-src  = pp.download_meow_ppow()                            # -> data/masks/meow_ppow.geojson (or any shapefile/GeoPackage)
-prov = pp.meow_ppow_masks(src, grid, level="province", kind="PPOW")   # 37 pelagic provinces
-eco  = pp.meow_ppow_masks(src, grid, level="ecoregion", kind="MEOW")  # 232 coastal ecoregions (shelf)
-biom = pp.meow_ppow_masks(src, grid, level="biome", kind="PPOW")      # 7 pelagic biomes
-arc  = pp.meow_ppow_masks(src, grid, level="ecoregion", select=lambda p: p["realm"] == "Arctic")
+# MEOW and PPOW: two shapefiles, data/masks/meow/ and data/masks/ppow/ (one UNEP-WCMC WCMC036 download, split)
+prov = pp.ppow_masks(grid, level="province")             # 37 pelagic provinces
+biom = pp.ppow_masks(grid, level="biome")                # 7 pelagic biomes
+eco  = pp.meow_masks(grid, level="ecoregion")            # 232 coastal ecoregions (shelf)
+arc  = pp.meow_masks(grid, realm="Arctic")               # 19 Arctic ecoregions
+both = pp.meow_ppow_masks(None, grid, level="province")  # both shapefiles read together (coast + open ocean)
+pp.meow_ppow_masks("my_regions.shp", grid, level="province")    # any other shapefile / GeoJSON / GeoPackage
 prov.to_netcdf("ppow_on_orca.nc"); prov = pp.RegionMask.from_netcdf("ppow_on_orca.nc", grid)
 
 # any other mask
@@ -812,7 +813,7 @@ How the masks are mapped:
   coastlines differ) take the nearest region within ~1.5 cells
   (`fill_coast=True`). The `coast` flag is never extended.
 * **Polygons** (MEOW/PPOW): point-in-polygon test of each cell centre (shapely,
-  dateline-safe). `fill_coast` is on by default except for `kind="MEOW"`, which
+  dateline-safe). `fill_coast` is on for PPOW and off for MEOW, which
   would otherwise push the shelf ecoregions (to 200 m) offshore. Where polygons
   overlap, the first one in the file wins.
 * Regions are referenced by code or name (case-insensitive, unique
@@ -824,20 +825,22 @@ How the masks are mapped:
   UNEP-WCMC for commercial use). Cite Spalding et al. (2007, 2012) and
   Fay & McKinley (2014).
 
-## Polar maps and the WWF MEOW Arctic realm
+## Polar maps and the MEOW Arctic realm
 
 ```python
 pp.plot_map(clim.isel(depth=0), polar="north", lat_limit=50)      # also polar="south"
-arctic = pp.meow_ppow_masks("wwf", grid, level="ecoregion", realm="Arctic")  # WWF/TNC MEOW (downloaded once): 19 ecoregions
+arctic = pp.meow_masks(grid, level="ecoregion", realm="Arctic")  # MEOW shapefile (downloaded once): 19 ecoregions
 arctic.plot(polar="north", lat_limit=45)                         # categorical polar map
 arctic.stat(clim, grid, ["mean", "std"])                          # any statistic per ecoregion
 pp.plot_map(arctic.where(clim.isel(depth=0)), polar="north")
 ```
 
-`download_meow_wwf()` uses any shapefile already in `data/masks/meow/` (copy it there by
-hand if the WWF server is unreachable); otherwise it downloads the official WWF zip.
-`meow_ppow_masks` reads both the original WWF/TNC MEOW shapefile (field
-`PROVINCE`, no `TYPE`, any CRS) and the UNEP-WCMC MEOW/PPOW layer; `realm=`,
+The MEOW and PPOW shapefiles come from one UNEP-WCMC download, split into
+`data/masks/meow/` and `data/masks/ppow/`. A shapefile already in either folder is
+used as is, whatever its name (copy it there by hand if the server is
+unreachable); MEOW alone falls back to the official WWF/TNC zip. The reader
+accepts the UNEP-WCMC and the original WWF/TNC attribute names (`PROVINC` or
+`PROVINCE`, with or without `TYPE`, any CRS) and needs no geopandas; `realm=`,
 `province=`, `kind=` and `select=` filter the polygons. MEOW polygons extend about
 200 nautical miles offshore, so deep basins such as the central Arctic belong to
 no ecoregion; region maps draw that ocean in light blue, distinct from land.

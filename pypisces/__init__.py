@@ -37,8 +37,8 @@ from .plotting import (
     plot_profile, plot_timeseries, plot_comparison, plot_regions,
 )
 from .regions import (
-    RegionMask, reccap2_masks, reccap2_subregions, download_reccap2, meow_ppow_masks, download_meow_ppow,
-    download_meow_wwf, find_meow_wwf, download_masks, read_polygons, read_polygons_native, wwf_arctic_masks, WWF_ARCTIC_CRS,
+    RegionMask, reccap2_masks, reccap2_subregions, download_reccap2, meow_ppow_masks, meow_masks, ppow_masks,
+    download_meow_ppow, download_meow, download_ppow, write_shapefile, download_masks, read_polygons, read_polygons_native, wwf_arctic_masks, WWF_ARCTIC_CRS,
 )
 
 from .teos10 import to_teos10, sigma, pressure, freezing_temperature, plot_ts
@@ -80,4 +80,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.21.1"
+__version__ = "0.22.0"

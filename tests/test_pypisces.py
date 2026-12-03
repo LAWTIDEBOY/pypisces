@@ -975,7 +975,8 @@ def test_default_data_folder(http_root, nsidc_dir, tmp_path, monkeypatch):
         assert "extent" in pp.load_nsidc()
         assert pp.download_reccap2.__defaults__[0] is None
         assert pp.mask_path("reccap2") == str(tmp_path / "data" / "masks" / "RECCAP2_region_masks_all_v20221025.nc")
-        assert pp.mask_path("meow_wwf").endswith(os.path.join("masks", "meow", "Marine_Ecoregions_Of_the_World__MEOW_.shp"))
+        assert pp.mask_path("meow").endswith(os.path.join("masks", "meow", "meow.shp"))
+        assert pp.mask_path("ppow").endswith(os.path.join("masks", "ppow", "ppow.shp"))
         # the versioned Arctic WWF mask is found in the repository when the data folder is elsewhere
         assert pp.mask_path("wwf_arctic", create=False).endswith(os.path.join("data", "masks", "WWF_Arctic.geojson"))
         with pytest.raises(KeyError):
@@ -1629,35 +1630,62 @@ def test_datasets_yaml_and_status(tmp_path, monkeypatch):
         assert f'"{k}"' in src and (k in pp.model_files("/r") or k in o)
 
 
-def test_download_meow_wwf_official_zip(tmp_path, monkeypatch):
-    import zipfile
+def test_meow_and_ppow_split_into_two_shapefiles(tmp_path, monkeypatch, grid):
+    import json, zipfile
     from pypisces import observations, regions
-    folder = tmp_path / "meow"
-    # 1) a shapefile already there, whatever its name, is used without download
-    folder.mkdir()
-    (folder / "meow_ecos.shp").write_bytes(b"x")
-    monkeypatch.setattr(observations, "download_file", lambda *a, **k: pytest.fail("no download expected"))
-    assert pp.download_meow_wwf(folder / "Marine_Ecoregions_Of_the_World__MEOW_.shp") == str(folder / "meow_ecos.shp")
-    # 2) empty folder: the official WWF zip is downloaded and unpacked (MEOW/meow_ecos.*)
-    (folder / "meow_ecos.shp").unlink()
+    feats = json.load(open(_fake_meow_ppow(tmp_path / "fake.geojson")))["features"]
     calls = []
+    monkeypatch.setattr(regions, "_fetch_wcmc036", lambda *a, **k: calls.append(1) or feats)
+    monkeypatch.setattr(regions, "download_reccap2", lambda *a, **k: "reccap2.nc")
+    old = pp.paths._override
+    pp.set_data_dir(tmp_path / "data")
+    try:
+        out = pp.download_masks()
+        assert sorted(out) == ["meow", "ppow", "reccap2", "wwf_arctic"] and len(calls) == 1   # one download
+        assert out["meow"].endswith(os.path.join("masks", "meow", "meow.shp"))
+        assert out["ppow"].endswith(os.path.join("masks", "ppow", "ppow.shp"))
+        assert not os.path.exists(tmp_path / "data" / "masks" / "meow_ppow.geojson")
+        # each shapefile holds only its own features, read without geopandas (pyshp)
+        g, props, crs = regions._read_shapefile_pyshp(out["ppow"])
+        assert crs is None and {p["type"] for p in props} == {"PPOW"} and len(props) == 3
+        assert {p["type"] for p in regions._read_shapefile_pyshp(out["meow"])[1]} == {"MEOW"}
+        assert all(x.area > 0 for x in g)
+        prov = pp.ppow_masks(grid)
+        assert "Equatorial Pacific" in prov.regions and "Bahamian" not in prov.regions
+        assert pp.meow_masks(grid).regions == ["Bahamian"]
+        both = pp.meow_ppow_masks(None, grid, level="province")       # both files read together
+        assert "Equatorial Pacific" in both.regions and "Tropical Northwestern Atlantic" in both.regions
+        pp.download_masks()
+        assert len(calls) == 1                                          # nothing downloaded again
+        # a MEOW shapefile already in meow/ (any name) is kept; the legacy combined GeoJSON is split, then removed
+        masks = tmp_path / "data" / "masks"
+        for f in (masks / "ppow").iterdir():
+            f.unlink()
+        for f in (masks / "meow").iterdir():
+            f.rename(f.with_name("Marine_Ecoregions_Of_the_World__MEOW_" + f.suffix))
+        json.dump({"type": "FeatureCollection", "features": feats}, open(masks / "meow_ppow.geojson", "w"))
+        out = pp.download_masks()
+        assert len(calls) == 1 and out["meow"].endswith("Marine_Ecoregions_Of_the_World__MEOW_.shp")
+        assert out["ppow"].endswith("ppow.shp") and not (masks / "meow_ppow.geojson").exists()
+        # UNEP-WCMC unreachable: MEOW falls back to the WWF zip, PPOW is None with a message
+        for d in ("meow", "ppow"):
+            for f in (masks / d).iterdir():
+                f.unlink()
 
-    def fake(url, dest, **kw):
-        calls.append(url)
-        with zipfile.ZipFile(dest + ".tmp", "w") as z:
-            for ext in (".shp", ".shx", ".dbf", ".prj"):
-                z.writestr("MEOW/meow_ecos" + ext, b"x")
-        return observations._unpack(dest + ".tmp", dest, expect_netcdf=False)
-    monkeypatch.setattr(observations, "download_file", fake)
-    out = pp.download_meow_wwf(folder / "Marine_Ecoregions_Of_the_World__MEOW_.shp")
-    assert out == str(folder / "meow_ecos.shp") and calls == [regions.MEOW_WWF_URL]
-    assert "github" not in regions.MEOW_WWF_URL
-    # 3) download failure: clear message telling where to put the shapefile
-    for f in folder.iterdir():
-        f.unlink()
+        def down(*a, **k):
+            raise OSError("unreachable")
+        monkeypatch.setattr(regions, "_fetch_wcmc036", down)
 
-    def fail(*a, **k):
-        raise OSError("unreachable")
-    monkeypatch.setattr(observations, "download_file", fail)
-    with pytest.raises(observations.DownloadError, match="Copy the shapefile"):
-        pp.download_meow_wwf(folder / "x.shp")
+        def fake_zip(url, dest, **kw):
+            assert url == regions.MEOW_WWF_URL
+            with zipfile.ZipFile(dest + ".tmp", "w") as z:
+                for ext in (".shp", ".shx", ".dbf", ".prj"):
+                    z.writestr("MEOW/meow_ecos" + ext, b"x")
+            return observations._unpack(dest + ".tmp", dest, expect_netcdf=False)
+        monkeypatch.setattr(observations, "download_file", fake_zip)
+        out = pp.download_masks()
+        assert out["meow"].endswith("meow_ecos.shp") and out["ppow"] is None
+        with pytest.raises(observations.DownloadError, match="Copy the shapefile"):
+            pp.download_ppow()
+    finally:
+        pp.set_data_dir(old)

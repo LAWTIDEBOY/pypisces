@@ -11,8 +11,9 @@ Two external region sets are supported out of the box:
 * **MEOW / PPOW** - Marine Ecoregions of the World (Spalding et al. 2007,
   232 coastal ecoregions, 62 provinces, 12 realms; shelf to 200 m) and
   Pelagic Provinces of the World (Spalding et al. 2012, 37 provinces,
-  4 realms, 7 biomes), UNEP-WCMC dataset WCMC036 (polygons).
-  See :func:`download_meow_ppow` and :func:`meow_ppow_masks`.
+  4 realms, 7 biomes), both from the UNEP-WCMC dataset WCMC036, saved as
+  two separate shapefiles, ``<data>/masks/meow/`` and ``<data>/masks/ppow/``.
+  See :func:`download_meow_ppow`, :func:`meow_masks` and :func:`ppow_masks`.
 
 Any other gridded mask (:meth:`RegionMask.from_regular`) or polygon set
 (:meth:`RegionMask.from_polygons`, GeoJSON / shapefile / GeoPackage) can be
@@ -41,8 +42,11 @@ RECCAP2_URL = ("https://raw.githubusercontent.com/RECCAP2-ocean/R2-shared-resour
                "RECCAP2_region_masks_all_v20221025.nc")
 MEOW_PPOW_URL = ("https://data-gis.unep-wcmc.org/server/rest/services/Bio-geographicalRegions/"
                  "WCMC036_MEOW_PPOW_2007_2012/FeatureServer/0")
-#: WWF/TNC Marine Ecoregions of the World shapefile (Spalding et al. 2007),
-#: official zip linked from the WWF publication page
+#: UNEP-WCMC WCMC036 layer (MEOW + PPOW features, TYPE = "MEOW" / "PPOW"): the
+#: single source of both masks, split into two shapefiles when downloaded.
+#: Fallback for MEOW only, if the UNEP-WCMC server is unreachable: the WWF/TNC
+#: Marine Ecoregions of the World shapefile (Spalding et al. 2007), official
+#: zip linked from the WWF publication page
 #: (worldwildlife.org/publications/marine-ecoregions-of-the-world-...):
 #: ``MEOW/meow_ecos.{shp,shx,dbf,prj}``, unpacked into ``<data>/masks/meow/``.
 MEOW_WWF_URL = "https://c402277.ssl.cf1.rackcdn.com/publications/351/files/original/MEOW_FINAL.zip"
@@ -450,81 +454,185 @@ def download_reccap2(path=None, url=RECCAP2_URL):
     return _download(url, os.fspath(path), expect_netcdf=True)
 
 
-def find_meow_wwf(folder=None):
-    """Path of the WWF/TNC MEOW shapefile already in ``<data>/masks/meow/``
-    (any name: ``meow_ecos.shp``, ``Marine_Ecoregions_Of_the_World__MEOW_.shp``...),
-    or None."""
-    from .paths import mask_path
-    folder = os.fspath(folder) if folder is not None else os.path.dirname(mask_path("meow_wwf"))
+def _shapefile_in(folder, default=None):
+    """A ``.shp`` file of ``folder`` (``default`` name preferred), or None."""
     if not os.path.isdir(folder):
         return None
-    default = os.path.basename(mask_path("meow_wwf", create=False))
     shps = sorted(f for f in os.listdir(folder) if f.lower().endswith(".shp"))
     if not shps:
         return None
     return os.path.join(folder, default if default in shps else shps[0])
 
 
-def download_meow_wwf(path=None, url=MEOW_WWF_URL):
-    """WWF/TNC Marine Ecoregions of the World shapefile (232 ecoregions,
-    62 provinces, 12 realms; Spalding et al. 2007), returned as the path of
-    its ``.shp`` file, to pass to :func:`meow_ppow_masks`.
+def _fetch_wcmc036(url=MEOW_PPOW_URL, page_size=50, timeout=120):
+    """All features (GeoJSON dicts, WGS84) of the UNEP-WCMC WCMC036 layer,
+    through its ArcGIS REST API (paginated)."""
+    import ssl
+    from . import observations as _obs
+    ctx = None if _obs.CHECK_CERTIFICATE else ssl._create_unverified_context()
+    feats, offset = [], 0
+    while True:
+        q = urllib.parse.urlencode({"where": "1=1", "outFields": "*", "outSR": 4326, "f": "geojson",
+                                    "resultOffset": offset, "resultRecordCount": page_size,
+                                    "orderByFields": "objectid"})
+        with urllib.request.urlopen(f"{url}/query?{q}", timeout=timeout, context=ctx) as r:
+            batch = json.load(r).get("features", [])
+        feats += batch
+        if len(batch) < page_size:
+            break
+        offset += page_size
+    return feats
 
-    A shapefile already in ``<data>/masks/meow/`` (or the folder of
-    ``path``) is used as is, whatever its name. Otherwise the official WWF
-    zip (:data:`MEOW_WWF_URL`) is downloaded and unpacked there. If that
-    fails (server unreachable from an HPC node...), copy the shapefile
-    (``.shp``, ``.shx``, ``.dbf``, ``.prj``) into that folder by hand."""
-    from .paths import mask_path
-    folder = os.path.dirname(os.fspath(path)) if path is not None else os.path.dirname(mask_path("meow_wwf"))
-    if path is not None and os.path.exists(path):
-        return os.fspath(path)
-    found = find_meow_wwf(folder)
-    if found:
-        return found
-    from .observations import download_file, DownloadError
-    os.makedirs(folder, exist_ok=True)
-    print(f"downloading MEOW_FINAL.zip (WWF) -> {folder}")
+
+def write_shapefile(path, features):
+    """Write GeoJSON-like polygon features (lon/lat WGS84) to an ESRI
+    shapefile (``.shp .shx .dbf .prj .cpg``) with pyshp; no GDAL needed.
+    Attribute names are cut to the 10 characters allowed by the format."""
+    import shapefile
+    from pyproj import CRS
+    stem = os.path.splitext(os.fspath(path))[0]
+    os.makedirs(os.path.dirname(stem) or ".", exist_ok=True)
+    keys = []
+    for f in features:
+        for k in (f.get("properties") or {}):
+            if k not in keys and not k.lower().startswith("shape_"):
+                keys.append(k)
+    names, used = {}, set()
+    for k in keys:
+        n = k[:10]
+        i = 1
+        while n.upper() in used:
+            n = f"{k[:8]}{i:02d}"
+            i += 1
+        used.add(n.upper())
+        names[k] = n
+
+    def numeric(k):
+        vals = [(f.get("properties") or {}).get(k) for f in features]
+        vals = [v for v in vals if v is not None]
+        return bool(vals) and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals)
+    with shapefile.Writer(stem, shapeType=shapefile.POLYGON, encoding="utf-8") as w:
+        for k in keys:
+            if numeric(k):
+                isint = all(float(v).is_integer() for f in features
+                            if (v := (f.get("properties") or {}).get(k)) is not None)
+                w.field(names[k], "N", 18, 0 if isint else 8)
+            else:
+                w.field(names[k], "C", 254)
+        for f in features:
+            w.shape(f["geometry"])
+            p = f.get("properties") or {}
+            w.record(*[p.get(k) if numeric(k) else ("" if p.get(k) is None else str(p.get(k)).strip()) for k in keys])
+    with open(stem + ".prj", "w") as fh:
+        fh.write(CRS.from_epsg(4326).to_wkt("WKT1_ESRI"))
+    with open(stem + ".cpg", "w") as fh:
+        fh.write("UTF-8")
+    return stem + ".shp"
+
+
+def download_meow_ppow(meow=True, ppow=True, url=MEOW_PPOW_URL, page_size=50, timeout=120):
+    """Download the UNEP-WCMC WCMC036 layer once and save it as two separate
+    shapefiles: MEOW coastal ecoregions in ``<data>/masks/meow/`` and PPOW
+    pelagic provinces in ``<data>/masks/ppow/`` (features split on their
+    ``TYPE`` attribute). A shapefile already in either folder is kept as is
+    (whatever its name) and that half is not written again. Returns
+    ``{"meow": path, "ppow": path}``. Check the UNEP-WCMC General Data
+    License before redistributing."""
+    from .paths import mask_path, masks_dir
+    wanted = [k for k, on in (("meow", meow), ("ppow", ppow)) if on]
+    out = {k: _shapefile_in(os.path.dirname(mask_path(k)), os.path.basename(mask_path(k))) for k in wanted}
+    need = [k for k in wanted if out[k] is None]
+    legacy = masks_dir("meow_ppow.geojson", create=False)   # combined GeoJSON of pypisces <= 0.21
+    if need:
+        if os.path.exists(legacy):
+            with open(legacy) as fh:
+                feats = json.load(fh)["features"]
+        else:
+            print(f"downloading UNEP-WCMC MEOW/PPOW (WCMC036) -> {masks_dir()}/{{{','.join(need)}}}/")
+            feats = _fetch_wcmc036(url, page_size, timeout)
+        for k in need:
+            sel = [f for f in feats if str((f.get("properties") or {}).get("TYPE", "")).strip().upper() == k.upper()]
+            if not sel:
+                raise ValueError(f"no {k.upper()} feature (attribute TYPE) in the UNEP-WCMC layer")
+            out[k] = write_shapefile(mask_path(k), sel)
+    if os.path.exists(legacy) and all(_shapefile_in(os.path.dirname(mask_path(k))) for k in ("meow", "ppow")):
+        os.remove(legacy)                              # now stored as meow/ and ppow/
+    return out
+
+
+def download_meow(url=MEOW_PPOW_URL):
+    """MEOW coastal ecoregions shapefile in ``<data>/masks/meow/`` (a
+    shapefile already there is used as is), downloaded once from UNEP-WCMC
+    (:func:`download_meow_ppow`). If that server is unreachable, the WWF/TNC
+    zip (:data:`MEOW_WWF_URL`) is tried. Returns the ``.shp`` path."""
     try:
-        download_file(url, os.path.join(folder, "MEOW_FINAL.zip"), expect_netcdf=False, progress=False)
+        return download_meow_ppow(ppow=False, url=url)["meow"]
     except Exception as err:
-        raise DownloadError(f"WWF/TNC MEOW shapefile could not be downloaded from {url} ({err}). "
+        return _meow_wwf_fallback(err)
+
+
+def _meow_wwf_fallback(first):
+    """MEOW from the WWF/TNC zip, after the UNEP-WCMC download failed with ``first``."""
+    from .paths import mask_path
+    from .observations import download_file, DownloadError
+    folder = os.path.dirname(mask_path("meow"))
+    print(f"UNEP-WCMC unreachable ({type(first).__name__}); downloading MEOW_FINAL.zip (WWF) -> {folder}")
+    try:
+        download_file(MEOW_WWF_URL, os.path.join(folder, "MEOW_FINAL.zip"), expect_netcdf=False, progress=False)
+    except Exception as err:
+        raise DownloadError(f"MEOW shapefile could not be downloaded (UNEP-WCMC: {first}; WWF: {err}). "
                             f"Copy the shapefile (.shp, .shx, .dbf, .prj) into {folder}") from err
-    found = find_meow_wwf(folder)
+    found = _shapefile_in(folder)
     if not found:
-        raise DownloadError(f"no .shp file found in the archive downloaded from {url}; "
-                            f"copy the WWF/TNC MEOW shapefile into {folder}")
+        raise DownloadError(f"no .shp file in the WWF archive; copy the MEOW shapefile into {folder}")
     return found
 
 
-def download_masks(meow_ppow=True, verbose=True):
-    """Download once the region masks not shipped with pypisces, into
-    ``<data>/masks`` (files already present are not downloaded again):
-
-    * ``reccap2``: RECCAP2-ocean regions (GitHub);
-    * ``meow_wwf``: WWF/TNC Marine Ecoregions of the World shapefile (coastal
-      ecoregions, provinces, realms; ``data/masks/meow/``);
-    * ``meow_ppow``: UNEP-WCMC MEOW + PPOW layer (adds the pelagic provinces
-      and biomes of the open ocean; ``meow_ppow.geojson``). Its ArcGIS server
-      is often unreachable from HPC machines: then a one-line message is
-      printed and the entry is None (the WWF/TNC shapefile covers MEOW);
-    * ``wwf_arctic``: Arctic-only WWF ecoregions, part of the repository.
-
-    Returns ``{name: path or None}``."""
+def download_ppow(url=MEOW_PPOW_URL):
+    """PPOW pelagic provinces shapefile in ``<data>/masks/ppow/`` (a
+    shapefile already there is used as is), downloaded once from UNEP-WCMC
+    (:func:`download_meow_ppow`). Returns the ``.shp`` path."""
     from .paths import mask_path
-    out = {"reccap2": download_reccap2()}
-    for key, func in (("meow_wwf", download_meow_wwf), ("meow_ppow", download_meow_ppow if meow_ppow else None)):
-        if func is None:
-            continue
+    from .observations import DownloadError
+    try:
+        return download_meow_ppow(meow=False, url=url)["ppow"]
+    except Exception as err:
+        folder = os.path.dirname(mask_path("ppow"))
+        raise DownloadError(f"PPOW shapefile could not be downloaded from UNEP-WCMC ({err}). "
+                            f"Copy the shapefile (.shp, .shx, .dbf, .prj) into {folder}") from err
+
+
+def download_masks(verbose=True):
+    """The four region masks, downloading once those not shipped with
+    pypisces (files already present are not downloaded again):
+
+    * ``wwf_arctic``: WWF Arctic marine ecoregions (central basins included),
+      part of the repository (``masks/WWF_Arctic.geojson``);
+    * ``reccap2``: RECCAP2-ocean regions, netCDF (``masks/RECCAP2_...nc``);
+    * ``meow``: MEOW coastal ecoregions, provinces, realms (``masks/meow/``);
+    * ``ppow``: PPOW pelagic provinces, realms, biomes (``masks/ppow/``).
+
+    MEOW and PPOW come from the same UNEP-WCMC download, kept as two
+    shapefiles. If a server is unreachable (HPC node...), a one-line message
+    is printed and the entry is None. Returns ``{name: path or None}``."""
+    from .paths import mask_path
+    out = {"wwf_arctic": mask_path("wwf_arctic", create=False), "reccap2": download_reccap2()}
+    try:
+        out.update(download_meow_ppow())               # one UNEP-WCMC download for both
+        return out
+    except Exception as err:
+        first = err
+    for key in ("meow", "ppow"):
+        out[key] = _shapefile_in(os.path.dirname(mask_path(key)))
+    if out["meow"] is None:                            # MEOW: WWF/TNC zip as fallback
         try:
-            out[key] = func()
+            out["meow"] = _meow_wwf_fallback(first)
         except Exception as err:
-            out[key] = None
             if verbose:
-                what = {"meow_wwf": "WWF/TNC MEOW shapefile",
-                        "meow_ppow": "UNEP-WCMC MEOW/PPOW layer (pelagic provinces)"}[key]
-                print(f"{what} not available ({type(err).__name__}); continuing without it")
-    out["wwf_arctic"] = mask_path("wwf_arctic", create=False)
+                print(f"MEOW mask not available ({err}); continuing without it")
+    if out["ppow"] is None and verbose:
+        print(f"PPOW mask not available: UNEP-WCMC unreachable ({first}). Copy the shapefile "
+              f"(.shp, .shx, .dbf, .prj) into {os.path.dirname(mask_path('ppow'))}; continuing without it")
     return out
 
 
@@ -591,36 +699,6 @@ def reccap2_subregions(path=None, target=None, fill_coast=True, names=None):
 
 
 # ---------------------------------------------------------------- MEOW/PPOW
-def download_meow_ppow(path=None, url=MEOW_PPOW_URL, page_size=50, timeout=120):
-    """Download the UNEP-WCMC MEOW/PPOW polygons (269 features, WGS84) as a
-    GeoJSON file through the ArcGIS REST API (paginated), by default to
-    ``<data>/masks/meow_ppow.geojson``. Check the UNEP-WCMC General Data
-    License before redistributing."""
-    if path is None:
-        from .paths import mask_path
-        path = mask_path("meow_ppow")
-    path = os.fspath(path)
-    if os.path.exists(path):
-        return path
-    feats, offset = [], 0
-    while True:
-        q = urllib.parse.urlencode({"where": "1=1", "outFields": "*", "outSR": 4326, "f": "geojson",
-                                    "resultOffset": offset, "resultRecordCount": page_size,
-                                    "orderByFields": "objectid"})
-        import ssl
-        from . import observations as _obs
-        ctx = None if _obs.CHECK_CERTIFICATE else ssl._create_unverified_context()
-        with urllib.request.urlopen(f"{url}/query?{q}", timeout=timeout, context=ctx) as r:
-            batch = json.load(r).get("features", [])
-        feats += batch
-        if len(batch) < page_size:
-            break
-        offset += page_size
-    with open(path, "w") as f:
-        json.dump({"type": "FeatureCollection", "features": feats}, f)
-    return path
-
-
 def read_polygons(source, layer=None, crs=None):
     """Read polygons and attributes, in lon/lat WGS84.
 
@@ -658,6 +736,27 @@ def _geojson_crs(fc):
     return c.to_wkt() if c.is_projected else "unknown"
 
 
+def _read_shapefile_pyshp(source, crs=None):
+    """Shapefile reader without GDAL (pyshp): (geometries, properties, crs)."""
+    import shapefile
+    import shapely.geometry
+    stem = os.path.splitext(os.fspath(source))[0]
+    enc = "utf-8"
+    if os.path.exists(stem + ".cpg"):
+        with open(stem + ".cpg") as fh:
+            enc = fh.read().strip() or enc
+    with shapefile.Reader(stem, encoding=enc, encodingErrors="replace") as r:
+        geoms = [None if sh.shapeType == shapefile.NULL else shapely.geometry.shape(sh.__geo_interface__)
+                 for sh in r.iterShapes()]
+        props = [{k.lower(): v for k, v in rec.as_dict().items()} for rec in r.iterRecords()]
+    if crs is None and os.path.exists(stem + ".prj"):
+        from pyproj import CRS
+        with open(stem + ".prj") as fh:
+            c = CRS.from_user_input(fh.read())
+        crs = None if c.is_geographic else c.to_wkt()
+    return geoms, props, crs
+
+
 def read_polygons_native(source, crs=None, layer=None):
     """Read polygons keeping their native coordinates.
 
@@ -689,8 +788,10 @@ def read_polygons_native(source, crs=None, layer=None):
         return geoms, props, crs
     try:
         import geopandas as gpd
-    except ImportError as err:  # pragma: no cover
-        raise ImportError("reading shapefiles/GeoPackages needs geopandas (or convert to GeoJSON)") from err
+    except ImportError as err:
+        if str(source).lower().endswith(".shp"):
+            return _read_shapefile_pyshp(source, crs)
+        raise ImportError("reading GeoPackages needs geopandas (shapefiles and GeoJSON do not)") from err
     gdf = gpd.read_file(source, layer=layer)
     if crs is not None:
         gdf = gdf.set_crs(crs, allow_override=True)
@@ -781,15 +882,17 @@ def _prop(p, names):
 
 
 def meow_ppow_masks(source=None, target=None, level="province", kind=None, fill_coast=None, max_dist_km=None,
-                    select=None, realm=None, province=None):
+                    select=None, realm=None, province=None, name=None):
     """MEOW/PPOW regions on ``target`` (ORCAGrid or regular grid).
 
     Parameters
     ----------
-    source : path to the GeoJSON/shapefile, or ``"wwf"`` for the WWF/TNC
-        MEOW shapefile (:func:`download_meow_wwf`). Default: the UNEP-WCMC
-        MEOW/PPOW layer (:func:`download_meow_ppow`). Both are downloaded
-        once to ``<data>/masks/``.
+    source : ``"meow"``, ``"ppow"``, a path (shapefile, GeoJSON,
+        GeoPackage) or a list of them (read together). ``"meow"`` and
+        ``"ppow"`` are the shapefiles of ``<data>/masks/meow/`` and
+        ``<data>/masks/ppow/``, downloaded once (:func:`download_meow_ppow`).
+        Default: ``"meow"`` for ``kind="MEOW"``, ``"ppow"`` for
+        ``kind="PPOW"``, both otherwise.
     level : "ecoregion", "province", "realm", "biome" or "type"
         Attribute used to group polygons. MEOW features have no biome (they
         are labelled "MEOW shelf"); PPOW features without an ecoregion name
@@ -807,7 +910,7 @@ def meow_ppow_masks(source=None, target=None, level="province", kind=None, fill_
         Keep only these realms / provinces, e.g. ``realm="Arctic"`` (MEOW
         Arctic realm: 19 ecoregions).
 
-    Works with the UNEP-WCMC MEOW/PPOW layer and with the original WWF/TNC
+    Works with the UNEP-WCMC MEOW and PPOW shapefiles and with the original WWF/TNC
     MEOW shapefile (``meow_ecos.shp`` / ``Marine_Ecoregions_Of_the_World__MEOW_.shp``:
     no TYPE field, PROVINCE instead of PROVINC; any CRS, reprojected to WGS84).
     Note that MEOW polygons extend ~200 nautical miles offshore (and inland):
@@ -816,10 +919,18 @@ def meow_ppow_masks(source=None, target=None, level="province", kind=None, fill_
     """
     _need_target(target)
     if source is None:
-        source = download_meow_ppow()
-    elif isinstance(source, str) and source.lower() in ("wwf", "meow_wwf"):
-        source = download_meow_wwf()
-    geoms, props, native_crs = read_polygons_native(source)
+        source = {"MEOW": "meow", "PPOW": "ppow"}.get(str(kind).upper(), ["meow", "ppow"])
+    sources = [source] if isinstance(source, (str, os.PathLike)) else list(source)
+    sources = [download_meow() if str(x).lower() in ("meow", "wwf", "meow_wwf") else
+               download_ppow() if str(x).lower() == "ppow" else x for x in sources]
+    if len(sources) == 1:
+        geoms, props, native_crs = read_polygons_native(sources[0])
+    else:                                               # e.g. MEOW + PPOW: read together, in lon/lat
+        geoms, props, native_crs = [], [], None
+        for x in sources:
+            g, pr = read_polygons(x)
+            geoms += g
+            props += pr
     fields = _MEOW_LEVELS[level]
     realms = None if realm is None else {r.lower() for r in ([realm] if isinstance(realm, str) else realm)}
     provs = None if province is None else {r.lower() for r in ([province] if isinstance(province, str) else province)}
@@ -845,7 +956,7 @@ def meow_ppow_masks(source=None, target=None, level="province", kind=None, fill_
     order = range(len(labels))
     if fill_coast is None:
         fill_coast = kind is None or kind.upper() != "MEOW"
-    name = f"{(kind or 'meow_ppow').lower()}_{level}" + (f"_{'_'.join(sorted(realms))}" if realms else "")
+    name = f"{(name or kind or 'meow_ppow').lower()}_{level}" + (f"_{'_'.join(sorted(realms))}" if realms else "")
     name = name.replace(" ", "_")
     rm = RegionMask.from_polygons([keep_g[k] for k in order], [labels[k] for k in order], target, name=name,
                                   fill_coast=fill_coast, max_dist_km=max_dist_km, crs=native_crs)
@@ -857,3 +968,21 @@ def meow_ppow_masks(source=None, target=None, level="province", kind=None, fill_
         lut[old] = new
     codes = rm.codes.copy(data=lut[rm.codes.values])
     return RegionMask(codes, {remap[o]: n for o, n in srt}, name, ocean=rm.ocean)
+
+
+def meow_masks(target=None, level="ecoregion", realm=None, province=None, path="meow", **kw):
+    """MEOW coastal regions (Spalding et al. 2007) on ``target``, from the
+    shapefile in ``<data>/masks/meow/``: ``level`` = "ecoregion" (232),
+    "province" (62) or "realm" (12). See :func:`meow_ppow_masks`."""
+    kw.setdefault("fill_coast", False)
+    kw.setdefault("name", "meow")
+    return meow_ppow_masks(path, target, level=level, realm=realm, province=province, **kw)
+
+
+def ppow_masks(target=None, level="province", realm=None, path="ppow", **kw):
+    """PPOW pelagic regions (Spalding et al. 2012) on ``target``, from the
+    shapefile in ``<data>/masks/ppow/``: ``level`` = "province" (37),
+    "realm" (4) or "biome" (7). See :func:`meow_ppow_masks`."""
+    kw.setdefault("fill_coast", True)
+    kw.setdefault("name", "ppow")
+    return meow_ppow_masks(path, target, level=level, realm=realm, **kw)
