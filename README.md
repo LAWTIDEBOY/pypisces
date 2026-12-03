@@ -142,7 +142,7 @@ data/
 First session (files already present are skipped later):
 
 ```python
-pp.download_masks()                           # RECCAP2 + WWF/TNC MEOW -> data/masks
+pp.download_masks()                           # RECCAP2 + WWF/TNC MEOW (official WWF zip) -> data/masks
 pp.download_natural_earth()                   # land and coastlines for the maps -> data/cartopy
 pp.download_observations(nsidc=True)          # -> data/obs
 pp.open_woa("woa23_n00_01", "n")              # downloaded files by catalogue name
@@ -834,6 +834,8 @@ arctic.stat(clim, grid, ["mean", "std"])                          # any statisti
 pp.plot_map(arctic.where(clim.isel(depth=0)), polar="north")
 ```
 
+`download_meow_wwf()` uses any shapefile already in `data/masks/meow/` (copy it there by
+hand if the WWF server is unreachable); otherwise it downloads the official WWF zip.
 `meow_ppow_masks` reads both the original WWF/TNC MEOW shapefile (field
 `PROVINCE`, no `TYPE`, any CRS) and the UNEP-WCMC MEOW/PPOW layer; `realm=`,
 `province=`, `kind=` and `select=` filter the polygons. MEOW polygons extend about

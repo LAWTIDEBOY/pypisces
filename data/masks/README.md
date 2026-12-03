@@ -23,7 +23,10 @@ Sources (cite them when you use the masks):
 * **RECCAP2**: RECCAP2-ocean shared resources,
   <https://github.com/RECCAP2-ocean/R2-shared-resources> (`data/regions/`);
   biomes from Fay & McKinley (2014), ESSD 6, 273-284.
-* **MEOW (WWF/TNC)**: Spalding et al. (2007), BioScience 57, 573-583. Downloaded
-  from a public GitHub copy (GCRMN/gcrmn_regions, fixed commit).
+* **MEOW (WWF/TNC)**: Spalding et al. (2007), BioScience 57, 573-583. Official
+  WWF zip (`MEOW_FINAL.zip`, linked from the WWF publication page), unpacked into
+  `meow/`. A shapefile already in `meow/` is used as is, whatever its name
+  (`meow_ecos.shp`, `Marine_Ecoregions_Of_the_World__MEOW_.shp`...): if the
+  download fails (HPC node without internet), copy the `.shp/.shx/.dbf/.prj` there.
 * **MEOW/PPOW (UNEP-WCMC WCMC036)**: Spalding et al. (2007, 2012), UNEP-WCMC
   General Data License.

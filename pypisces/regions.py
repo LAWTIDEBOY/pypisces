@@ -41,11 +41,11 @@ RECCAP2_URL = ("https://raw.githubusercontent.com/RECCAP2-ocean/R2-shared-resour
                "RECCAP2_region_masks_all_v20221025.nc")
 MEOW_PPOW_URL = ("https://data-gis.unep-wcmc.org/server/rest/services/Bio-geographicalRegions/"
                  "WCMC036_MEOW_PPOW_2007_2012/FeatureServer/0")
-#: WWF/TNC Marine Ecoregions of the World shapefile (Spalding et al. 2007), from a
-#: public GitHub mirror (GCRMN/gcrmn_regions) pinned to a fixed commit.
-MEOW_WWF_URL = ("https://raw.githubusercontent.com/GCRMN/gcrmn_regions/"
-                "e435ab4043b6bf4dfd01362460faf5d46f4afc79/data/meow/Marine_Ecoregions_Of_the_World__MEOW_")
-MEOW_WWF_EXT = (".shp", ".shx", ".dbf", ".prj", ".cpg")
+#: WWF/TNC Marine Ecoregions of the World shapefile (Spalding et al. 2007),
+#: official zip linked from the WWF publication page
+#: (worldwildlife.org/publications/marine-ecoregions-of-the-world-...):
+#: ``MEOW/meow_ecos.{shp,shx,dbf,prj}``, unpacked into ``<data>/masks/meow/``.
+MEOW_WWF_URL = "https://c402277.ssl.cf1.rackcdn.com/publications/351/files/original/MEOW_FINAL.zip"
 RECCAP2_BASINS = ("atlantic", "pacific", "indian", "arctic", "southern")
 
 
@@ -450,18 +450,51 @@ def download_reccap2(path=None, url=RECCAP2_URL):
     return _download(url, os.fspath(path), expect_netcdf=True)
 
 
+def find_meow_wwf(folder=None):
+    """Path of the WWF/TNC MEOW shapefile already in ``<data>/masks/meow/``
+    (any name: ``meow_ecos.shp``, ``Marine_Ecoregions_Of_the_World__MEOW_.shp``...),
+    or None."""
+    from .paths import mask_path
+    folder = os.fspath(folder) if folder is not None else os.path.dirname(mask_path("meow_wwf"))
+    if not os.path.isdir(folder):
+        return None
+    default = os.path.basename(mask_path("meow_wwf", create=False))
+    shps = sorted(f for f in os.listdir(folder) if f.lower().endswith(".shp"))
+    if not shps:
+        return None
+    return os.path.join(folder, default if default in shps else shps[0])
+
+
 def download_meow_wwf(path=None, url=MEOW_WWF_URL):
-    """Download the WWF/TNC Marine Ecoregions of the World shapefile
-    (232 ecoregions, 62 provinces, 12 realms; Spalding et al. 2007), if not
-    already there, by default to ``<data>/masks/meow/``. Returns the path of
-    the ``.shp`` file, to pass to :func:`meow_ppow_masks`."""
-    if path is None:
-        from .paths import mask_path
-        path = mask_path("meow_wwf")
-    stem = os.path.splitext(os.fspath(path))[0]
-    for ext in MEOW_WWF_EXT:
-        _download(url + ext, stem + ext)
-    return stem + ".shp"
+    """WWF/TNC Marine Ecoregions of the World shapefile (232 ecoregions,
+    62 provinces, 12 realms; Spalding et al. 2007), returned as the path of
+    its ``.shp`` file, to pass to :func:`meow_ppow_masks`.
+
+    A shapefile already in ``<data>/masks/meow/`` (or the folder of
+    ``path``) is used as is, whatever its name. Otherwise the official WWF
+    zip (:data:`MEOW_WWF_URL`) is downloaded and unpacked there. If that
+    fails (server unreachable from an HPC node...), copy the shapefile
+    (``.shp``, ``.shx``, ``.dbf``, ``.prj``) into that folder by hand."""
+    from .paths import mask_path
+    folder = os.path.dirname(os.fspath(path)) if path is not None else os.path.dirname(mask_path("meow_wwf"))
+    if path is not None and os.path.exists(path):
+        return os.fspath(path)
+    found = find_meow_wwf(folder)
+    if found:
+        return found
+    from .observations import download_file, DownloadError
+    os.makedirs(folder, exist_ok=True)
+    print(f"downloading MEOW_FINAL.zip (WWF) -> {folder}")
+    try:
+        download_file(url, os.path.join(folder, "MEOW_FINAL.zip"), expect_netcdf=False, progress=False)
+    except Exception as err:
+        raise DownloadError(f"WWF/TNC MEOW shapefile could not be downloaded from {url} ({err}). "
+                            f"Copy the shapefile (.shp, .shx, .dbf, .prj) into {folder}") from err
+    found = find_meow_wwf(folder)
+    if not found:
+        raise DownloadError(f"no .shp file found in the archive downloaded from {url}; "
+                            f"copy the WWF/TNC MEOW shapefile into {folder}")
+    return found
 
 
 def download_masks(meow_ppow=True, verbose=True):

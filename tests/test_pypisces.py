@@ -1627,3 +1627,37 @@ def test_datasets_yaml_and_status(tmp_path, monkeypatch):
     for k in ("mesh", "ptrc", "diad", "gridT", "gridU", "gridV", "icemod", "ssh", "woa_n", "socat", "glodap",
               "glodap_mapped", "mld_deboyer", "mld_sallee", "nsidc", "nsidc0051", "chau2022", "altimetry"):
         assert f'"{k}"' in src and (k in pp.model_files("/r") or k in o)
+
+
+def test_download_meow_wwf_official_zip(tmp_path, monkeypatch):
+    import zipfile
+    from pypisces import observations, regions
+    folder = tmp_path / "meow"
+    # 1) a shapefile already there, whatever its name, is used without download
+    folder.mkdir()
+    (folder / "meow_ecos.shp").write_bytes(b"x")
+    monkeypatch.setattr(observations, "download_file", lambda *a, **k: pytest.fail("no download expected"))
+    assert pp.download_meow_wwf(folder / "Marine_Ecoregions_Of_the_World__MEOW_.shp") == str(folder / "meow_ecos.shp")
+    # 2) empty folder: the official WWF zip is downloaded and unpacked (MEOW/meow_ecos.*)
+    (folder / "meow_ecos.shp").unlink()
+    calls = []
+
+    def fake(url, dest, **kw):
+        calls.append(url)
+        with zipfile.ZipFile(dest + ".tmp", "w") as z:
+            for ext in (".shp", ".shx", ".dbf", ".prj"):
+                z.writestr("MEOW/meow_ecos" + ext, b"x")
+        return observations._unpack(dest + ".tmp", dest, expect_netcdf=False)
+    monkeypatch.setattr(observations, "download_file", fake)
+    out = pp.download_meow_wwf(folder / "Marine_Ecoregions_Of_the_World__MEOW_.shp")
+    assert out == str(folder / "meow_ecos.shp") and calls == [regions.MEOW_WWF_URL]
+    assert "github" not in regions.MEOW_WWF_URL
+    # 3) download failure: clear message telling where to put the shapefile
+    for f in folder.iterdir():
+        f.unlink()
+
+    def fail(*a, **k):
+        raise OSError("unreachable")
+    monkeypatch.setattr(observations, "download_file", fail)
+    with pytest.raises(observations.DownloadError, match="Copy the shapefile"):
+        pp.download_meow_wwf(folder / "x.shp")
