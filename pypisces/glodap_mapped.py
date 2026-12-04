@@ -130,9 +130,10 @@ def open_glodap_mapped(directory=None, variables=None, errors=False):
 
 
 def glodap_mapped_in_model_units(directory=None, variables=None, density_kind="insitu", errors=False,
-                                 temp_kind="insitu", cache=True, overwrite=False, verbose=True):
+                                 temp_kind="insitu", cache=True, overwrite=False, verbose=True, units=None):
     """GLODAPv2.2016b mapped climatology with the concentrations converted
-    from µmol/kg to mol/L (alkalinity from µeq/kg to eq/L), using the
+    from µmol/kg to the model units (``units``, default
+    ``pp.obs.MODEL_UNITS``: mmol/m3; alkalinity from µeq/kg to meq/m3), using the
     seawater density of each cell computed (TEOS-10) from the GLODAP
     temperature and salinity.
 
@@ -149,11 +150,14 @@ def glodap_mapped_in_model_units(directory=None, variables=None, density_kind="i
 
     Returns
     -------
-    Dataset: concentrations in mol/L, the other variables unchanged (pH,
+    Dataset: concentrations in the model units, the other variables unchanged (pH,
     Ω, temperature, salinity), plus ``density`` (kg/m3).
     """
     from .derived import cached
+    from . import obs as _obs
     from .obs import seawater_density
+    target = units or _obs.MODEL_UNITS
+    tfac = _obs.parse_units(target)[1]                 # target -> mol/m3
     names = list(GLODAP_MAPPED_VARIABLES) if variables is None else list(variables)
     read = sorted(set(names) | {"temperature", "salinity"})
     files = glodap_mapped_files(directory)
@@ -171,21 +175,22 @@ def glodap_mapped_in_model_units(directory=None, variables=None, density_kind="i
                 continue
             convert = GLODAP_MAPPED_VARIABLES.get(base, ("", "", False))[2]
             if convert:
-                unit = "eq/L" if base == "TAlk" else "mol/L"
-                out[v] = (ds[v] * rho * 1e-9).astype("float32").assign_attrs(
+                unit = target.replace("mol", "eq") if base == "TAlk" else target
+                out[v] = (ds[v] * rho * (1e-6 / tfac)).astype("float32").assign_attrs(
                     ds[v].attrs, units=unit, unit_conversion=f"umol/kg -> {unit} with the {density_kind} density "
                                                              "from GLODAP temperature and salinity (TEOS-10)")
             else:
                 out[v] = ds[v]
         out["density"] = rho.astype("float32").assign_attrs(units="kg/m3",
                                                               long_name=f"{density_kind} seawater density (TEOS-10)")
-        out.attrs.update(title="GLODAPv2.2016b mapped climatology in model units (mol/L)",
+        out.attrs.update(title=f"GLODAPv2.2016b mapped climatology in model units ({target})",
                          density_kind=density_kind)
         return out
 
-    name = f"glodap_v2_2016b_mapped_molL_{density_kind}" + ("_errors" if errors else "")
+    name = f"glodap_v2_2016b_mapped_{_obs.units_tag(target)}_{density_kind}" + ("_errors" if errors else "")
     if directory is not None and os.path.abspath(directory) != os.path.abspath(glodap_mapped_dir()):
         import hashlib     # files from another folder (e.g. synthetic) get their own cache
         name += "_" + hashlib.sha1(os.path.abspath(directory).encode()).hexdigest()[:8]
-    params = {"variables": sorted(names), "density_kind": density_kind, "errors": errors, "temp_kind": temp_kind}
+    params = {"variables": sorted(names), "density_kind": density_kind, "errors": errors, "temp_kind": temp_kind,
+              "units": target}
     return cached(name, compute, sources=files, params=params, overwrite=overwrite, cache=cache, verbose=verbose)

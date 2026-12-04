@@ -117,7 +117,7 @@ def make_meshmask(nx=182, ny=149, nz=31):
 
 
 def make_ptrc(mesh, nyears=2, start="2000-01-01"):
-    """Monthly ptrc_T-like Dataset (NO3, O2 in mol/L; CHL in mg/m3) on the
+    """Monthly ptrc_T-like Dataset (NO3, O2 in mmol/m3 as PISCES XIOS outputs; CHL in mg/m3) on the
     mesh, with XIOS dimension names (time_counter, deptht, y, x)."""
     lon, lat = mesh.glamt[0].values, mesh.gphit[0].values
     z = mesh.gdept_1d[0].values
@@ -135,8 +135,8 @@ def make_ptrc(mesh, nyears=2, start="2000-01-01"):
     no3, o2, chl = [np.where(tmask[None], a, 0.0).astype("f4") for a in (no3, o2, chl)]  # NEMO writes 0 on land
     d4 = ("time_counter", "deptht", "y", "x")
     ds = xr.Dataset(
-        {"NO3": (d4, no3 * 1e-6, {"long_name": "Nitrate Concentration", "units": "mol/L"}),
-         "O2": (d4, o2 * 1e-6, {"long_name": "Dissolved Oxygen Concentration", "units": "mol/L"}),
+        {"NO3": (d4, no3, {"long_name": "Nitrate Concentration", "units": "mmol/m3"}),
+         "O2": (d4, o2, {"long_name": "Dissolved Oxygen Concentration", "units": "mmol/m3"}),
          "CHL": (d4, chl, {"long_name": "Total chlorophyll", "units": "mg/m3"})},
         coords={"time_counter": ("time_counter", times), "deptht": ("deptht", z, {"units": "m"}),
                 "nav_lon": (("y", "x"), lon.astype("f4")), "nav_lat": (("y", "x"), lat.astype("f4"))},
@@ -1042,7 +1042,7 @@ def make_diad_co2(mesh, start="1995-01-01", nyears=10, seed=15):
 
 def tutorial_files(directory=None, seamask=None, overwrite=False):
     """Synthetic stand-ins for every input of the tutorial notebook, in
-    ``directory`` (default ``<data>/synthetic``): returns ``(model_files,
+    ``directory`` (default ``<data>/synthetic/tutorial``): returns ``(model_files,
     obs_files)`` with the same keys as :func:`pypisces.model_files` and
     :func:`pypisces.obs_files`, so the rest of the notebook is the same for
     synthetic and real data. Files are written once (``overwrite=True`` to
@@ -1050,7 +1050,8 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
     the RECCAP2 ``seamask``)."""
     import os
     from .paths import synthetic_dir
-    d = synthetic_dir() if directory is None else os.fspath(directory)
+    d = synthetic_dir("tutorial") if directory is None else os.fspath(directory)   # own folder: the demo
+                                                                                  # writes other files in synthetic/
     os.makedirs(d, exist_ok=True)
     p = lambda *a: os.path.join(d, *a)                                       # noqa: E731
     stamp = p(".tutorial_files_complete")

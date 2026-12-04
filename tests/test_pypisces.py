@@ -1281,17 +1281,28 @@ def test_density_unit_conversion(grid):
     rho = pp.seawater_density(t, s)
     assert 1027 < float(rho.isel(depth=0).mean()) < 1029 and 1045 < float(rho.isel(depth=2).mean()) < 1048
     assert float(pp.seawater_density(t, s, kind="potential").isel(depth=2).mean()) < 1029
-    const = pp.woa_to_model_units(no3)
-    np.testing.assert_allclose(const, 30.0 * 1025 * 1e-9)
-    real = pp.woa_to_model_units(no3, temp=t, sal=s)
-    np.testing.assert_allclose(real, 30.0 * rho * 1e-9, rtol=1e-12)
-    assert real.attrs["units"] == "mol/L" and "insitu" in real.attrs["unit_conversion"]
-    back = pp.to_obs_units(real.rename("NO3"), "NO3", density=rho)                           # round trip
+    const = pp.to_model_units(no3)                                                            # default: mmol/m3
+    np.testing.assert_allclose(const, 30.0 * 1.025)
+    real = pp.to_model_units(no3, temp=t, sal=s)
+    np.testing.assert_allclose(real, 30.0 * rho * 1e-3, rtol=1e-12)
+    assert real.attrs["units"] == "mmol/m3" and "insitu" in real.attrs["unit_conversion"]
+    np.testing.assert_allclose(pp.to_model_units(no3, units="mol/L", temp=t, sal=s), 30.0 * rho * 1e-9, rtol=1e-12)
+    np.testing.assert_allclose(pp.woa_to_model_units(no3, temp=t, sal=s), real)               # same function
+    back = pp.to_obs_units(real, density=rho)                                                 # round trip
     np.testing.assert_allclose(back, 30.0, rtol=1e-12)
-    np.testing.assert_allclose(pp.to_obs_units(no3 * 0 + 1e-6, "NO3"), 1 / 1.025)            # 1 µmol/L, constant rho
+    assert back.attrs["units"] == "umol/kg"
+    one = no3 * 0 + 1
+    np.testing.assert_allclose(pp.to_obs_units(one.assign_attrs(units="mmol m-3")), 1 / 1.025)  # 1 µmol/L
+    np.testing.assert_allclose(pp.to_obs_units(one.assign_attrs(units="mol/L") * 1e-6), 1 / 1.025)
+    np.testing.assert_allclose(pp.to_obs_units(one.assign_attrs(units={})), 1 / 1.025)       # default MODEL_UNITS
+    np.testing.assert_allclose(pp.to_model_units(one.assign_attrs(units="umol/L")), 1)       # per volume: no density
+    assert pp.to_model_units(one.assign_attrs(units="micro-equivalents_per_kilogram")).attrs["units"] == "meq/m3"
+    assert pp.parse_units("µmol kg-1") == ("mass", 1e-6) and pp.parse_units("mmol.m-3") == ("volume", 1e-3)
+    with pytest.raises(ValueError):
+        pp.to_model_units(one.assign_attrs(units="degrees_celsius"))
     short = t.isel(depth=slice(0, 2))                                                         # T/S shallower than data
-    part = pp.woa_to_model_units(no3, temp=short, sal=s.isel(depth=slice(0, 2)))
-    np.testing.assert_allclose(part.isel(depth=2), 30.0 * 1025 * 1e-9)                       # falls back to 1025
+    part = pp.to_model_units(no3, temp=short, sal=s.isel(depth=slice(0, 2)))
+    np.testing.assert_allclose(part.isel(depth=2), 30.0 * 1.025)                              # falls back to 1025
 
 
 def test_glodap_mapped_and_derived_cache(tmp_path):
@@ -1315,13 +1326,16 @@ def test_glodap_mapped_and_derived_cache(tmp_path):
         rho = gsw.rho(sa, gsw.CT_from_t(sa, float(ds.temperature[i]), p), p)
         assert abs(float(m.density[i]) - rho) < 1e-3
         for v in ("TCO2", "PI_TCO2", "Cant", "TAlk", "NO3", "PO4", "silicate", "oxygen"):
-            np.testing.assert_allclose(float(m[v][i]), float(ds[v][i]) * rho * 1e-9, rtol=1e-6)
-        assert m.TAlk.attrs["units"] == "eq/L" and m.NO3.attrs["units"] == "mol/L"
+            np.testing.assert_allclose(float(m[v][i]), float(ds[v][i]) * rho * 1e-3, rtol=1e-6)
+        assert m.TAlk.attrs["units"] == "meq/m3" and m.NO3.attrs["units"] == "mmol/m3"
+        mol = pp.glodap_mapped_in_model_units(units="mol/L", verbose=False)
+        np.testing.assert_allclose(float(mol.NO3[i]), float(ds.NO3[i]) * rho * 1e-9, rtol=1e-6)
+        assert mol.TAlk.attrs["units"] == "eq/L"
         for v in ("pHtsinsitutp", "pHts25p0", "OmegaA", "OmegaC", "temperature", "salinity"):
             assert bool((m[v] == ds[v]).all()) or bool((m[v].fillna(-1) == ds[v].fillna(-1)).all())
         pot = pp.glodap_mapped_in_model_units(density_kind="potential", verbose=False)
         assert float(pot.density[i]) < float(m.density[i]) - 15                                   # no pressure effect
-        cache = pp.derived_path("glodap_v2_2016b_mapped_molL_insitu")
+        cache = pp.derived_path("glodap_v2_2016b_mapped_mmolm3_insitu")
         t0 = os.path.getmtime(cache)
         pp.glodap_mapped_in_model_units(verbose=False)                                           # read back
         assert os.path.getmtime(cache) == t0
@@ -1331,7 +1345,7 @@ def test_glodap_mapped_and_derived_cache(tmp_path):
         assert os.path.getmtime(cache) > t0
         sub = pp.glodap_mapped_in_model_units(variables=["NO3"], verbose=False)                   # other params
         assert "NO3" in sub and "TCO2" not in sub
-        assert len(pp.clear_derived("glodap*")) == 2 and not os.path.exists(cache)
+        assert len(pp.clear_derived("glodap*")) == 3 and not os.path.exists(cache)
         # generic cache with a DataArray
         calls = []
         f = lambda: (calls.append(1), xr.DataArray([1.0, 2.0], dims="x", name="a"))[1]
@@ -1357,10 +1371,10 @@ def test_woa_in_model_units_cached(tmp_path):
             os.makedirs(os.path.dirname(pp.obs_path(f"woa23_{v}00_01")), exist_ok=True)
             sy.make_woa(v, bias=bias).to_netcdf(pp.obs_path(f"woa23_{v}00_01"))
         a = pp.woa_in_model_units("n", verbose=False)
-        assert a.attrs["units"] == "mol/L" and os.path.exists(pp.derived_path("woa23_n00_01_molL_insitu"))
+        assert a.attrs["units"] == "mmol/m3" and os.path.exists(pp.derived_path("woa23_n00_01_mmolm3_insitu"))
         n = pp.open_woa("woa23_n00_01", "n")
         rho = pp.seawater_density(pp.open_woa("woa23_t00_01", "t"), pp.open_woa("woa23_s00_01", "s"))
-        np.testing.assert_allclose(a.values, (n * rho.fillna(1025) * 1e-9).values, rtol=1e-6)
+        np.testing.assert_allclose(a.values, (n * rho.fillna(1025) * 1e-3).values, rtol=1e-6)
         with pytest.raises(FileNotFoundError):
             pp.woa_in_model_units("p")
     finally:

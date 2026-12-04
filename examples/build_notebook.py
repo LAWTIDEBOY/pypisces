@@ -28,7 +28,7 @@ md(r"""
 | 6 | Profiles, Hovmöller, time series | `profile`, `hovmoller`, `lat_time_hovmoller`, `plot_profile`, `plot_hovmoller`, `plot_timeseries` |
 | 7 | Zonal / meridional means | `zonal_stat`, `meridional_stat`, `plot_zonal_mean`, `plot_meridional_mean` |
 | 8 | Statistics other than the mean | `stat=` everywhere: `horizontal_stat`, `volume_stat`, `vertical_stat`, `time_stat`, `climatology` |
-| 9 | Regridding and WOA comparison | `RegularRegridder`, `regrid_like`, `interp_depth`, `open_woa`, `to_obs_units`, `woa_to_model_units`, `seawater_density`, `compare`, `plot_comparison` |
+| 9 | Regridding and WOA comparison | `RegularRegridder`, `regrid_like`, `interp_depth`, `open_woa`, `to_model_units`, `to_obs_units`, `seawater_density`, `compare`, `plot_comparison` |
 | 10 | Regional masks | `reccap2_masks`, `reccap2_subregions`, `meow_masks`, `ppow_masks`, `RegionMask` |
 | 11 | TEOS-10 Θ–S_A diagrams | `to_teos10`, `sigma`, `freezing_temperature`, `plot_ts` |
 | 12 | Taylor diagrams | `taylor_stats`, `taylor_diagram`, `TaylorDiagram` |
@@ -100,7 +100,7 @@ These patterns, and the locations of the downloaded observations, are written on
 files in the data folder (`data/obs`, downloaded in section 1b), and `pp.download_masks()` the region masks.
 The observation paths never change; to adapt a pattern or a location, copy only the entries to change into
 `~/.config/pypisces/datasets.yaml`. With `USE_SYNTHETIC = True`, `synthetic.tutorial_files()` returns the same
-dictionaries pointing to synthetic files in `data/synthetic`, so the rest of the notebook is identical.
+dictionaries pointing to synthetic files in `data/synthetic/tutorial`, so the rest of the notebook is identical.
 """)
 code(r"""
 USE_SYNTHETIC = True                              # True: synthetic test case; False: your own run
@@ -117,7 +117,7 @@ try:
     pp.download_natural_earth()                   # land on the maps, only if not on disk
 except Exception as err:
     print("Natural Earth not available:", err)
-if USE_SYNTHETIC:                                 # same keys, synthetic files in data/synthetic
+if USE_SYNTHETIC:                                 # same keys, synthetic files in data/synthetic/tutorial
     model_files, obs_files = synthetic.tutorial_files(seamask=xr.open_dataset(mask_files["reccap2"]).seamask)
 pd.Series(model_files, name="model files").to_frame()
 """)
@@ -220,9 +220,8 @@ T  = pp.open_nemo(model_files["gridT"], grid=grid)
 ds
 """)
 code(r"""
-no3 = pp.to_obs_units(ds["NO3"], "NO3")          # mol/L -> umol/kg (WOA units)
-no3.attrs["long_name"] = "Nitrate"
-clim = no3.mean("time").assign_attrs(no3.attrs)  # mean over all time steps
+no3 = ds["NO3"].assign_attrs(long_name="Nitrate")   # model units, kept as is (mmol/m3; observations are converted)
+clim = no3.mean("time").assign_attrs(no3.attrs)     # mean over all time steps
 no3
 """)
 
@@ -267,7 +266,8 @@ pp.plot_section(pp.meridional_section(clim, grid, lon=-150), x="lat", ax=axes[1]
 
 md("## 6. Profiles, Hovmöller diagrams and time series")
 code(r"""
-woa = pp.open_woa(obs_files["woa_n"], "n")
+t_an, s_an = pp.open_woa(obs_files["woa_t"], "t"), pp.open_woa(obs_files["woa_s"], "s")   # WOA in-situ T, practical S
+woa = pp.to_model_units(pp.open_woa(obs_files["woa_n"], "n"), temp=t_an, sal=s_an)        # µmol/kg -> mmol/m3 (TEOS-10 ρ)
 fig, ax = pp.plot_profile(
     [pp.profile(clim, grid, lon=-140, lat=0), pp.profile(clim, grid, region=eqpac),
      woa.sel(lon=-140, lat=0, method="nearest")],
@@ -335,14 +335,14 @@ code(r"""
 # per water column (maps): integral over a layer, subsurface maximum, depth of ... any stat
 chl = ds["CHL"].mean("time").assign_attrs(ds["CHL"].attrs)
 fig, axes = plt.subplots(1, 2, figsize=(15, 4.3))
-inv = pp.vertical_stat(ds["NO3"].mean("time"), grid, "integral", zmax=200) * 1e3      # mol/L * m * 1e3 = mol/m2
+inv = pp.vertical_stat(ds["NO3"].mean("time"), grid, "integral", zmax=200) * 1e-3     # mmol/m3 * m = mmol/m2 -> mol/m2
 pp.plot_map(inv.assign_attrs(units="mol m-2", long_name="NO3 0–200 m"), ax=axes[0], title="NO3 inventory 0–200 m")
 pp.plot_map(pp.vertical_stat(chl, grid, "max", zmax=300), ax=axes[1], cmap="YlGn", title="Max Chl in 0–300 m");
 """)
 code(r"""
 # volume statistics (global or per region / layer) and inventories
 v = pp.volume_stat(ds["O2"], grid, ["mean", "std", "integral"], zmax=1000)
-print("O2 inventory 0-1000 m: %.1f Pmol" % (float(v["integral"].isel(time=0)) * 1e3 / 1e15))
+print("O2 inventory 0-1000 m: %.1f Pmol" % (float(v["integral"].isel(time=0)) * 1e-3 / 1e15))   # mmol -> Pmol
 v.isel(time=slice(0, 3)).to_dataframe()
 """)
 code(r"""
@@ -350,7 +350,7 @@ code(r"""
 sd = pp.climatology(no3.isel(depth=0), stat="std")              # interannual std of each calendar month
 amp = pp.time_stat(pp.climatology(no3.isel(depth=0)), ["min", "max"], dim="month")
 fig, axes = plt.subplots(1, 2, figsize=(15, 4.3))
-pp.plot_map((amp["max"] - amp["min"]).assign_attrs(units="umol/kg"), ax=axes[0], cmap="plasma",
+pp.plot_map((amp["max"] - amp["min"]).assign_attrs(units=no3.attrs["units"]), ax=axes[0], cmap="plasma",
             title="Amplitude of the surface NO3 seasonal cycle")
 pp.plot_map(pp.time_stat(no3.isel(depth=0), "q90"), ax=axes[1], title="90th percentile in time, surface NO3");
 """)
@@ -370,27 +370,29 @@ stats = pp.compare(model_on_woa, woa)
 stats.sel(depth=[0, 100, 500, 1000, 3000]).to_dataframe().round(3)
 """)
 md(r"""
-**Units with the actual seawater density.** WOA (and GLODAP) concentrations are per mass (µmol/kg), PISCES ones per
-volume (mol/L). Instead of a constant 1025 kg/m³, the conversion can use the density of each cell computed (TEOS-10)
-from temperature and salinity: `woa_to_model_units(da, temp=, sal=)` (WOA → mol/L, with WOA T/S),
-`to_obs_units(da, name, temp=, sal=)` (model → µmol/kg, with the model T/S), `seawater_density(T, S, kind=)`;
-in-situ density by default (`kind="potential"` for ρ at 0 dbar). `woa_in_model_units("n", "00", "01")` does it for a
-downloaded WOA file and keeps the result in `data/derived`.
+**Units: the observations are converted to the model units.** WOA (and GLODAP) concentrations are per mass
+(µmol/kg), PISCES outputs per volume (mmol/m³ = µmol/L; read from the `units` attribute, `pp.obs.MODEL_UNITS` if
+absent). `pp.to_model_units(obs, temp=, sal=)` multiplies by the seawater density of each cell, computed (TEOS-10)
+from the WOA temperature and salinity (in-situ density by default, `density_kind="potential"` for ρ at 0 dbar);
+without `temp`/`sal` it uses 1025 kg/m³: 1 µmol/kg = 1.025 mmol/m³. `units="mol/L"` gives other model units.
+`woa_in_model_units("n", "00", "01")` does it for a downloaded WOA file and keeps the result in `data/derived`.
+The reverse, `to_obs_units(model, temp=, sal=)`, converts the model to µmol/kg with the model T/S.
 """)
 code(r"""
-t_an, s_an = pp.open_woa(obs_files["woa_t"], "t"), pp.open_woa(obs_files["woa_s"], "s")              # WOA in-situ T, practical S
-rho = pp.seawater_density(t_an, s_an)                                       # kg/m3, (depth, lat, lon)
-no3_molL = pp.woa_to_model_units(woa, temp=t_an, sal=s_an)                  # µmol/kg -> mol/L with rho
-ratio = (no3_molL / pp.woa_to_model_units(woa)).mean(("lat", "lon"))        # vs constant 1025 kg/m3
-print(no3_molL.attrs["unit_conversion"])
+woa_umolkg = pp.open_woa(obs_files["woa_n"], "n")                            # as distributed: µmol/kg
+rho = pp.seawater_density(t_an, s_an)                                        # kg/m3, (depth, lat, lon)
+print(woa.attrs["unit_conversion"])                                          # woa (section 6): mmol/m3, actual ρ
+ratio = (woa / pp.to_model_units(woa_umolkg)).mean(("lat", "lon"))          # vs constant 1025 kg/m3
 print("actual / constant density:", ratio.sel(depth=[0, 1000, 2000, 4000, 5500], method="nearest").round(4).values)
-no3_umolkg = pp.to_obs_units(ds["NO3"], "NO3", temp=T.votemper, sal=T.vosaline)   # model side, model density
+print("surface mean: %.2f µmol/kg -> %.2f %s" % (float(woa_umolkg.isel(depth=0).mean()),
+                                                 float(woa.isel(depth=0).mean()), woa.attrs["units"]))
+no3_umolkg = pp.to_obs_units(ds["NO3"], temp=T.votemper, sal=T.vosaline)    # the reverse: model -> µmol/kg
 """)
 code(r"""
 fig, axes = plt.subplots(2, 3, figsize=(18, 8.5))
-pp.plot_comparison(model_on_woa.sel(depth=0), woa.sel(depth=0), axes=axes[0], cbar_label="NO3 [µmol/kg]",
+pp.plot_comparison(model_on_woa.sel(depth=0), woa.sel(depth=0), axes=axes[0], cbar_label="NO3 [mmol/m³]",
                    titles=("Model (1°)", "WOA", "Model − WOA"))
-pp.plot_comparison(model_on_woa.mean("lon"), woa.mean("lon"), axes=axes[1], cbar_label="NO3 [µmol/kg]",
+pp.plot_comparison(model_on_woa.mean("lon"), woa.mean("lon"), axes=axes[1], cbar_label="NO3 [mmol/m³]",
                    titles=("Model zonal mean", "WOA zonal mean", "Model − WOA"))
 fig.tight_layout()
 """)
@@ -432,7 +434,7 @@ for r, ax in zip(regions, axes):
 code(r"""
 # time series and inventories per basin; any diagnostic per region with .apply
 ts_basin = oo.volume_mean(no3, grid, zmax=100)                         # (region, time)
-inv_basin = oo.total(ds["O2"], grid) * 1e3 / 1e15                      # Pmol
+inv_basin = oo.total(ds["O2"], grid) * 1e-3 / 1e15                     # mmol -> Pmol
 fig, ax = pp.plot_timeseries([ts_basin.sel(region=r) for r in oo.regions], labels=oo.regions,
                              title="0–100 m NO3 per basin")
 zs = sub.apply(pp.zonal_stat, clim, grid, regions=["Atlantic/NA SPSS", "Atlantic/NA STSS"], stat="max", dlat=2)
@@ -525,8 +527,8 @@ def perturb(da, gain, wiggle):
     m = float(da.mean())
     return m + gain * (da - m) + wiggle * float(da.std()) * np.sin(np.deg2rad(4 * da.lat))
 
-woa_o = pp.open_woa(obs_files["woa_o"], "o")
-o2 = pp.to_obs_units(ds["O2"].mean("time"), "O2")
+woa_o = pp.to_model_units(pp.open_woa(obs_files["woa_o"], "o"), temp=t_an, sal=s_an)   # µmol/kg -> mmol/m3
+o2 = ds["O2"].mean("time")                                                              # model units
 refs = {"NO3": woa, "O2": woa_o, "Θ": ts_obs.CT, "S_A": ts_obs.SA}
 A = {"NO3": model_on_woa, "O2": on_obs(o2, woa_o), "Θ": on_obs(ts.CT, ts_obs.CT), "S_A": on_obs(ts.SA, ts_obs.SA)}
 B = {k: perturb(v, 1.15, 0.15) for k, v in A.items()}
@@ -659,17 +661,19 @@ B has a seasonal cycle shifted by two months, C a bias plus noise, D only zonal 
 """)
 code(r"""
 LEV = [0, 50, 100, 200, 500, 1000]                      # a few levels keep the arrays small
-obs_m = {"NO3": pp.open_woa(obs_files["woa_monthly"]["n"], "n").sel(depth=LEV),
-         "O2":  pp.open_woa(obs_files["woa_monthly"]["o"], "o").sel(depth=LEV)}
-tso = pp.to_teos10(pp.open_woa(obs_files["woa_monthly"]["t"], "t").sel(depth=LEV), pp.open_woa(obs_files["woa_monthly"]["s"], "s").sel(depth=LEV))
+t_m = pp.open_woa(obs_files["woa_monthly"]["t"], "t").sel(depth=LEV)
+s_m = pp.open_woa(obs_files["woa_monthly"]["s"], "s").sel(depth=LEV)
+obs_m = {v: pp.to_model_units(pp.open_woa(obs_files["woa_monthly"][c], c).sel(depth=LEV), temp=t_m, sal=s_m)
+         for v, c in (("NO3", "n"), ("O2", "o"))}      # WOA µmol/kg -> model units (mmol/m3)
+tso = pp.to_teos10(t_m, s_m)
 obs_m["Θ"], obs_m["S_A"] = tso.CT, tso.SA
 
 def model_on_obs(da, ref):            # monthly climatology, regridded horizontally and vertically, obs mask
     return pp.interp_depth(rg(pp.climatology(da)), ref.depth.values).where(ref.notnull())
 
 tsm = pp.to_teos10(T[tv], T[sv])
-Am = {"NO3": model_on_obs(pp.to_obs_units(ds["NO3"], "NO3"), obs_m["NO3"]),
-     "O2":  model_on_obs(pp.to_obs_units(ds["O2"], "O2"), obs_m["O2"]),
+Am = {"NO3": model_on_obs(ds["NO3"], obs_m["NO3"]),
+     "O2":  model_on_obs(ds["O2"], obs_m["O2"]),
      "Θ":   model_on_obs(tsm.CT, obs_m["Θ"]), "S_A": model_on_obs(tsm.SA, obs_m["S_A"])}
 rng = np.random.default_rng(0)
 models = {
@@ -726,19 +730,24 @@ GLODAP bottle data are compared **at the sample positions**: `sample_model_at` p
 interpolates in depth and uses the sample month of a model climatology.
 """)
 code(r"""
-gl = pp.open_glodap(GLODAP, variables=("nitrate", "oxygen", "tco2"))      # WOCE flag 2 only
-model_no3 = pp.climatology(pp.to_obs_units(ds["NO3"], "NO3"))             # monthly climatology, µmol/kg
+gl = pp.open_glodap(GLODAP, variables=("nitrate", "oxygen", "tco2", "temperature", "salinity"))   # WOCE flag 2 only
+if "temperature" in gl and "salinity" in gl:     # density of each bottle (TEOS-10; CTD in-situ temperature)
+    ts_gl = dict(temp=gl.temperature.assign_attrs(standard_name="sea_water_temperature"), sal=gl.salinity)
+else:                                            # (the synthetic file has no T/S: 1025 kg/m3)
+    ts_gl = {}
+gl_no3 = pp.to_model_units(gl.nitrate, obs_units="umol/kg", **ts_gl)     # µmol/kg -> mmol/m3
+model_no3 = pp.climatology(ds["NO3"])                                     # monthly climatology, model units
 m_at = pp.sample_model_at(model_no3, grid, gl.lon, gl.lat, gl.depth, time=gl.time)
-ok = np.isfinite(m_at) & np.isfinite(gl.nitrate)
-print(pp.taylor_stats(m_at.where(ok), gl.nitrate.where(ok), weights=None, dims=("sample",)).to_pandas().round(3).to_dict())
+ok = np.isfinite(m_at) & np.isfinite(gl_no3)
+print(pp.taylor_stats(m_at.where(ok), gl_no3.where(ok), weights=None, dims=("sample",)).to_pandas().round(3).to_dict())
 
 fig, axes = plt.subplots(1, 3, figsize=(21, 5))
-axes[0].hexbin(gl.nitrate.where(ok), m_at.where(ok), gridsize=60, mincnt=1, bins="log", cmap="viridis")
-axes[0].plot([0, 45], [0, 45], "k--", lw=0.8); axes[0].set_xlabel("GLODAP NO3 [µmol/kg]"); axes[0].set_ylabel("model NO3")
+axes[0].hexbin(gl_no3.where(ok), m_at.where(ok), gridsize=60, mincnt=1, bins="log", cmap="viridis")
+axes[0].plot([0, 45], [0, 45], "k--", lw=0.8); axes[0].set_xlabel("GLODAP NO3 [mmol/m³]"); axes[0].set_ylabel("model NO3 [mmol/m³]")
 axes[0].set_title("Model vs GLODAP bottles")
 grd = pp.glodap_to_grid(gl, "nitrate", dlon=2, dlat=2)
 pp.plot_map(grd.sel(depth=1000, method="nearest"), ax=axes[1], title="GLODAP NO3 binned at 1000 m (2°)")
-axes[2].scatter(gl.lat.where(ok), gl.depth.where(ok), c=(m_at - gl.nitrate).where(ok), s=2, cmap="RdBu_r",
+axes[2].scatter(gl.lat.where(ok), gl.depth.where(ok), c=(m_at - gl_no3).where(ok), s=2, cmap="RdBu_r",
                 vmin=-5, vmax=5)
 axes[2].set_ylim(5000, 0); axes[2].set_xlabel("Latitude"); axes[2].set_ylabel("Depth [m]")
 axes[2].set_title("Model − GLODAP at the samples");
@@ -748,7 +757,7 @@ md(r"""
 
 The mapped climatology (Lauvset et al. 2016; 1°, 33 depth surfaces) gives TCO2 and pH normalised to 2002,
 pre-industrial TCO2 (`PI_TCO2`), anthropogenic carbon (`Cant`), alkalinity, nutrients, oxygen, Ω aragonite and calcite.
-`glodap_mapped_in_model_units` converts every concentration from µmol/kg to mol/L (TAlk to eq/L) with the in-situ
+`glodap_mapped_in_model_units` converts every concentration from µmol/kg to the model units, mmol/m³ (TAlk to meq/m³), with the in-situ
 density of each cell computed from the GLODAP temperature and salinity, keeps pH, Ω, T and S unchanged and adds
 `density`. The result is saved in `data/derived` at the first call and read back afterwards.
 """)
@@ -757,7 +766,7 @@ gmol = pp.glodap_mapped_in_model_units(obs_files["glodap_mapped"])      # comput
 gmol2 = pp.glodap_mapped_in_model_units(obs_files["glodap_mapped"])     # read from the cache
 print({v: gmol[v].attrs["units"] for v in ("TCO2", "PI_TCO2", "Cant", "TAlk", "NO3", "oxygen", "OmegaA", "density")})
 fig, axes = plt.subplots(1, 2, figsize=(16, 4.5))
-pp.plot_zonal_mean((gmol.Cant * 1e6).mean("lon").assign_attrs(long_name="Cant", units="µmol/L"), ax=axes[0],
+pp.plot_zonal_mean(gmol.Cant.mean("lon").assign_attrs(long_name="Cant", units="mmol/m³"), ax=axes[0],
                    cmap="viridis", depth_max=3000, title="Anthropogenic carbon (2002), zonal mean")
 pp.plot_zonal_mean((gmol.density / 1025 - 1).mean("lon").assign_attrs(long_name="ρ/1025 − 1", units=""),
                    ax=axes[1], cmap="magma", title="In-situ density relative to 1025 kg/m³");
@@ -920,11 +929,11 @@ bias, RMSE, the std ratio and OLS / reduced-major-axis regressions, in linear or
 """)
 code(r"""
 bottles = pd.DataFrame({"lon": gl.lon.values, "lat": gl.lat.values, "depth": gl.depth.values,
-                        "time": gl.time.values, "no3": gl.nitrate.values}).dropna()
+                        "time": gl.time.values, "no3": gl_no3.values}).dropna()      # GLODAP NO3 in mmol/m3
 # the bottles span 1972-2023 but the run 1995-2004: with the time series (no3) most would be rejected as
 # "no model time"; with the monthly climatology (model_no3, section 14c) each bottle uses its month
 print("time series:", pp.matchup(no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles).attrs["n_matched"])
-mu = pp.matchup(model_no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles)   # µmol/kg
+mu = pp.matchup(model_no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles)   # mmol/m3
 print(mu.attrs["n_matched"], "of", mu.attrs["n_input"], "matched; rejected:",
       mu.loc[mu.reason != "", "reason"].value_counts().to_dict())
 mu[["lon", "lat", "depth", "time", "obs", "model", "dist_km", "model_month"]].head()
@@ -1049,8 +1058,9 @@ md(r"""
   `regrid_vectors`); compare monthly model output with monthly-averaged altimetry
   (`open_altimetry(..., monthly=True)`): daily maps contain more eddy energy.
 * Quantiles are the most expensive statistics (~1 s per ORCA025 level and time step for 180 latitude bins).
-* Units: PISCES tracers are in mol/L; `pp.to_obs_units` converts to µmol/kg (check whether NO3/PO4 are written in
-  carbon units in your version). Integrals of mol/L × m³ need × 1000 to give mol.
+* Units: the model stays in its units (PISCES: mmol/m³, read from the `units` attribute); observations in µmol/kg
+  are converted with `pp.to_model_units` (seawater density from T/S); `pp.to_obs_units` does the reverse. Check
+  whether NO3/PO4 are written in carbon units in your version. Integrals of mmol/m³ × m³ give mmol (× 1e-3 for mol).
 """)
 
 nb = nbf.v4.new_notebook(cells=cells, metadata={

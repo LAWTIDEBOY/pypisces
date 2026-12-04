@@ -6,7 +6,7 @@ The model field is read from NEMO output files on the ORCA grid (or from a
 regular-grid file with --regular).
 
     python examples/matchup_analysis.py --mesh mesh_mask.nc --model "ORCA2_1m_*_ptrc_T.nc" --variable NO3 \\
-        --obs bottles.csv --value nitrate --to-obs-units --log
+        --obs bottles.csv --value nitrate --to-model-units --temp temperature --sal salinity --log
     python examples/matchup_analysis.py ... --lon LONGITUDE --lat LATITUDE --depth PRES --time DATE --aggregate
     python examples/matchup_analysis.py --glodap data/obs/glodap/GLODAPv3_Merged_Master_File.nc --value nitrate ...
     python examples/matchup_analysis.py --synthetic --log                  # offline test
@@ -56,8 +56,14 @@ def main(argv=None):
     p.add_argument("--lon", default="lon"); p.add_argument("--lat", default="lat")
     p.add_argument("--depth", default="depth", help="depth column (m); 'none' for surface fields")
     p.add_argument("--time", default="time", help="time column; 'none' if the model has no time")
+    p.add_argument("--to-model-units", action="store_true",
+                   help="convert the observations (--obs-units, default umol/kg) to the model units (its 'units' "
+                        "attribute, else mmol/m3), with the density from --temp/--sal columns, else 1025 kg/m3")
+    p.add_argument("--obs-units", default="umol/kg", help="units of the observed values (default umol/kg)")
+    p.add_argument("--temp", help="in-situ temperature column of the observations (density of --to-model-units)")
+    p.add_argument("--sal", help="practical salinity column of the observations (density of --to-model-units)")
     p.add_argument("--to-obs-units", action="store_true",
-                   help="convert PISCES mol/L to umol/kg (density from --gridT if given, else 1025 kg/m3)")
+                   help="instead, convert the model (mmol/m3, mol/L...) to umol/kg (density from --gridT, else 1025)")
     p.add_argument("--gridT", help="grid_T files for the density of --to-obs-units")
     p.add_argument("--scale", type=float, default=1.0, help="multiply the model by this factor")
     p.add_argument("--max-dist-km", type=float, help="reject points farther from a model ocean cell")
@@ -77,9 +83,9 @@ def main(argv=None):
     if a.synthetic:
         from pypisces import synthetic
         f = synthetic.write_demo_files(pp.synthetic_dir(), nyears=2)
-        a.mesh, a.model, a.variable, a.to_obs_units = f["mesh"], f["ptrc"], a.variable or "NO3", True
+        a.mesh, a.model, a.variable = f["mesh"], f["ptrc"], a.variable or "NO3"
         grid = pp.ORCAGrid.from_meshmask(a.mesh)
-        m = pp.to_obs_units(pp.open_nemo(a.model, grid=grid)[a.variable], a.variable)
+        m = pp.open_nemo(a.model, grid=grid)[a.variable]                     # model units (mmol/m3)
         rng = np.random.default_rng(0)
         n = 20000
         wet = np.argwhere(grid.mask2d.values)[rng.integers(0, int(grid.mask2d.sum()), n)]
@@ -96,6 +102,10 @@ def main(argv=None):
             gl = pp.open_glodap(a.glodap)
             table = pd.DataFrame({"lon": gl.lon.values, "lat": gl.lat.values, "depth": gl.depth.values,
                                   "time": gl.time.values, a.value: gl[a.value].values})
+            for col, attr in (("temperature", "temp"), ("salinity", "sal")):   # bottle T/S for the density
+                if col in gl:
+                    table[col] = gl[col].values
+                    setattr(a, attr, getattr(a, attr) or col)
             a.lon, a.lat, a.depth, a.time = "lon", "lat", "depth", "time"
         else:
             table = read_table(a.obs)
@@ -105,10 +115,23 @@ def main(argv=None):
         if a.to_obs_units:
             if a.gridT and grid is not None:
                 T = pp.open_nemo(a.gridT, grid=grid)
-                m = pp.to_obs_units(m, a.variable, temp=T[[v for v in ("votemper", "thetao", "toce") if v in T][0]],
+                m = pp.to_obs_units(m, temp=T[[v for v in ("votemper", "thetao", "toce") if v in T][0]],
                                     sal=T[[v for v in ("vosaline", "so", "soce") if v in T][0]])
             else:
-                m = pp.to_obs_units(m, a.variable)
+                m = pp.to_obs_units(m)
+        if a.to_model_units:                     # observations -> model units, density of each sample
+            co = {"lon": ("n", table[a.lon].values), "lat": ("n", table[a.lat].values)}
+            if str(a.depth).lower() != "none":
+                co["depth"] = ("n", table[a.depth].values)
+            obs = xr.DataArray(table[a.value].values.astype(float), dims="n", coords=co)
+            kw = {}
+            if a.temp and a.sal and str(a.depth).lower() != "none":
+                kw = dict(temp=xr.DataArray(table[a.temp].values.astype(float), dims="n", coords=co,
+                                            attrs={"standard_name": "sea_water_temperature"}),
+                          sal=xr.DataArray(table[a.sal].values.astype(float), dims="n", coords=co))
+            conv = pp.to_model_units(obs, units=m.attrs.get("units"), obs_units=a.obs_units, **kw)
+            table[a.value] = conv.values
+            print(conv.attrs["unit_conversion"])
     if a.scale != 1.0:
         m = (m * a.scale).assign_attrs(m.attrs)
     if a.climatology and "time" in m.dims:

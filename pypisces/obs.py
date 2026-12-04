@@ -16,6 +16,41 @@ WOA_VARIABLES = {"t": "temperature", "s": "salinity", "o": "oxygen", "n": "nitra
 #: output settings NO3 and PO4 are written in carbon units (mol C/L): divide
 #: by the Redfield ratio (C:N = 122/16, C:P = 122) first - check field_def.
 MOL_PER_L_TO_UMOL_PER_KG = 1e6 / 1.025
+
+#: Units of the model tracers (PISCES XIOS output: mmol/m3 = µmol/L), used
+#: when a model field has no ``units`` attribute and as the default target of
+#: :func:`to_model_units`. Set ``pp.obs.MODEL_UNITS = "mol/L"`` for older
+#: outputs written in mol/L.
+MODEL_UNITS = "mmol/m3"
+
+# concentration units -> (kind, factor): "volume" factor to mol/m3, "mass" factor to mol/kg
+_UNITS = {}
+for _f, _names in ((1e3, ("mol/l", "moll-1", "mol/dm3", "moldm-3", "eq/l", "eql-1")),
+                   (1.0, ("mol/m3", "molm-3", "mmol/l", "mmoll-1", "eq/m3", "eqm-3", "meq/l")),
+                   (1e-3, ("mmol/m3", "mmolm-3", "umol/l", "umoll-1", "micromol/l", "meq/m3", "meqm-3",
+                           "ueq/l", "ueql-1", "umol/dm3")),
+                   (1e-6, ("umol/m3", "umolm-3", "nmol/l", "nmoll-1"))):
+    for _n in _names:
+        _UNITS[_n] = ("volume", _f)
+for _f, _names in ((1.0, ("mol/kg", "molkg-1", "eq/kg")),
+                   (1e-3, ("mmol/kg", "mmolkg-1", "meq/kg")),
+                   (1e-6, ("umol/kg", "umolkg-1", "micromoles_per_kilogram", "micromol/kg", "ueq/kg", "ueqkg-1",
+                           "micro-equivalents_per_kilogram")),
+                   (1e-9, ("nmol/kg", "nmolkg-1"))):
+    for _n in _names:
+        _UNITS[_n] = ("mass", _f)
+
+
+def parse_units(units):
+    """``(kind, factor)`` of a concentration unit: kind "volume" (factor to
+    mol/m3) or "mass" (factor to mol/kg). Accepts the usual spellings:
+    "mmol/m3", "mmol m-3", "mmol.m-3", "mol/L", "µmol/L", "umol/kg",
+    "micromoles_per_kilogram", "µeq/kg"..."""
+    key = (str(units).strip().lower().replace("µ", "u").replace("μ", "u").replace("**", "").replace("^", "")
+           .replace(" ", "").replace(".", "").replace("³", "3").replace("⁻", "-"))
+    if key not in _UNITS:
+        raise ValueError(f"unknown concentration units {units!r} (e.g. 'mmol/m3', 'mol/L', 'umol/kg')")
+    return _UNITS[key]
 PISCES_TO_WOA = {"NO3": ("n", MOL_PER_L_TO_UMOL_PER_KG), "PO4": ("p", MOL_PER_L_TO_UMOL_PER_KG),
                  "Si": ("i", MOL_PER_L_TO_UMOL_PER_KG), "O2": ("o", MOL_PER_L_TO_UMOL_PER_KG),
                  # GLODAP carbonate system (µmol/kg; alkalinity in µeq/kg)
@@ -104,38 +139,71 @@ def _density(da, density, temp, sal, kind):
     return float(density), how
 
 
-def to_obs_units(da, name=None, factor=None, temp=None, sal=None, density=None, density_kind="insitu"):
-    """Convert a PISCES tracer from mol/L to WOA/GLODAP units (µmol/kg), see
-    :data:`PISCES_TO_WOA`.
+def to_obs_units(da, name=None, factor=None, temp=None, sal=None, density=None, density_kind="insitu",
+                 model_units=None):
+    """Convert a model concentration (per volume: mmol/m3, mol/L...) to the
+    WOA/GLODAP units, µmol/kg. The model units are read from
+    ``da.attrs["units"]`` (or ``model_units``; default :data:`MODEL_UNITS`).
 
-    By default a constant density of 1025 kg/m3 is used. With ``temp`` and
-    ``sal`` (on the same grid as ``da``, e.g. the model ``votemper`` and
-    ``vosaline``), the actual seawater density of each cell is used instead
-    (``density_kind``: "insitu" (default) or "potential"); ``density`` gives
-    it directly (kg/m3, number or DataArray). ``factor`` replaces the whole
-    conversion (e.g. to include a Redfield ratio)."""
+    To compare in the model units instead, convert the observations with
+    :func:`to_model_units`. By default a constant density of 1025 kg/m3 is
+    used. With ``temp`` and ``sal`` (on the same grid as ``da``, e.g. the
+    model ``votemper`` and ``vosaline``), the actual seawater density of each
+    cell is used (``density_kind``: "insitu" (default) or "potential");
+    ``density`` gives it directly (kg/m3, number or DataArray). ``factor``
+    replaces the whole conversion (e.g. to include a Redfield ratio).
+    ``name`` is not needed any more (kept for compatibility)."""
     if factor is not None:
         return (da * factor).assign_attrs(da.attrs, units="umol/kg")
-    PISCES_TO_WOA[name or da.name]          # known tracer (KeyError otherwise)
+    src = model_units or da.attrs.get("units") or MODEL_UNITS
+    kind, f = parse_units(src)
+    if kind != "volume":
+        raise ValueError(f"{src!r} is not a per-volume model unit")
     rho, how = _density(da, density, temp, sal, density_kind)
-    out = da * 1e9 / rho                    # mol/L * 1e6 µmol/mol / (rho/1000 kg/L)
-    return out.assign_attrs(da.attrs, units="umol/kg", unit_conversion=f"mol/L -> umol/kg with {how}")
+    out = da * (f * 1e6) / rho              # mol/m3 * 1e6 µmol/mol / (kg/m3)
+    unit = "ueq/kg" if "eq" in str(src).lower() else "umol/kg"
+    return out.assign_attrs(da.attrs, units=unit, unit_conversion=f"{src} -> {unit} with {how}")
 
 
-def woa_to_model_units(da, temp=None, sal=None, density=None, density_kind="insitu"):
-    """Convert a WOA/GLODAP concentration from µmol/kg to the PISCES units
-    (mol/L), with a constant density of 1025 kg/m3 or, with ``temp`` and
-    ``sal`` on the same grid (WOA ``t_an`` in-situ temperature and
-    ``s_an``), the actual seawater density of each cell (``density_kind``
-    "insitu" by default, or "potential"); ``density`` gives it directly.
+def to_model_units(da, units=None, temp=None, sal=None, density=None, density_kind="insitu", obs_units=None):
+    """Convert an observed concentration (WOA, GLODAP: µmol/kg) to the model
+    units, by default :data:`MODEL_UNITS` (mmol/m3), so that the model is
+    compared in its own units.
 
-    >>> no3 = pp.open_woa("woa23_n00_01", "n")
-    >>> no3_molL = pp.woa_to_model_units(no3, temp=pp.open_woa("woa23_t00_01", "t"),
-    ...                                  sal=pp.open_woa("woa23_s00_01", "s"))
+    Per-mass values (µmol/kg; read from ``da.attrs["units"]`` or
+    ``obs_units``, µmol/kg if absent) are multiplied by the seawater density:
+    a constant 1025 kg/m3, or, with ``temp`` and ``sal`` on the same grid
+    (WOA ``t_an`` in-situ temperature and ``s_an``), the TEOS-10 density of
+    each cell (``density_kind`` "insitu" by default, or "potential");
+    ``density`` gives it directly. Per-volume values are only rescaled.
+    1 µmol/kg ≈ 1.025 mmol/m3 at 1025 kg/m3.
+
+    >>> woa = pp.open_woa(obs_files["woa_n"], "n")                          # µmol/kg
+    >>> no3 = pp.to_model_units(woa, temp=pp.open_woa(obs_files["woa_t"], "t"),
+    ...                         sal=pp.open_woa(obs_files["woa_s"], "s"))     # mmol/m3
     """
-    rho, how = _density(da, density, temp, sal, density_kind)
-    out = da * rho * 1e-9                   # µmol/kg * rho/1000 kg/L * 1e-6 mol/µmol
-    return out.assign_attrs(da.attrs, units="mol/L", unit_conversion=f"umol/kg -> mol/L with {how}")
+    target = units or MODEL_UNITS
+    tkind, tf = parse_units(target)
+    if tkind != "volume":
+        raise ValueError(f"model units {target!r} must be per volume (e.g. 'mmol/m3', 'mol/L')")
+    src = obs_units or da.attrs.get("units") or "umol/kg"
+    kind, f = parse_units(src)
+    if kind == "mass":
+        rho, how = _density(da, density, temp, sal, density_kind)
+        out = da * (f / tf) * rho           # mol/kg * kg/m3 -> mol/m3 -> target
+        how = f"with {how}"
+    else:
+        out = da * (f / tf)
+        how = "(per-volume units, no density needed)"
+    if "eq" in str(src).lower() and "eq" not in target.lower():
+        target = target.replace("mol", "eq")
+    return out.assign_attrs(da.attrs, units=target, unit_conversion=f"{src} -> {target} {how}")
+
+
+def woa_to_model_units(da, temp=None, sal=None, density=None, density_kind="insitu", units=None):
+    """Same as :func:`to_model_units` (kept for compatibility): WOA/GLODAP
+    µmol/kg to the model units (default :data:`MODEL_UNITS`, mmol/m3)."""
+    return to_model_units(da, units=units, temp=temp, sal=sal, density=density, density_kind=density_kind)
 
 
 def _cos_weights(da):
@@ -171,9 +239,9 @@ def compare(model, obs, dims=("lat", "lon"), region=None):
 
 
 def woa_in_model_units(var="n", period="00", resolution="01", density_kind="insitu", cache=True, overwrite=False,
-                       verbose=True):
+                       verbose=True, units=None):
     """A downloaded WOA23 nutrient/oxygen field converted from µmol/kg to
-    mol/L with the seawater density computed from the WOA temperature and
+    the model units (``units``, default :data:`MODEL_UNITS`: mmol/m3) with the seawater density computed from the WOA temperature and
     salinity of the same period and resolution, cached in ``<data>/derived``.
 
     ``var``: "n", "p", "i", "o" (or "A" AOU); ``period``: "00" annual,
@@ -191,9 +259,17 @@ def woa_in_model_units(var="n", period="00", resolution="01", density_kind="insi
 
     def compute():
         da = open_woa(paths[var], var)
-        out = woa_to_model_units(da, temp=open_woa(paths["t"], "t"), sal=open_woa(paths["s"], "s"),
-                                 density_kind=density_kind)
-        return out.rename(f"{var}_molL")
+        out = to_model_units(da, units=target, temp=open_woa(paths["t"], "t"), sal=open_woa(paths["s"], "s"),
+                             density_kind=density_kind)
+        return out.rename(f"{var}_model")
 
-    return cached(f"{names[var]}_molL_{density_kind}", compute, sources=list(paths.values()),
-                  params={"density_kind": density_kind}, overwrite=overwrite, cache=cache, verbose=verbose)
+    target = units or MODEL_UNITS
+    tag = units_tag(target)
+    return cached(f"{names[var]}_{tag}_{density_kind}", compute, sources=list(paths.values()),
+                  params={"density_kind": density_kind, "units": target}, overwrite=overwrite, cache=cache,
+                  verbose=verbose)
+
+
+def units_tag(units):
+    """File-name tag of a unit: "mmol/m3" -> "mmolm3", "mol/L" -> "molL"."""
+    return "".join(c for c in str(units).replace("µ", "u") if c.isalnum())

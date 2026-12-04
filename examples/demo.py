@@ -81,7 +81,7 @@ def save(fig, name):
 grid = pp.ORCAGrid.from_meshmask(a.mesh)
 print(grid)
 ds = pp.open_nemo(a.ptrc, grid=grid)
-no3 = pp.to_obs_units(ds[a.var], a.var)          # mol/L -> umol/kg
+no3 = ds[a.var]                                   # model units (mmol/m3); observations are converted to them
 no3.attrs["long_name"] = "Nitrate"
 no3_clim = no3.mean("time").assign_attrs(no3.attrs)
 
@@ -112,7 +112,8 @@ save(fig, "06_meridional_mean.png")
 # ------------------------------------------------------- profiles / hovmoller
 prof_pt = pp.profile(no3_clim, grid, lon=-140, lat=0)
 prof_gl = pp.profile(no3_clim, grid)
-woa = pp.open_woa(a.woa, "n")
+woa_t, woa_s = (pp.open_woa(a.woa_t, "t"), pp.open_woa(a.woa_s, "s")) if a.woa_t and a.woa_s else (None, None)
+woa = pp.to_model_units(pp.open_woa(a.woa, "n"), temp=woa_t, sal=woa_s)   # µmol/kg -> mmol/m3 (density from WOA T/S)
 woa_pt = woa.sel(lon=-140, lat=0, method="nearest")
 fig, ax = pp.plot_profile([prof_pt, prof_gl, woa_pt], labels=["model 140°W,0°N", "model global mean", "WOA 140°W,0°N"],
                           styles=[{}, {"ls": "--"}, {"marker": ".", "ls": "none"}], depth_max=2000)
@@ -135,13 +136,13 @@ model_on_woa = pp.regrid_like(no3_clim, grid, woa)          # horizontal + verti
 stats = pp.compare(model_on_woa, woa)
 print(stats.sel(depth=[0, 100, 500, 1000, 3000]).to_dataframe().round(3))
 fig, axes = pp.plot_comparison(model_on_woa.sel(depth=0), woa.sel(depth=0),
-                               titles=("Model (regridded 1°)", "WOA", "Model − WOA"), cbar_label="NO3 [µmol/kg]")
+                               titles=("Model (regridded 1°)", "WOA", "Model − WOA"), cbar_label="NO3 [mmol/m³]")
 save(fig, "11_model_vs_woa_surface.png")
-fig, axes = pp.plot_comparison(model_on_woa.mean("lon"), woa.mean("lon"), cbar_label="NO3 [µmol/kg]",
+fig, axes = pp.plot_comparison(model_on_woa.mean("lon"), woa.mean("lon"), cbar_label="NO3 [mmol/m³]",
                                titles=("Model zonal mean", "WOA zonal mean", "Model − WOA"))
 save(fig, "12_model_vs_woa_zonal.png")
 fig, ax = plt.subplots(1, 2, figsize=(8, 5), sharey=True)
-pp.plot_profile(stats.bias, ax=ax[0], xlabel="bias [µmol/kg]", depth_max=5000)
+pp.plot_profile(stats.bias, ax=ax[0], xlabel="bias [mmol/m³]", depth_max=5000)
 pp.plot_profile(stats.corr, ax=ax[1], xlabel="correlation", depth_max=5000)
 save(fig, "13_stats_profiles.png")
 
@@ -171,8 +172,8 @@ if a.gridT and a.woa_t and a.woa_s:
                          for k, v in models["Model A"].items()}
     refs = {"NO3": woa, "Θ": ct_obs, "S_A": sa_obs}
     if a.woa_o:
-        woa_o = pp.open_woa(a.woa_o, "o")
-        o2 = pp.to_obs_units(ds["O2"].mean("time"), "O2")
+        woa_o = pp.to_model_units(pp.open_woa(a.woa_o, "o"), temp=woa_t, sal=woa_s)
+        o2 = ds["O2"].mean("time")
         models["Model A"]["O2"] = on_obs(o2, woa_o)
         o2a = models["Model A"]["O2"]
         models["Model B"]["O2"] = float(o2a.mean()) + 0.9 * (o2a - float(o2a.mean())) + 5 * np.cos(np.deg2rad(3 * o2a.lon))
@@ -189,7 +190,7 @@ pp.plot_profile(hs["mean"], ax=axes[0], envelopes=[(hs["q10"], hs["q90"])], dept
                 title="Eq. Pacific mean, q10-q90")
 zs = pp.zonal_stat(no3_clim, grid, ["std", "max"], dlat=2)
 pp.plot_zonal_mean(zs["std"], ax=axes[1], cmap="magma", title="Zonal std of NO3")
-vmax = pp.vertical_stat(no3_clim, grid, "integral", zmax=200) * 1e-3   # umol/kg*m -> mmol/kg*m ~ mol/m2
+vmax = pp.vertical_stat(no3_clim, grid, "integral", zmax=200) * 1e-3   # mmol/m3*m = mmol/m2 -> mol/m2
 axes[2].remove()
 axes[2] = fig.add_subplot(1, 4, 3, projection=pp.plotting.ccrs.Robinson())
 pp.plot_map(vmax.assign_attrs(units="mmol kg-1 m"), ax=axes[2], title="0-200 m NO3 integral")
@@ -223,7 +224,7 @@ if reccap:
     fig, ax = pp.plot_timeseries([oo.volume_mean(no3, grid, zmax=100).sel(region=r) for r in oo.regions],
                                  labels=oo.regions, title="0-100 m NO3 per RECCAP2 basin")
     save(fig, "17_reccap2_basin_timeseries.png")
-    inv = oo.stat(ds.O2, grid, "integral", kind="volume") * 1e3 / 1e15      # mol/L*m3 -> Pmol
+    inv = oo.stat(ds.O2, grid, "integral", kind="volume") * 1e-3 / 1e15     # mmol/m3*m3 = mmol -> Pmol
     print("O2 inventory per basin [Pmol], first month:", inv.isel(time=0).round(2).to_series().to_dict())
     print(pp.compare(model_on_woa, woa, region=sub_obs.mask("Pacific/PEQU-E")).sel(depth=[0, 200, 1000])
           .to_dataframe().round(3))
@@ -271,10 +272,11 @@ if a.wwf_arctic:
 monthly = {v: getattr(a, f"woa_{v}_monthly", None) for v in "no"}
 if monthly["n"] and monthly["o"]:
     LEV = [0, 50, 100, 200, 500, 1000]
-    obs_m = {"NO3": pp.open_woa(monthly["n"], "n").sel(depth=LEV), "O2": pp.open_woa(monthly["o"], "o").sel(depth=LEV)}
+    obs_m = {"NO3": pp.to_model_units(pp.open_woa(monthly["n"], "n").sel(depth=LEV)),     # µmol/kg -> mmol/m3
+             "O2": pp.to_model_units(pp.open_woa(monthly["o"], "o").sel(depth=LEV))}
     rgm = pp.RegularRegridder(grid, lon=obs_m["NO3"].lon, lat=obs_m["NO3"].lat)
     on_m = lambda da, ref: pp.interp_depth(rgm(pp.climatology(da)), ref.depth.values).where(ref.notnull())
-    Am = {"NO3": on_m(no3, obs_m["NO3"]), "O2": on_m(pp.to_obs_units(ds["O2"], "O2"), obs_m["O2"])}
+    Am = {"NO3": on_m(no3, obs_m["NO3"]), "O2": on_m(ds["O2"], obs_m["O2"])}
     rng = np.random.default_rng(0)
     models = {"Model A": Am,
               "Model B (phase)": {k: v.roll(month=2) for k, v in Am.items()},

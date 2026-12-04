@@ -243,7 +243,7 @@ import pypisces as pp
 
 grid = pp.ORCAGrid.from_meshmask("mesh_mask.nc")          # halo detected automatically
 ds   = pp.open_nemo("ORCA2_1m_*_ptrc_T.nc", grid=grid)       # several files: lazy (dask)
-no3  = pp.to_obs_units(ds.NO3, "NO3")                      # mol/L -> umol/kg
+no3  = ds.NO3                                             # model units (PISCES: mmol/m3), kept as is
 clim = no3.mean("time")
 
 # Maps
@@ -269,7 +269,8 @@ pp.plot_hovmoller(pp.lat_time_hovmoller(no3.isel(depth=0), grid), y="lat")
 pp.plot_timeseries(pp.volume_mean(no3, grid, zmin=0, zmax=100))
 
 # Comparison with the World Ocean Atlas
-woa   = pp.open_woa("woa23_n00_01", "n")                  # downloaded file (data/obs) by name; dims (depth, lat, lon)
+woa   = pp.to_model_units(pp.open_woa("woa23_n00_01", "n"),          # µmol/kg -> mmol/m3, density from WOA T/S
+                           temp=pp.open_woa("woa23_t00_01", "t"), sal=pp.open_woa("woa23_s00_01", "s"))
 model = pp.regrid_like(clim, grid, woa)                   # horizontal + vertical + WOA mask
 stats = pp.compare(model, woa)                            # bias, rmse, corr, std_ratio per depth
 pp.plot_comparison(model.sel(depth=0), woa.sel(depth=0))
@@ -352,8 +353,8 @@ shortcuts.
 pp.horizontal_stat(clim, grid, ["mean", "std", "q10", "q90"], region=eqpac)   # Dataset of profiles
 pp.zonal_stat(clim, grid, "std", dlat=2)                    # lat-depth std
 pp.vertical_stat(chl, grid, "max", zmax=300)                # subsurface maximum map
-pp.vertical_stat(no3, grid, "integral", zmax=200) * 1e3     # mol/m2 (mol/L * m * 1000 L/m3)
-pp.volume_stat(ds.O2, grid, "integral") * 1e3               # global O2 inventory, mol
+pp.vertical_stat(no3, grid, "integral", zmax=200) * 1e-3    # mol/m2 (mmol/m3 * m = mmol/m2)
+pp.volume_stat(ds.O2, grid, "integral") * 1e-3              # global O2 inventory, mol (mmol/m3 * m3 = mmol)
 pp.meridional_stat(clim, grid, "median", region=eqpac, lon0=0)
 pp.climatology(no3, stat=["mean", "std"])                   # seasonal cycle and interannual spread
 pp.horizontal_stat(woa, None, ["mean", "std"])              # regular grid: grid=None (cos-lat areas)
@@ -442,8 +443,9 @@ transfer velocity and Schmidt number and the Weiss (1974) solubility.
 compare the model at the sample positions (nearest wet cell, depth
 interpolation, sample month of a climatology) rather than regridding.
 `open_glodap` strips the version prefix (`G2…`, `G3…`) and applies the WOCE
-flags (`secondary_qc=True` for the secondary-QC flag). `to_obs_units` also
-converts PISCES `DIC` and `Alkalini` (mol/L) to µmol/kg.
+flags (`secondary_qc=True` for the secondary-QC flag). `to_model_units`
+converts the bottle values (µmol/kg) to the model units, with the density of
+each sample when `temperature` and `salinity` are given.
 
 ### GLODAPv2.2016b mapped climatology in model units
 
@@ -457,15 +459,16 @@ each cell, computed (TEOS-10) from the GLODAP temperature and salinity:
 ```python
 pp.download_observations(glodap_mapped=True)              # official archive (~213 MB), once
 gm = pp.open_glodap_mapped()                              # µmol/kg, Dataset (depth, lat, lon)
-gmol = pp.glodap_mapped_in_model_units()                  # mol/L (TAlk eq/L); first call computes and saves
+gmol = pp.glodap_mapped_in_model_units()                  # mmol/m3 (TAlk meq/m3); first call computes and saves
 gmol.TCO2, gmol.Cant, gmol.PI_TCO2, gmol.NO3, gmol.oxygen, gmol.density   # next calls read data/derived/
-model_dic = pp.regrid_like(ds.DIC.mean("time"), grid, gmol.TCO2)          # compare in mol/L
+model_dic = pp.regrid_like(ds.DIC.mean("time"), grid, gmol.TCO2)          # compare in mmol/m3
+pp.glodap_mapped_in_model_units(units="mol/L")                            # other model units (cached separately)
 pp.glodap_mapped_in_model_units(density_kind="potential", errors=True)    # options (cached separately)
 ```
 
 * Concentrations (TCO2, PI_TCO2, Cant, TAlk, NO3, PO4, silicate, oxygen, and
-  their `_error` fields with `errors=True`) are multiplied by ρ × 10⁻⁹
-  (µmol/kg × kg/m³ → mol/L). pH, Ω, temperature and salinity are kept as they
+  their `_error` fields with `errors=True`) are multiplied by ρ × 10⁻³
+  (µmol/kg × kg/m³ → mmol/m³; ρ × 10⁻⁹ for `units="mol/L"`). pH, Ω, temperature and salinity are kept as they
   are, and `density` (kg/m³) is added.
 * ρ is the in-situ density by default (S_A, Θ and the pressure of each depth
   surface): the volume concentration a model holds at that depth. It is about
@@ -473,8 +476,8 @@ pp.glodap_mapped_in_model_units(density_kind="potential", errors=True)    # opti
   ρ(S_A, Θ, 0) instead. GLODAP temperature is taken as in-situ temperature
   (`temp_kind=` to change it).
 * WOA fields get the same treatment: `pp.woa_in_model_units("n", "00", "01")`
-  (cached), or `pp.woa_to_model_units(no3, temp=t_an, sal=s_an)` for any field.
-  In the other direction, `pp.to_obs_units(ds.NO3, "NO3", temp=ds_T.votemper,
+  (cached), or `pp.to_model_units(no3, temp=t_an, sal=s_an)` for any field.
+  In the other direction, `pp.to_obs_units(ds.NO3, temp=ds_T.votemper,
   sal=ds_T.vosaline)` converts the model with its own density.
 
 ### Surface pCO2 and air-sea CO2 fluxes: Chau et al. (2022)
@@ -526,8 +529,8 @@ pp.plot_comparison(on_obs.mean("time"), obs.spco2.mean("time"))
 
 ```python
 obs = pd.read_csv("bottles.csv")                           # lon, lat, depth (m), time, value
-no3 = pp.to_obs_units(ds.NO3, "NO3")                       # model in the units of the observations
-mu = pp.matchup(no3, grid, "lon", "lat", "depth", "time", obs="nitrate", data=obs)   # DataFrame, one row per obs
+obs["nitrate"] = pp.to_model_units(xr.DataArray(obs.nitrate.values))   # µmol/kg -> mmol/m3 (1025 kg/m3)
+mu = pp.matchup(ds.NO3, grid, "lon", "lat", "depth", "time", obs="nitrate", data=obs)   # DataFrame, one row per obs
 pp.matchup_stats(mu)                                       # N, Pearson r and p, Spearman rho and p, bias, RMSE...
 pp.matchup_stats(mu, log=True)                             # on log10 values (e.g. chlorophyll)
 fig, ax, st = pp.plot_matchup(mu, log=True, color_by="depth")   # scatter, 1:1, factor-2 lines, fit, statistics
@@ -536,7 +539,9 @@ pp.matchup(woa_like, None, lon, lat, depth)                # regular-grid fields
 ```
 
 `examples/matchup_analysis.py --mesh mesh_mask.nc --model "ORCA2_1m_*_ptrc_T.nc"
---variable NO3 --obs bottles.csv --value nitrate --to-obs-units --both` reads
+--variable NO3 --obs bottles.csv --value nitrate --to-model-units --temp temperature --sal salinity --both`
+converts the observations to the model units (density of each sample from its
+T/S; `--to-obs-units` converts the model instead), reads
 a CSV, Parquet, Excel or netCDF table (or a GLODAP file with `--glodap`). It
 saves the figure, every pair (CSV) and the statistics.
 
@@ -784,7 +789,7 @@ prof = sub.mean(clim, grid)                               # mean profile of ever
 spread = sub.stat(clim, grid, ["std", "q10", "q90"])      # any statistic, all regions at once
 pp.plot_profile([prof.sel(region=r) for r in ["Pacific/PEQU-E", "Southern/SO ICE"]], labels=[...])
 ts   = reg["open_ocean"].volume_mean(no3, grid, zmax=100) # (region, time)
-inv  = reg["open_ocean"].total(ds.O2, grid) * 1e3         # mol per basin (mol/L * m3 * 1000 L/m3)
+inv  = reg["open_ocean"].total(ds.O2, grid) * 1e-3        # mol per basin (mmol/m3 * m3 = mmol)
 zm   = sub.apply(pp.zonal_stat, clim, grid, regions=["Atlantic/NA SPSS"], stat="max")  # any diagnostic, per region
 pp.horizontal_mean(clim, grid, region=reg["coast"].mask())                 # coastal ocean only
 
@@ -1006,7 +1011,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `diagnostics.py` | horizontal/volume/vertical/zonal/meridional/time statistics, profiles, Hovmöller |
 | `sections.py` | great-circle sections, zonal/meridional sections |
 | `regrid.py` | `RegularRegridder`, `regrid_like`, `interp_depth`, `WOA_DEPTHS` |
-| `obs.py` | `open_woa`, `to_obs_units`, `woa_to_model_units`, `woa_in_model_units`, `seawater_density`, `compare` |
+| `obs.py` | `open_woa`, `to_model_units`, `to_obs_units`, `parse_units`, `woa_in_model_units`, `seawater_density`, `compare` |
 | `glodap_mapped.py` | GLODAPv2.2016b mapped climatology: `open_glodap_mapped`, `glodap_mapped_in_model_units` |
 | `mld.py` | MLD atlases, `mixed_layer_depth`, `compare_mld`, MLD plots |
 | `chau2022.py` | Chau et al. (2022) pCO2/CO2 flux product: `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
@@ -1028,13 +1033,18 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 
 ## Notes and caveats
 
-* **Units**: PISCES tracers are in mol/L; WOA nutrients/O2 in µmol/kg.
-  `to_obs_units` / `woa_to_model_units` use ρ = 1025 kg/m³ by default, or the
-  actual in-situ (or potential) seawater density with `temp=`/`sal=` or
-  `density=` (`pp.seawater_density`, TEOS-10): up to ~2 % difference at depth.
-  In some PISCES versions/output setups NO3 and
-  PO4 are written in carbon units — check your `field_def` and divide by the
-  Redfield ratio if needed (`to_obs_units(da, factor=...)`).
+* **Units**: PISCES tracers are per volume (XIOS outputs: mmol/m³ = µmol/L);
+  WOA and GLODAP nutrients/O2 per mass (µmol/kg). Compare in the model units:
+  `pp.to_model_units(obs)` converts the observations (µmol/kg × ρ × 10⁻³ →
+  mmol/m³), `pp.to_obs_units(model)` does the reverse. Both read the `units`
+  attribute (`pp.parse_units`: "mmol/m3", "mmol m-3", "mol/L", "µmol/kg",
+  "micromoles_per_kilogram"...); a model field without it is taken in
+  `pp.obs.MODEL_UNITS` ("mmol/m3"; set "mol/L" for older outputs). ρ = 1025
+  kg/m³ by default, or the actual in-situ (or potential) seawater density with
+  `temp=`/`sal=` or `density=` (`pp.seawater_density`, TEOS-10): up to ~2 %
+  difference at depth. In some PISCES versions/output setups NO3 and PO4 are
+  written in carbon units — check your `field_def` and divide by the Redfield
+  ratio if needed (`to_obs_units(da, factor=...)`).
 * **Land values**: NEMO often writes 0 on land; `open_nemo(..., grid=grid)` masks
   them with `tmask` (`mask_land=False` to disable).
 * **Vertical interpolation** uses the nominal 1-D level depths (partial bottom
