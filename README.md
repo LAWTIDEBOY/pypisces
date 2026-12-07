@@ -706,8 +706,13 @@ climatology on each atlas grid (`--from-ts` to compute the MLD from T/S,
   model/atlas) are less dominated by the few very deep winter values.
 * **The Sallée et al. file** is MATLAB (v5 or v7.3/HDF5). Its MLD array and
   coordinates are detected automatically; `pp.mat_inventory(path)` lists the
-  content, and `open_mld_sallee(variable=..., lon=..., lat=...)` sets them. It
-  is parsed once, then read from `data/derived`.
+  content with statistics (median, range, most frequent value), and
+  `open_mld_sallee(variable=..., lon=..., lat=...)` sets them. The reader prints
+  the variable it used and its median and range, and warns when one value
+  dominates the field (a fill value or the wrong array). To use another
+  variable in the comparison: `atl = pp.open_mld_atlases(); atl["sallee2021"] =
+  pp.open_mld_sallee(variable="...")`. It is parsed once, then read from
+  `data/derived`.
 * Citations: de Boyer Montégut (2023), SEANOE, doi:10.17882/91774 and de Boyer
   Montégut et al. (2004), JGR 109, C12003; Sallée et al. (2021), Nature 591,
   592–598.

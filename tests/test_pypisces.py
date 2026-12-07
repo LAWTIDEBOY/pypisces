@@ -1238,7 +1238,7 @@ def test_mld_atlases_and_comparison(grid, tmp_path):
     for v in ("5", "7.3"):
         p = sy.make_mld_sallee_like(tmp_path / f"s{v}.mat", mat_version=v, resolution=2.0)
         inv = pp.mat_inventory(p)
-        assert inv["mld"] == (180, 90, 12) and inv["lon"] == (180,)
+        assert inv.loc["mld", "shape"] == (180, 90, 12) and inv.loc["lon", "shape"] == (180,)
         sal = pp.open_mld_sallee(p)
         assert sal.attrs["source_variable"] == "mld" and sal.mld.dims == ("month", "lat", "lon")
         assert float(sal.lon.min()) < -170 and np.all(np.diff(sal.lon) > 0)                 # 0-360 -> -180..180
@@ -1829,3 +1829,17 @@ def test_compare_sea_ice_submonthly_and_duplicates(capsys):
     dup = xr.concat([si.isel(time=slice(0, 150)), si.isel(time=slice(100, None))], "time")   # overlapping files
     c2 = pp.compare_sea_ice(dup, obs, "extent")
     assert int(c2["n_months"].sel(hemisphere="north")) == 48 and "repeated" in capsys.readouterr().out
+
+
+def test_sallee_reader_reports_variable_and_flags_constant_field(tmp_path, capsys):
+    import scipy.io as sio
+    lon, lat = np.arange(-179.5, 180, 2.0), np.arange(-89.5, 90, 2.0)
+    good = np.random.default_rng(0).uniform(10, 300, (lon.size, lat.size, 12))
+    sio.savemat(tmp_path / "s.mat", {"lon": lon, "lat": lat, "mld": np.full_like(good, 500.0), "mld_clim_x": good})
+    inv = pp.mat_inventory(tmp_path / "s.mat")
+    assert inv.loc["mld", "most_frequent_pct"] == 100 and inv.loc["mld", "most_frequent"] == 500
+    pp.open_mld_sallee(tmp_path / "s.mat", cache=False)
+    out = capsys.readouterr().out
+    assert "variable 'mld'" in out and "WARNING" in out and "mld_clim_x" in out
+    ds = pp.open_mld_sallee(tmp_path / "s.mat", variable="mld_clim_x", cache=False)
+    assert "WARNING" not in capsys.readouterr().out and 100 < float(ds.mld.median()) < 200

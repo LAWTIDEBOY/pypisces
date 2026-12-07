@@ -172,9 +172,34 @@ def read_mat(path):
     return out
 
 
-def mat_inventory(path):
-    """``{name: shape}`` of the numeric arrays of a MATLAB file."""
-    return {k: tuple(np.shape(v)) for k, v in read_mat(path).items()}
+def _value_summary(a):
+    """min, median, max, NaN share and most frequent value (with its share) of an array."""
+    a = np.asarray(a, float).ravel()
+    fin = a[np.isfinite(a)]
+    out = {"nan_%": round(100 * (1 - fin.size / max(a.size, 1)), 1)}
+    if fin.size:
+        sample = fin if fin.size <= 2_000_000 else fin[:: fin.size // 2_000_000 + 1]
+        vals, counts = np.unique(sample, return_counts=True)
+        k = int(np.argmax(counts))
+        out.update(min=float(fin.min()), median=float(np.median(sample)), max=float(fin.max()),
+                   most_frequent=float(vals[k]), most_frequent_pct=round(100 * counts[k] / sample.size, 1))
+    return out
+
+
+def mat_inventory(path, stats=True):
+    """Numeric arrays of a MATLAB file: a table (pandas) with the shape and,
+    with ``stats``, min / median / max, NaN share and most frequent value
+    (a fill value such as 0, 500 or -999 shows up there). Use it to pick
+    ``variable=``, ``lon=``, ``lat=`` of :func:`open_mld_sallee`."""
+    import pandas as pd
+    content = read_mat(path)
+    rows = []
+    for k, v in content.items():
+        row = {"name": k, "shape": tuple(np.shape(v))}
+        if stats and np.size(v) > 1:
+            row.update(_value_summary(v))
+        rows.append(row)
+    return pd.DataFrame(rows).set_index("name")
 
 
 _LON = re.compile(r"(^|[._])(lon|lons|long|longitude|xlon|lon_?grid|x)$", re.I)
@@ -197,7 +222,7 @@ def _axis_1d(a, axis):
     return np.ravel(a)
 
 
-def open_mld_sallee(path=None, variable=None, lon=None, lat=None, cache=True):
+def open_mld_sallee(path=None, variable=None, lon=None, lat=None, cache=True, verbose=True):
     """Sallée et al. (2021) MLD climatology (MATLAB file) as a Dataset
     ``mld`` (month, lat, lon) in m.
 
@@ -214,9 +239,26 @@ def open_mld_sallee(path=None, variable=None, lon=None, lat=None, cache=True):
     if not os.path.exists(path):
         raise FileNotFoundError(f"{path} not found: run pp.download_observations(mld=True) first")
     stem = os.path.splitext(os.path.basename(path))[0]
-    return cached(f"mld_sallee2021_{stem}", lambda: _read_sallee(path, variable, lon, lat), sources=[path],
-                  params={"path": os.path.abspath(path), "variable": variable, "lon": lon, "lat": lat},
-                  cache=cache, verbose=False)
+    ds = cached(f"mld_sallee2021_{stem}", lambda: _read_sallee(path, variable, lon, lat), sources=[path],
+                params={"path": os.path.abspath(path), "variable": variable, "lon": lon, "lat": lat, "reader": 2},
+                cache=cache, verbose=False)
+    if verbose:
+        m = ds["mld"].values
+        fin = m[np.isfinite(m)]
+        msg = (f"Sallée et al. MLD: variable {ds.attrs.get('source_variable')!r} of {os.path.basename(path)}, "
+               f"lon {ds.attrs.get('source_lon')!r}, lat {ds.attrs.get('source_lat')!r}")
+        if fin.size:
+            msg += f"; median {np.median(fin):.0f} m, range {fin.min():.0f}-{fin.max():.0f} m"
+        print(msg)
+        others = ds.attrs.get("other_candidates", "")
+        if fin.size:
+            vals, counts = np.unique(np.round(fin, 3), return_counts=True)
+            k = int(np.argmax(counts))
+            if counts[k] / fin.size > 0.2:
+                print(f"  WARNING: {100 * counts[k] / fin.size:.0f}% of the values equal {vals[k]:g} m: probably "
+                      f"not the MLD field, or a fill value. Check pp.mat_inventory(path) and pass variable=..."
+                      + (f" (other monthly arrays: {others})" if others else ""))
+    return ds
 
 
 def _read_sallee(path, variable, lon, lat):
@@ -240,6 +282,9 @@ def _read_sallee(path, variable, lon, lat):
                              f"pass variable= among:\n{inv}")
         cand.sort(key=lambda k: (not re.search(r"clim|mean|mld$", k, re.I), len(k)))
         variable = cand[0]
+        others = ", ".join(cand[1:6])
+    else:
+        others = ""
     a = np.asarray(content[variable], float)
     shape = list(a.shape)
     try:
@@ -254,7 +299,8 @@ def _read_sallee(path, variable, lon, lat):
         a = -a
     return _standard(a, lo, la, np.arange(1, 13),
                      {"title": "Sallée et al. (2021) MLD climatology 1970-2018", "citation": SALLEE_CITATION,
-                      "source_file": path, "source_variable": variable,
+                      "source_file": path, "source_variable": variable, "source_lon": lon_name,
+                      "source_lat": lat_name, "other_candidates": others,
                       "criterion": "Sallée et al. (2021): density threshold method of the paper"})
 
 
