@@ -1787,3 +1787,12 @@ def test_to_mol_m3_any_units():
     np.testing.assert_allclose(pp.to_mol_m3(xr.DataArray([200.0])), 0.2)          # no units: MODEL_UNITS
     assert pp.to_mol_m3(x).attrs["units"] == "mol/m3"
     assert pp.to_mol_m3(x.assign_attrs(units="meq/m3")).attrs["units"] == "eq/m3"
+
+
+def test_region_where_keeps_data_coords(grid):
+    wwf = pp.wwf_arctic_masks(target=grid)
+    da = xr.DataArray(np.ones(grid.lon.shape), dims=("y", "x"),
+                      coords={"lon": grid.lon.astype("float32"), "lat": grid.lat.astype("float32")})  # as in real files
+    out = wwf.where(da)
+    assert "lon" in out.coords and out.lon.dtype == np.float32 and int(out.notnull().sum()) > 0
+    assert "lon" in grid.wet(da).coords

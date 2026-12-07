@@ -532,13 +532,14 @@ md(r"""
 ## 12. Taylor diagrams
 
 Weighted standard deviation, correlation and centred RMS difference of one or several models (and variables)
-against observations on the same grid. Here "Model B" is a perturbed copy of the model, for illustration.
+against observations on the same grid. **"Model B" is synthetic**: a perturbed copy of the model, only to show
+several models on one diagram; replace it with your other simulations.
 """)
 code(r"""
 def on_obs(da, ref):
     return pp.interp_depth(rg(da), ref.depth.values).where(ref.notnull())
 
-def perturb(da, gain, wiggle):
+def perturb(da, gain, wiggle):          # fake "Model B" for the demonstration (not a real simulation)
     m = float(da.mean())
     return m + gain * (da - m) + wiggle * float(da.std()) * np.sin(np.deg2rad(4 * da.lat))
 
@@ -546,15 +547,18 @@ woa_o = pp.to_model_units(pp.open_woa(obs_files["woa_o"], "o"), temp=t_an, sal=s
 o2 = ds["O2"].mean("time")                                                              # model units
 refs = {"NO3": woa, "O2": woa_o, "Θ": ts_obs.CT, "S_A": ts_obs.SA}
 A = {"NO3": model_on_woa, "O2": on_obs(o2, woa_o), "Θ": on_obs(ts.CT, ts_obs.CT), "S_A": on_obs(ts.SA, ts_obs.SA)}
+# B is SYNTHETIC: a perturbed copy of model A (variability x1.15 plus a latitudinal wiggle), only to show
+# several models on one diagram. Replace it with your second simulation regridded the same way, e.g.
+# B = {"NO3": on_obs(ds_B["NO3"].mean("time"), woa), ...}
 B = {k: perturb(v, 1.15, 0.15) for k, v in A.items()}
 st = pp.taylor_stats(A["NO3"], woa, weights="volume")
 st.to_pandas()
 """)
 code(r"""
 fig, axes = plt.subplots(1, 3, figsize=(24, 7))
-pp.taylor_diagram({"Model A": A["NO3"], "Model B": B["NO3"]}, woa, weights="volume", ax=axes[0],
+pp.taylor_diagram({"Model A": A["NO3"], "Model B (synthetic)": B["NO3"]}, woa, weights="volume", ax=axes[0],
                   title="NO3: two models")
-pp.taylor_diagram({"Model A": A, "Model B": B}, refs, weights="volume", ax=axes[1],
+pp.taylor_diagram({"Model A": A, "Model B (synthetic)": B}, refs, weights="volume", ax=axes[1],
                   title="Several variables (colours) and models (markers)")
 oo_obs = pp.reccap2_masks(mask_files["reccap2"], woa, variables=("open_ocean",))["open_ocean"]
 pp.taylor_diagram({r: A["NO3"].where(oo_obs.mask(r)) for r in oo_obs.regions}, woa, weights="volume", ax=axes[2],
@@ -690,12 +694,14 @@ tsm = pp.to_teos10(T[TEMP], T[SAL])
 Am = {"NO3": model_on_obs(ds["NO3"], obs_m["NO3"]),
      "O2":  model_on_obs(ds["O2"], obs_m["O2"]),
      "Θ":   model_on_obs(tsm.CT, obs_m["Θ"]), "S_A": model_on_obs(tsm.SA, obs_m["S_A"])}
+# Models B, C and D are SYNTHETIC: degraded copies of model A (shifted seasonal cycle, bias + noise, zonal mean),
+# only to show how the heat map ranks models. Put your own simulations here instead.
 rng = np.random.default_rng(0)
 models = {
     "Model A": Am,
-    "Model B (phase)": {k: v.roll(month=2) * 0.9 + 0.1 * v.mean("month") for k, v in Am.items()},
-    "Model C (bias+noise)": {k: v + 0.3 * float(v.std()) * (1 + rng.standard_normal(v.shape)) for k, v in Am.items()},
-    "Model D (zonal)": {k: v.mean("lon").broadcast_like(v).where(v.notnull()) for k, v in Am.items()},
+    "Model B (synthetic: phase)": {k: v.roll(month=2) * 0.9 + 0.1 * v.mean("month") for k, v in Am.items()},
+    "Model C (synthetic: bias+noise)": {k: v + 0.3 * float(v.std()) * (1 + rng.standard_normal(v.shape)) for k, v in Am.items()},
+    "Model D (synthetic: zonal)": {k: v.mean("lon").broadcast_like(v).where(v.notnull()) for k, v in Am.items()},
 }
 score = pp.benchmark(models, obs_m, metrics=("corr", "std_n", "crmse_n", "nrmse", "nbias"),
                      modes=("space", "time", "time_local", "spacetime"), weights="volume")
@@ -1055,7 +1061,7 @@ pp.plot_section(sec_atl, x="lat", ax=axd["section"], title="b) section 30°W")
 pp.plot_profile([h["mean"]], envelopes=[(h["q10"], h["q90"])], ax=axd["profile"], depth_max=2000,
                 title="c) eq. Pacific profile")
 pp.plot_ts([ts, ts_obs], labels=["model", "WOA"], ax=axd["ts"], max_points=20000, title=r"d) $\Theta$–$S_A$")
-pp.taylor_diagram({"Model A": A, "Model B": B}, refs, ax=axd["taylor"], legend=False, title="e) Taylor")
+pp.taylor_diagram({"Model A": A, "Model B (synthetic)": B}, refs, ax=axd["taylor"], legend=False, title="e) Taylor")
 pp.plot_hovmoller(pp.hovmoller(no3, grid, region=natl), ax=axd["hov"], depth_max=500, title="f) Hovmöller")
 fig.tight_layout()
 """)

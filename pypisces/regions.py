@@ -46,6 +46,12 @@ RECCAP2_BASINS = ("atlantic", "pacific", "indian", "arctic", "southern")
 
 
 # ----------------------------------------------------------------- targets
+def _bare(m):
+    """A mask without its non-dimension coordinates (lon, lat...), so that
+    ``da.where(_bare(m))`` keeps the coordinates of ``da``."""
+    return m.drop_vars([c for c in m.coords if c not in m.dims])
+
+
 def _target(target):
     """Return lon2d, lat2d, valid2d, dims, coords for an ORCAGrid or a
     DataArray/Dataset on a regular grid with 1-D ``lon``/``lat``."""
@@ -251,8 +257,10 @@ class RegionMask:
     __getitem__ = mask
 
     def where(self, da, *keys):
-        """Mask ``da`` outside the selected region(s) (NaN)."""
-        return da.where(self.mask(*keys))
+        """Mask ``da`` outside the selected region(s) (NaN). ``da`` keeps its own
+        coordinates: the mask's lon/lat are not compared with them (xarray drops
+        coordinates that differ, e.g. float32 file values vs float64 grid)."""
+        return da.where(_bare(self.mask(*keys)))
 
     def masks(self, regions=None):
         """Stack of boolean masks with a ``region`` dimension."""

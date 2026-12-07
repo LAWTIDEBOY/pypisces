@@ -365,7 +365,7 @@ class ORCAGrid:
         m = self.point_mask(point, surface="depth" not in da.dims)
         if "depth" in da.dims and "depth" in da.coords and da.sizes["depth"] != m.sizes["depth"]:
             m = m.sel(depth=da["depth"])
-        return da.where(m)
+        return da.where(m.drop_vars([c for c in m.coords if c not in m.dims]))   # keep da's coordinates
 
     # --------------------------------------------------------------- regions
     def region_mask(self, lon_min=-180.0, lon_max=180.0, lat_min=-90.0, lat_max=90.0, basin=None):
