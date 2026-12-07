@@ -5,7 +5,7 @@ Available statistics (``stat=`` argument of every reduction):
 
 ==============  ===========================================================
 ``"mean"``      weighted mean  sum(w x) / sum(w)
-``"integral"``  weighted sum   sum(w x)  (area/volume/thickness integral)
+``"integral"``  weighted sum   sum(w x)  (area/volume/thickness integral; NaN if no valid value)
 ``"sum"``       plain (unweighted) sum of the valid values
 ``"std"``       weighted standard deviation (population, ddof=0)
 ``"var"``       weighted variance (population, ddof=0)
@@ -95,7 +95,7 @@ def axis_stats(v, w, stats):
                 r = sw
             else:
                 r = _axis_quantile(v, wv, valid, sw, _quantile_of(s))
-            if s not in ("count", "weight", "sum", "integral"):
+            if s not in ("count", "weight"):                  # nothing valid -> NaN (also sums/integrals)
                 r = np.where(cnt > 0, r, np.nan)
             out[s] = r
     return out
@@ -166,7 +166,7 @@ def group_stats(v, w, group, nb, stats):
                 r = sw
             else:
                 r = _group_quantile(v, wv, valid, group, nb, sw, _quantile_of(s))
-            if s not in ("count", "weight", "sum", "integral"):
+            if s not in ("count", "weight"):                  # nothing valid -> NaN (also sums/integrals)
                 r = np.where(cnt > 0, r, np.nan)
             out[s] = r
     return out

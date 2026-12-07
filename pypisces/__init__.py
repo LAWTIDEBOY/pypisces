@@ -18,7 +18,7 @@ Quick start
 >>> pp.plot_profile(prof.sel(region="Pacific/PEQU-E"))
 """
 from .grid import ORCAGrid, standardize_dims, wrap_lon
-from .io import open_nemo
+from .io import open_nemo, time_has_data
 from .diagnostics import (
     area_weights, volume_weights, layer_thickness, regular_area,
     horizontal_stat, volume_stat, vertical_stat, zonal_stat, meridional_stat, time_stat,
@@ -80,4 +80,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.24.0"
+__version__ = "0.24.1"

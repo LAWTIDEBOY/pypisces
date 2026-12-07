@@ -1852,3 +1852,23 @@ def test_sallee_reader_reports_variable_and_flags_constant_field(tmp_path, capsy
     assert "variable 'mld'" in out and "WARNING" in out and "mld_clim_x" in out
     ds = pp.open_mld_sallee(tmp_path / "s.mat", variable="mld_clim_x", cache=False)
     assert "WARNING" not in capsys.readouterr().out and 100 < float(ds.mld.median()) < 200
+
+
+
+
+def test_variable_missing_from_some_files(files, grid, tmp_path, capsys):
+    import glob
+    src = xr.open_dataset(sorted(glob.glob(files["ptrc"]))[0])
+    t = src.sizes["time_counter"]
+    src.isel(time_counter=slice(0, t // 2)).to_netcdf(tmp_path / "R_1m_2000_ptrc_T.nc")
+    src.isel(time_counter=slice(t // 2, None)).drop_vars("O2").to_netcdf(tmp_path / "R_1m_2001_ptrc_T.nc")
+    capsys.readouterr()
+    ds = pp.open_nemo(str(tmp_path / "R_1m_*_ptrc_T.nc"), grid=grid)
+    out = capsys.readouterr().out
+    assert "'O2' is missing from 1 of 2 files" in out and "R_1m_2001_ptrc_T.nc" in out
+    ok = pp.time_has_data(ds.O2)
+    assert int(ok.sum()) == t // 2 and ok.size == ds.sizes["time"]
+    x = pp.to_mol_m3(ds.O2)
+    assert np.isnan(float(pp.volume_stat(x.isel(time=-1), grid, "integral")))          # nothing valid: NaN, not 0
+    assert float(pp.volume_stat(x.isel(time=0), grid, "integral")) > 0
+    assert int(pp.volume_stat(x.isel(time=-1), grid, "count")) == 0

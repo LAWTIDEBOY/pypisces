@@ -303,6 +303,13 @@ o2 = o2.compute()                                             # reads and reduce
 * **Explicit chunks** accept the standard names, e.g. `chunks={"time": 12,
   "depth": 25}`, or the file's own (`time_counter`, `deptht`). `chunks={}` gives
   one chunk per file and variable.
+* **Variables missing from some files.** When a variable is absent from some
+  of the joined files (e.g. O2 written only some years, or a pattern that also
+  catches another output set), xarray fills its time steps from those files
+  with NaN. `open_nemo` prints which variable is missing from how many files.
+  `pp.time_has_data(da)` gives the time steps with data (reading only the top
+  level), to keep them: `da.isel(time=np.flatnonzero(pp.time_has_data(da)))`.
+  Integrals and sums over no valid value are NaN, not 0.
 * **Only the needed variables.** `variables=[...]` is applied to each file as it
   is opened. The time bounds are kept until `time_centered` has been used as
   the time axis.

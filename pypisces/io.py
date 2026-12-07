@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import glob as _glob
+import os
 
 import numpy as np
 import xarray as xr
@@ -101,6 +102,30 @@ def _resolve_chunks(chunks, file_dims):
     return out
 
 
+def _warn_missing_variables(seen):
+    """Print which variables are missing from some of the joined files: xarray
+    fills their time steps with NaN there (e.g. O2 written only some years,
+    or a file pattern catching files of another output set)."""
+    if len(seen) < 2:
+        return
+    allv = set().union(*(v for _, v in seen))
+    for var in sorted(allv):
+        miss = [os.path.basename(f) for f, v in seen if var not in v]
+        if miss:
+            print(f"open_nemo: {var!r} is missing from {len(miss)} of {len(seen)} files (e.g. {miss[0]}): "
+                  f"its time steps from those files are NaN. Check the file pattern, or use "
+                  f"pp.time_has_data(ds[{var!r}]) to keep the time steps with data.")
+
+
+def time_has_data(da, dim="time"):
+    """Boolean per time step: True where ``da`` holds at least one valid
+    value. Only the top level is read for 3-D fields (cheap on large lazy
+    datasets). Use it to drop the empty time steps of a variable missing
+    from some files: ``da.isel(time=np.flatnonzero(pp.time_has_data(da)))``."""
+    x = da.isel(depth=0) if "depth" in da.dims else da
+    return x.notnull().any([d for d in x.dims if d != dim]).compute()
+
+
 def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, point=None,
               parallel=None, **kwargs):
     """Open one or several NEMO/XIOS output files (``*_ptrc_T.nc``,
@@ -186,6 +211,12 @@ def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, poi
             names += [v for v in _STD_KEEP if v in d.data_vars and v not in names]
             return d[names]
 
+    seen = []                                      # (file, data variables) of each file, for the check below
+
+    def recording(d, _pre=pre):
+        seen.append((d.encoding.get("source", "?"), set(d.data_vars)))
+        return _pre(d) if _pre is not None else d
+
     def _open():
         if single and chunks is None:
             d = xr.open_dataset(files[0], **kwargs)
@@ -198,7 +229,7 @@ def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, poi
         return xr.open_mfdataset(files, combine="nested", concat_dim=time_dim,
                                  data_vars="minimal", coords="minimal", compat="override",
                                  join="override", combine_attrs="override",
-                                 chunks=chunks, parallel=par, preprocess=pre, **kwargs)
+                                 chunks=chunks, parallel=par, preprocess=pre if par else recording, **kwargs)
 
     try:
         import dask
@@ -208,6 +239,7 @@ def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, poi
         if chunks is not None:
             raise ImportError("opening several or large files lazily needs dask: pip install 'dask[array]'")
         ds = _open()
+    _warn_missing_variables(seen)
 
     point = (point or _detect_point(ds, files, grid)).upper()
     ds = standardize_dims(ds)

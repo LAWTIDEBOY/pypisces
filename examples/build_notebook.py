@@ -344,10 +344,14 @@ pp.plot_map(pp.vertical_stat(chl, grid, "max", zmax=300), ax=axes[1], cmap="YlGn
 """)
 code(r"""
 # volume statistics (global or per region / layer) and inventories
-print("O2 units in the file:", ds["O2"].attrs.get("units", "none (taken as %s)" % pp.obs.MODEL_UNITS))
-v = pp.volume_stat(ds["O2"], grid, ["mean", "std"], zmax=1000)                 # in the file units
-inv = pp.volume_stat(pp.to_mol_m3(ds["O2"]), grid, "integral", zmax=1000)      # mol/m3 * m3 = mol, any file units
-print("O2 inventory 0-1000 m: %.4g Pmol" % (float(inv.isel(time=0)) / 1e15))
+o2_ok = pp.time_has_data(ds["O2"])           # O2 may be missing from some files: those time steps are all NaN
+if not o2_ok.all():
+    print(f"O2 has no data at {int((~o2_ok).sum())} of {o2_ok.size} time steps: left out")
+o2 = ds["O2"].isel(time=np.flatnonzero(o2_ok.values))
+print("O2 units in the file:", o2.attrs.get("units", "none (taken as %s)" % pp.obs.MODEL_UNITS))
+v = pp.volume_stat(o2, grid, ["mean", "std"], zmax=1000)                       # in the file units
+inv = pp.volume_stat(pp.to_mol_m3(o2), grid, "integral", zmax=1000)            # mol/m3 * m3 = mol, any file units
+print("O2 inventory 0-1000 m, %s: %.4g Pmol" % (str(o2.time.values[0])[:10], float(inv.isel(time=0)) / 1e15))
 v.isel(time=slice(0, 3)).to_dataframe()
 """)
 code(r"""
@@ -439,7 +443,7 @@ for r, ax in zip(regions, axes):
 code(r"""
 # time series and inventories per basin; any diagnostic per region with .apply
 ts_basin = oo.volume_mean(no3, grid, zmax=100)                         # (region, time)
-inv_basin = oo.total(pp.to_mol_m3(ds["O2"]), grid) / 1e15              # mol -> Pmol (units read from the file)
+inv_basin = oo.total(pp.to_mol_m3(o2), grid) / 1e15                    # mol -> Pmol; o2: time steps with data
 fig, ax = pp.plot_timeseries([ts_basin.sel(region=r) for r in oo.regions], labels=oo.regions,
                              title="0–100 m NO3 per basin")
 zs = sub.apply(pp.zonal_stat, clim, grid, regions=["Atlantic/NA SPSS", "Atlantic/NA STSS"], stat="max", dlat=2)
