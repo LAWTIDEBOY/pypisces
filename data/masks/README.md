@@ -20,6 +20,11 @@ attribute `TYPE`). `pp.meow_masks` keeps the MEOW features (levels
 downloads only what is missing and prints nothing when everything is
 present; it returns `{"wwf_arctic", "reccap2", "meow_ppow"}` paths.
 
+* The download goes through the UNEP-WCMC web service page by page, with a
+  progress line (polygons, MB, elapsed time) and retries. The polygons are
+  simplified on the server to 0.01° (~1 km, far below an ORCA cell), which
+  makes the download many times smaller:
+  `pp.download_meow_ppow(simplify=None)` gets the full resolution (slow).
 * Any shapefile in `meow_ppow/` is used, whatever its name. To install it by
   hand (HPC node without internet), copy the `.shp/.shx/.dbf/.prj` files there.
 * Files of earlier pypisces versions are moved without downloading: a

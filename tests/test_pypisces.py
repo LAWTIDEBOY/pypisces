@@ -1697,3 +1697,38 @@ def test_meow_ppow_shapefile_checked_before_download(tmp_path, monkeypatch, grid
             pp.download_meow_ppow()
     finally:
         pp.set_data_dir(old)
+
+
+def test_wcmc036_paged_download_progress(tmp_path, monkeypatch, capsys):
+    import io, json, urllib.parse
+    from pypisces import regions
+    feats = json.load(open(_fake_meow_ppow(tmp_path / "fake.geojson")))["features"] * 7   # 28 features
+    seen, fail = [], [True]
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(u, timeout=None, context=None):
+        q = dict(urllib.parse.parse_qsl(u.split("?", 1)[1]))
+        seen.append(q)
+        if q.get("returnCountOnly"):
+            return Resp(json.dumps({"count": len(feats)}).encode())
+        if q["resultOffset"] == "10" and fail[0]:           # one dropped connection: retried
+            fail[0] = False
+            raise ConnectionResetError("reset")
+        o, n = int(q["resultOffset"]), int(q["resultRecordCount"])
+        return Resp(json.dumps({"type": "FeatureCollection", "features": feats[o:o + n]}).encode())
+    monkeypatch.setattr(regions.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    out = regions._fetch_wcmc036(page_size=10)
+    assert len(out) == 28
+    pages = [q for q in seen if "resultOffset" in q]
+    assert pages[0]["maxAllowableOffset"] == "0.01" and pages[0]["geometryPrecision"] == "5"
+    text = capsys.readouterr().out
+    assert "28/28 polygons" in text and "retrying" in text and "28 polygons downloaded" in text
+    regions._fetch_wcmc036(page_size=10, simplify=None, verbose=False)
+    assert "maxAllowableOffset" not in seen[-1]

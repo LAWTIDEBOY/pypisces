@@ -844,7 +844,9 @@ pp.plot_map(arctic.where(clim.isel(depth=0)), polar="north")
 MEOW and PPOW are one UNEP-WCMC shapefile in `data/masks/meow_ppow/` (232 MEOW +
 37 PPOW features). Any shapefile already in that folder is used, whatever its
 name (copy it there by hand if the server is unreachable); nothing is downloaded
-when it is there. The reader
+when it is there. The download shows a progress line; polygons are simplified
+on the server to 0.01° (~1 km) to keep it small (`pp.download_meow_ppow(simplify=None)`
+for full resolution). The reader
 accepts the UNEP-WCMC and the original WWF/TNC attribute names (`PROVINC` or
 `PROVINCE`, with or without `TYPE`, any CRS) and needs no geopandas; `realm=`,
 `province=`, `kind=` and `select=` filter the polygons. MEOW polygons extend about

@@ -467,23 +467,77 @@ def _feature_types(shp):
         return collections.Counter(str(rec[k]).strip().upper() for rec in r.iterRecords())
 
 
-def _fetch_wcmc036(url=MEOW_PPOW_URL, page_size=50, timeout=120):
+def _fetch_wcmc036(url=MEOW_PPOW_URL, page_size=20, timeout=300, simplify=0.01, precision=5, retries=3,
+                   verbose=True):
     """All features (GeoJSON dicts, WGS84) of the UNEP-WCMC WCMC036 layer,
-    through its ArcGIS REST API (paginated)."""
+    through its ArcGIS REST API, page by page, with a progress line
+    (polygons, MB, elapsed time).
+
+    ``simplify``: tolerance (degrees) of the server-side generalisation
+    (``maxAllowableOffset``); 0.01° (~1 km) is far below an ORCA cell and
+    makes the download many times smaller; None for full resolution.
+    ``precision``: decimals kept in the coordinates (5 ≈ 1 m)."""
     import ssl
+    import sys
+    import time
     from . import observations as _obs
     ctx = None if _obs.CHECK_CERTIFICATE else ssl._create_unverified_context()
+
+    def get(params, label=""):
+        q = urllib.parse.urlencode({"where": "1=1", "f": "geojson" if "returnCountOnly" not in params else "json",
+                                    **params})
+        for attempt in range(retries):
+            try:
+                with urllib.request.urlopen(f"{url}/query?{q}", timeout=timeout, context=ctx) as r:
+                    buf = bytearray()
+                    while True:
+                        block = r.read(1 << 18)
+                        if not block:
+                            break
+                        buf += block
+                        if label:
+                            show(label, len(buf))
+                    return json.loads(bytes(buf))
+            except Exception as err:
+                if attempt == retries - 1:
+                    raise
+                if verbose:
+                    print(f"\n  retrying ({type(err).__name__}: {err})", flush=True)
+                time.sleep(2 * (attempt + 1))
+
+    t0, done_bytes, done = time.time(), [0], [0]
+    total = None
+
+    def show(label, page_bytes):
+        if verbose:
+            mb = (done_bytes[0] + page_bytes) / 1e6
+            frac = done[0] / total if total else 0
+            bar = "#" * int(30 * frac) + "-" * (30 - int(30 * frac))
+            sys.stdout.write(f"\r  MEOW/PPOW [{bar}] {done[0]}/{total or '?'} polygons, {mb:.1f} MB, "
+                             f"{time.time() - t0:.0f} s {label}   ")
+            sys.stdout.flush()
+
+    try:
+        total = int(get({"returnCountOnly": "true"})["count"])
+    except Exception:
+        total = None
+    geo = {"outFields": "*", "outSR": 4326, "orderByFields": "objectid", "geometryPrecision": precision}
+    if simplify:
+        geo["maxAllowableOffset"] = simplify
     feats, offset = [], 0
     while True:
-        q = urllib.parse.urlencode({"where": "1=1", "outFields": "*", "outSR": 4326, "f": "geojson",
-                                    "resultOffset": offset, "resultRecordCount": page_size,
-                                    "orderByFields": "objectid"})
-        with urllib.request.urlopen(f"{url}/query?{q}", timeout=timeout, context=ctx) as r:
-            batch = json.load(r).get("features", [])
+        batch = get({**geo, "resultOffset": offset, "resultRecordCount": page_size},
+                    label=f"(page {offset // page_size + 1})")
+        batch = batch.get("features", [])
         feats += batch
-        if len(batch) < page_size:
+        done[0] = len(feats)
+        done_bytes[0] += len(json.dumps(batch)) if batch else 0
+        show("", 0)
+        if len(batch) < page_size or (total and len(feats) >= total):
             break
         offset += page_size
+    if verbose:
+        print(f"\n  {len(feats)} polygons downloaded in {time.time() - t0:.0f} s", flush=True)
     return feats
 
 
@@ -573,13 +627,16 @@ def find_meow_ppow(verbose=True):
     return None
 
 
-def download_meow_ppow(url=MEOW_PPOW_URL, page_size=50, timeout=120, verbose=True):
+def download_meow_ppow(url=MEOW_PPOW_URL, page_size=20, timeout=300, verbose=True, simplify=0.01):
     """MEOW + PPOW shapefile (UNEP-WCMC WCMC036, 269 features: 232 MEOW
     coastal ecoregions and 37 PPOW pelagic provinces, attribute TYPE) in
     ``<data>/masks/meow_ppow/``. The data folder is checked first
     (:func:`find_meow_ppow`); the layer is downloaded only if no shapefile is
-    there. Returns the ``.shp`` path. Check the UNEP-WCMC General Data License
-    before redistributing."""
+    there, with a progress line. ``simplify`` (degrees, default 0.01 ≈ 1 km,
+    far below an ORCA cell) generalises the polygons on the server, which
+    makes the download many times smaller; None for full resolution. Returns
+    the ``.shp`` path. Check the UNEP-WCMC General Data License before
+    redistributing."""
     from .paths import mask_path
     from .observations import DownloadError
     found = find_meow_ppow(verbose=verbose)
@@ -587,9 +644,10 @@ def download_meow_ppow(url=MEOW_PPOW_URL, page_size=50, timeout=120, verbose=Tru
         return found
     folder = os.path.dirname(mask_path("meow_ppow"))
     if verbose:
-        print(f"downloading UNEP-WCMC MEOW/PPOW (WCMC036) -> {folder}")
+        print(f"downloading UNEP-WCMC MEOW/PPOW (WCMC036, 269 polygons) -> {folder}"
+              + (f" (simplified to {simplify}°)" if simplify else " (full resolution)"), flush=True)
     try:
-        feats = _fetch_wcmc036(url, page_size, timeout)
+        feats = _fetch_wcmc036(url, page_size, timeout, simplify=simplify, verbose=verbose)
     except Exception as err:
         from .paths import masks_dir
         meow_only = _shapefile_in(masks_dir("meow", create=False))
@@ -599,7 +657,10 @@ def download_meow_ppow(url=MEOW_PPOW_URL, page_size=50, timeout=120, verbose=Tru
             return meow_only
         raise DownloadError(f"UNEP-WCMC server unreachable ({err}). Copy the MEOW/PPOW shapefile "
                             f"(.shp, .shx, .dbf, .prj) into {folder}") from err
-    return write_shapefile(mask_path("meow_ppow"), feats)
+    out = write_shapefile(mask_path("meow_ppow"), feats)
+    if verbose:
+        print(f"  saved {out}", flush=True)
+    return out
 
 
 def mask_status():
