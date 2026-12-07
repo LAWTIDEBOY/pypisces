@@ -1765,3 +1765,16 @@ def test_polygons_any_longitude_convention():
         minx, miny, maxx, maxy = geom.bounds
         want = (lat > miny) & (lat < maxy) & (((lon - minx) % 360 < (maxx - minx)) | (maxx - minx >= 360))
         assert (got == want).all(), name
+
+
+def test_taylor_with_dask_inputs():
+    import matplotlib
+    matplotlib.use("Agg")
+    rng = np.random.default_rng(1)
+    ref = xr.DataArray(rng.normal(size=(5, 20, 30)), dims=("depth", "lat", "lon"),
+                       coords={"depth": np.arange(5.0), "lat": np.linspace(-60, 60, 20), "lon": np.linspace(0, 350, 30)})
+    mod = (ref + 0.3 * rng.normal(size=ref.shape)).chunk({"depth": 1})
+    st = pp.taylor_stats(mod, ref.chunk({"depth": 2}), weights="area")
+    assert not any(isinstance(st[v].data, type(mod.data)) for v in st)   # computed, not lazy
+    assert st.to_pandas()["corr"] > 0.9                                   # 0-d to_pandas uses .item()
+    fig, dia, stats = pp.taylor_diagram({"A": mod, "B": mod * 1.2}, ref.chunk({"depth": 1}))

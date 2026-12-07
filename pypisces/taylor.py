@@ -75,7 +75,7 @@ def taylor_stats(model, ref, weights="area", grid=None, dims=None, region=None):
         "rmse": np.sqrt((w * (m - r).where(valid, 0) ** 2).sum(dims) / sw),
         "bias": mm - rm, "std_n": std / std_ref, "crmse_n": crmse / std_ref,
         "n": valid.sum(dims),
-    })
+    }).compute()            # a few numbers: computed together (one pass over dask data), safe for .item()/to_pandas
 
 
 # ------------------------------------------------------------------ diagram
