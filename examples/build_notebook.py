@@ -29,10 +29,10 @@ md(r"""
 | 7 | Zonal / meridional means | `zonal_stat`, `meridional_stat`, `plot_zonal_mean`, `plot_meridional_mean` |
 | 8 | Statistics other than the mean | `stat=` everywhere: `horizontal_stat`, `volume_stat`, `vertical_stat`, `time_stat`, `climatology` |
 | 9 | Regridding and WOA comparison | `RegularRegridder`, `regrid_like`, `interp_depth`, `open_woa`, `to_model_units`, `to_obs_units`, `seawater_density`, `compare`, `plot_comparison` |
-| 10 | Regional masks | `reccap2_masks`, `reccap2_subregions`, `meow_masks`, `ppow_masks`, `RegionMask` |
+| 10 | Regional masks: RECCAP2, MEOW/PPOW, MEOW Arctic realm, WWF Arctic ecoregions with central basins | `reccap2_masks`, `reccap2_subregions`, `meow_masks`, `ppow_masks`, `meow_masks(realm="Arctic")`, `wwf_arctic_masks`, `RegionMask`, `RegionMask.merge` |
 | 11 | TEOS-10 Θ–S_A diagrams | `to_teos10`, `sigma`, `freezing_temperature`, `plot_ts` |
 | 12 | Taylor diagrams | `taylor_stats`, `taylor_diagram`, `TaylorDiagram` |
-| 13 | Polar maps, MEOW Arctic realm, WWF Arctic ecoregions with central basins | `plot_map(polar="north")`, `meow_masks(realm="Arctic")`, `wwf_arctic_masks`, `RegionMask.merge` |
+| 13 | Polar maps | `plot_map(polar="north")` |
 | 14 | Multi-model benchmark heat map | `benchmark`, `plot_benchmark`, `benchmark_table`, `rank_models` |
 | 14c | SOCAT fCO2, CO2 fluxes, GLODAP bottles and mapped climatology | `open_socat`, `co2_flux`, `fco2_from_pco2`, `open_glodap`, `glodap_to_grid`, `sample_model_at`, `glodap_mapped_in_model_units` |
 | 14d | Sea-ice area and extent vs NSIDC | `sea_ice_area_extent`, `load_nsidc`, `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
@@ -499,6 +499,80 @@ print(tropics, tropics.mean(clim.isel(depth=0), grid).values)
 """)
 
 md(r"""
+### 10.3 MEOW Arctic realm
+
+`pp.meow_masks(grid, realm="Arctic")` keeps the 19 ecoregions of the MEOW Arctic realm (Spalding et al. 2007),
+from the MEOW/PPOW shapefile in `data/masks/meow_ppow/`, here drawn on polar maps (`polar="north"`, section 13).
+MEOW polygons extend about 200 nautical miles offshore: the central Arctic basin belongs to no ecoregion (light blue).
+""")
+code(r"""
+src = mask_files["meow_ppow"]
+if src is None:
+    print("No MEOW/PPOW shapefile: run pp.download_masks() with network access, or copy it into data/masks/meow_ppow/.")
+else:
+    arctic = pp.meow_masks(grid, level="ecoregion", realm="Arctic", path=src)
+    print(arctic)
+    fig, ax, _ = arctic.plot(polar="north", lat_limit=45, figsize=(12, 9),
+                             title="MEOW Arctic realm on the ORCA grid (19 ecoregions)")
+""")
+code(r"""
+if src is not None:
+    # any statistic per Arctic ecoregion; maps of masked data on the polar projection
+    st = arctic.stat(clim, grid, ["mean", "std"], regions=["Barents", "Kara Sea", "Laptev", "Chukchi", "Baffin"])
+    fig, axes = plt.subplots(1, 2, figsize=(17, 6.5))
+    pp.plot_profile([st["mean"].sel(region=r) for r in st.region.values], labels=list(st.region.values),
+                    envelopes=[(st["mean"].sel(region=r) - st["std"].sel(region=r),
+                                st["mean"].sel(region=r) + st["std"].sel(region=r)) for r in st.region.values],
+                    ax=axes[0], depth_max=500, title="NO3 per Arctic ecoregion (mean ± std)")
+    pp.plot_map(arctic.where(clim.isel(depth=0)), ax=axes[1], polar="north", lat_limit=55,
+                title="Surface NO3 inside the MEOW Arctic realm")
+    print(arctic.area(grid).to_series().sort_values(ascending=False).round(-3).head())   # km2
+""")
+
+md(r"""
+### 10.4 WWF Arctic marine ecoregions, central basins included
+
+A second WWF regionalisation covers the **whole** Arctic Ocean: 27 regions, i.e. the shelf ecoregions plus the
+deep basins and gateways absent from MEOW ("Arctic Ocean -- Atlantic Basin", "Arctic Ocean -- Pacific Basin",
+"Fram Strait", "Norwegian Sea", "Labrador Sea Basin", "Western Bering Sea"...). The GeoJSON is in projected
+metres and declares `EPSG::9001` (the metre unit, which pyproj would read as a geocentric frame), so
+`wwf_arctic_masks` ignores that tag and uses `pp.WWF_ARCTIC_CRS`: a north-polar Lambert azimuthal equal-area
+projection centred on 90°W, identified by fitting the polygons to the real land/sea mask. The point-in-polygon
+test is done in that projected plane, so the polygon containing the North Pole and the one crossing the dateline
+are handled exactly. Model ocean cells next to land that fall outside every polygon (coarse coastline) join the
+nearest region (`fill_coast="coast"`).
+""")
+code(r"""
+if os.path.exists(mask_files["wwf_arctic"]):
+    wwf = pp.wwf_arctic_masks(mask_files["wwf_arctic"], grid)
+    print(wwf)
+    fig, ax, _ = wwf.plot(polar="north", lat_limit=48, figsize=(13, 9.5),
+                          title="WWF Arctic marine ecoregions on the ORCA grid (27 regions)")
+else:
+    wwf = None
+    print("Copy WWF_Arctic.geojson to", mask_files["wwf_arctic"], "to run this subsection.")
+""")
+code(r"""
+if wwf is not None:
+    # group the two deep basins into one region, then any statistic per region
+    wwf_g = wwf.merge({"Central Arctic Ocean": ["Arctic Ocean -- Atlantic Basin", "Arctic Ocean -- Pacific Basin"]})
+    regs = ["Central Arctic Ocean", "Fram Strait", "Norwegian Sea", "North and East Barents Sea", "Chukchi Sea"]
+    st = wwf_g.stat(clim, grid, ["median", "q10", "q90"], regions=regs)
+    fig, axes = plt.subplots(1, 2, figsize=(17, 6.5))
+    pp.plot_profile([st["median"].sel(region=r) for r in regs], labels=regs, ax=axes[0], depth_max=1500,
+                    envelopes=[(st["q10"].sel(region=r), st["q90"].sel(region=r)) for r in regs],
+                    title="NO3 per WWF Arctic region (median, q10–q90)")
+    wwf_g.plot(ax=axes[1], polar="north", lat_limit=55, labels=False, title="Regions after merging the central basins")
+    # MEOW (shelves only) vs WWF Arctic (whole basin): ocean area north of 66°N covered by each
+    arc_cells = (grid.lat > 66) & grid.mask2d
+    a_tot = float(grid.area.where(arc_cells).sum())
+    print("share of the ocean north of 66°N covered: WWF Arctic %.0f%%" %
+          (100 * float(grid.area.where(arc_cells & wwf.mask()).sum()) / a_tot), end="")
+    if src is not None:
+        print(", MEOW Arctic realm %.0f%%" % (100 * float(grid.area.where(arc_cells & arctic.mask()).sum()) / a_tot))
+""")
+
+md(r"""
 ## 11. TEOS-10 Θ–S_A diagrams
 
 Following [TEOS-10](https://www.teos-10.org): **Absolute Salinity S_A** (g/kg), **Conservative Temperature Θ** (°C),
@@ -577,88 +651,17 @@ dia.legend();
 """)
 
 md(r"""
-## 13. Polar maps and Arctic regions
-
-### 13.1 Polar maps and the Arctic realm of the Marine Ecoregions of the World (MEOW)
+## 13. Polar maps
 
 `plot_map(..., polar="north")` (or `"south"`) draws a polar stereographic map poleward of `lat_limit`, with a
 round boundary. The ORCA cells are drawn in projected coordinates, which are continuous across the pole and the
-north fold of the tripolar grid. `pp.meow_masks(grid, realm="Arctic")` keeps the 19 ecoregions of the MEOW
-Arctic realm (Spalding et al. 2007), read from the MEOW/PPOW shapefile in `data/masks/meow_ppow/`.
-MEOW polygons extend about 200 nautical miles offshore: the central Arctic basin belongs to no ecoregion (light blue).
+north fold of the tripolar grid. The Arctic ecoregion maps are in section 10.3–10.4.
 """)
 code(r"""
 fig, axes = plt.subplots(1, 2, figsize=(16, 7))
 pp.plot_map(clim.isel(depth=0), ax=axes[0], polar="north", lat_limit=50, title="Surface NO3, north of 50°N")
 pp.plot_map(grid.bathymetry, ax=axes[1], polar="south", lat_limit=-50, cmap="Blues", title="Bathymetry, south of 50°S");
 """)
-code(r"""
-src = mask_files["meow_ppow"]
-if src is None:
-    print("No MEOW/PPOW shapefile: run pp.download_masks() with network access, or copy it into data/masks/meow_ppow/.")
-else:
-    arctic = pp.meow_masks(grid, level="ecoregion", realm="Arctic", path=src)
-    print(arctic)
-    fig, ax, _ = arctic.plot(polar="north", lat_limit=45, figsize=(12, 9),
-                             title="MEOW Arctic realm on the ORCA grid (19 ecoregions)")
-""")
-code(r"""
-if src is not None:
-    # any statistic per Arctic ecoregion; maps of masked data on the polar projection
-    st = arctic.stat(clim, grid, ["mean", "std"], regions=["Barents", "Kara Sea", "Laptev", "Chukchi", "Baffin"])
-    fig, axes = plt.subplots(1, 2, figsize=(17, 6.5))
-    pp.plot_profile([st["mean"].sel(region=r) for r in st.region.values], labels=list(st.region.values),
-                    envelopes=[(st["mean"].sel(region=r) - st["std"].sel(region=r),
-                                st["mean"].sel(region=r) + st["std"].sel(region=r)) for r in st.region.values],
-                    ax=axes[0], depth_max=500, title="NO3 per Arctic ecoregion (mean ± std)")
-    pp.plot_map(arctic.where(clim.isel(depth=0)), ax=axes[1], polar="north", lat_limit=55,
-                title="Surface NO3 inside the MEOW Arctic realm")
-    print(arctic.area(grid).to_series().sort_values(ascending=False).round(-3).head())   # km2
-""")
-
-md(r"""
-### 13.2 WWF Arctic marine ecoregions, central basins included
-
-A second WWF regionalisation covers the **whole** Arctic Ocean: 27 regions, i.e. the shelf ecoregions plus the
-deep basins and gateways absent from MEOW ("Arctic Ocean -- Atlantic Basin", "Arctic Ocean -- Pacific Basin",
-"Fram Strait", "Norwegian Sea", "Labrador Sea Basin", "Western Bering Sea"...). The GeoJSON is in projected
-metres and declares `EPSG::9001` (the metre unit, which pyproj would read as a geocentric frame), so
-`wwf_arctic_masks` ignores that tag and uses `pp.WWF_ARCTIC_CRS`: a north-polar Lambert azimuthal equal-area
-projection centred on 90°W, identified by fitting the polygons to the real land/sea mask. The point-in-polygon
-test is done in that projected plane, so the polygon containing the North Pole and the one crossing the dateline
-are handled exactly. Model ocean cells next to land that fall outside every polygon (coarse coastline) join the
-nearest region (`fill_coast="coast"`).
-""")
-code(r"""
-if os.path.exists(mask_files["wwf_arctic"]):
-    wwf = pp.wwf_arctic_masks(mask_files["wwf_arctic"], grid)
-    print(wwf)
-    fig, ax, _ = wwf.plot(polar="north", lat_limit=48, figsize=(13, 9.5),
-                          title="WWF Arctic marine ecoregions on the ORCA grid (27 regions)")
-else:
-    wwf = None
-    print("Copy WWF_Arctic.geojson to", mask_files["wwf_arctic"], "to run this subsection.")
-""")
-code(r"""
-if wwf is not None:
-    # group the two deep basins into one region, then any statistic per region
-    wwf_g = wwf.merge({"Central Arctic Ocean": ["Arctic Ocean -- Atlantic Basin", "Arctic Ocean -- Pacific Basin"]})
-    regs = ["Central Arctic Ocean", "Fram Strait", "Norwegian Sea", "North and East Barents Sea", "Chukchi Sea"]
-    st = wwf_g.stat(clim, grid, ["median", "q10", "q90"], regions=regs)
-    fig, axes = plt.subplots(1, 2, figsize=(17, 6.5))
-    pp.plot_profile([st["median"].sel(region=r) for r in regs], labels=regs, ax=axes[0], depth_max=1500,
-                    envelopes=[(st["q10"].sel(region=r), st["q90"].sel(region=r)) for r in regs],
-                    title="NO3 per WWF Arctic region (median, q10–q90)")
-    wwf_g.plot(ax=axes[1], polar="north", lat_limit=55, labels=False, title="Regions after merging the central basins")
-    # MEOW (shelves only) vs WWF Arctic (whole basin): ocean area north of 66°N covered by each
-    arc_cells = (grid.lat > 66) & grid.mask2d
-    a_tot = float(grid.area.where(arc_cells).sum())
-    print("share of the ocean north of 66°N covered: WWF Arctic %.0f%%" %
-          (100 * float(grid.area.where(arc_cells & wwf.mask()).sum()) / a_tot), end="")
-    if src is not None:
-        print(", MEOW Arctic realm %.0f%%" % (100 * float(grid.area.where(arc_cells & arctic.mask()).sum()) / a_tot))
-""")
-
 md(r"""
 ## 14. Multi-model benchmark heat map
 
