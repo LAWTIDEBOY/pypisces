@@ -341,14 +341,33 @@ def plot_section(sec, x="distance", **kwargs):
     return plot_depth_section(sec, x=x, **kwargs)
 
 
-def plot_zonal_mean(zm, **kwargs):
-    """Latitude-depth diagram of a zonal mean (from ``zonal_mean``)."""
-    return plot_depth_section(zm, x="lat", **kwargs)
+def _crop_to_data(da, x, margin=0.03):
+    """Coordinate ``x`` restricted to the span of the columns holding data
+    (e.g. a meridional mean over a region has values only at its longitudes)."""
+    has = da.notnull()
+    for d in [d for d in has.dims if d != x]:
+        has = has.any(d)
+    xs = da[x].values[np.asarray(has)]
+    if xs.size == 0:
+        return da
+    lo, hi = float(np.min(xs)), float(np.max(xs))
+    pad = margin * (hi - lo) if hi > lo else 1.0
+    return da.where((da[x] >= lo - pad) & (da[x] <= hi + pad), drop=True)
 
 
-def plot_meridional_mean(mm, **kwargs):
-    """Longitude-depth diagram of a meridional mean (from ``meridional_mean``)."""
-    return plot_depth_section(mm, x="lon", **kwargs)
+def plot_zonal_mean(zm, crop=True, **kwargs):
+    """Latitude-depth diagram of a zonal mean (from ``zonal_mean``). With
+    ``crop`` (default), the latitude axis covers only the latitudes with
+    data (e.g. a mean over a region)."""
+    return plot_depth_section(_crop_to_data(zm, "lat") if crop else zm, x="lat", **kwargs)
+
+
+def plot_meridional_mean(mm, crop=True, **kwargs):
+    """Longitude-depth diagram of a meridional mean (from ``meridional_mean``).
+    With ``crop`` (default), the longitude axis covers only the longitudes
+    with data, e.g. 120-290°E for a mean over the equatorial Pacific
+    (``crop=False`` shows the whole ``lon0`` .. ``lon0`` + 360 axis)."""
+    return plot_depth_section(_crop_to_data(mm, "lon") if crop else mm, x="lon", **kwargs)
 
 
 def plot_hovmoller(da, y="depth", **kwargs):

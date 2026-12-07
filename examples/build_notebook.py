@@ -300,6 +300,7 @@ pp.plot_zonal_mean(pp.zonal_mean(clim, grid, dlat=2), ax=axes[0], contours=[5, 1
                    title="Global zonal mean NO3")
 pp.plot_meridional_mean(pp.meridional_mean(clim, grid, dlon=2, region=eqpac, lon0=0), ax=axes[1],
                         depth_max=1500, title="Mean over 10°S–10°N in the Pacific (lon × depth)");
+# the meridional mean only has values at the longitudes of the region (here 120–290°E): the axis is cropped to them
 """)
 
 md(r"""

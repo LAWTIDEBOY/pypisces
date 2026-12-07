@@ -1796,3 +1796,20 @@ def test_region_where_keeps_data_coords(grid):
     out = wwf.where(da)
     assert "lon" in out.coords and out.lon.dtype == np.float32 and int(out.notnull().sum()) > 0
     assert "lon" in grid.wet(da).coords
+
+
+def test_meridional_plot_cropped_to_region(grid, ds):
+    import matplotlib
+    matplotlib.use("Agg")
+    clim = ds.NO3.mean("time")
+    eqpac = grid.region_mask(lon_min=120, lon_max=-70, lat_min=-10, lat_max=10)
+    mm = pp.meridional_mean(clim, grid, dlon=2, region=eqpac, lon0=0)
+    has = mm.notnull().any("depth")
+    xs = mm.lon.values[has.values]
+    _, ax, _ = pp.plot_meridional_mean(mm)
+    lo, hi = ax.get_xlim()
+    pad = 0.03 * (xs.max() - xs.min()) + 2                       # margin + half a bin
+    assert xs.min() - pad <= lo <= xs.min() and xs.max() <= hi <= xs.max() + pad
+    assert xs.min() >= 118 and xs.max() <= 292                    # inside the 120-290E region
+    _, ax, _ = pp.plot_meridional_mean(mm, crop=False)
+    assert ax.get_xlim()[1] - ax.get_xlim()[0] > 300
