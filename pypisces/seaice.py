@@ -222,6 +222,22 @@ def _trend_per_decade(s):
     return float(np.polyfit(t.values[ok], s.values[ok], 1)[0])
 
 
+def _monthly_key(da, label):
+    """``da`` with one value per month, indexed by year * 100 + month
+    (monthly means of sub-monthly or duplicated time steps)."""
+    key = (da.time.dt.year * 100 + da.time.dt.month).values
+    out = da.assign_coords(time=key)
+    n_dup = key.size - np.unique(key).size
+    if n_dup:
+        times = np.asarray(da.time.values)
+        exact = times.size - np.unique(times).size
+        why = (f"{exact} repeated time stamps (overlapping files?) and " if exact else "") + \
+            "several values per month averaged to monthly means"
+        print(f"compare_sea_ice: {label}: {key.size} time steps -> {np.unique(key).size} months ({why})")
+        out = out.groupby("time").mean()
+    return out
+
+
 def compare_sea_ice(model, obs, variable="extent", period=None):
     """Model vs observed monthly sea-ice ``variable`` ("extent" or "area"),
     per hemisphere, over the common period (or ``period=("1990", "2014")``).
@@ -236,9 +252,9 @@ def compare_sea_ice(model, obs, variable="extent", period=None):
     o = obs[variable]
     if period is not None:
         m, o = m.sel(time=slice(*period)), o.sel(time=slice(*period))
-    # compare month by month (time stamps may differ within the month)
-    mk = m.assign_coords(time=m.time.dt.year * 100 + m.time.dt.month)
-    ok_ = o.assign_coords(time=o.time.dt.year * 100 + o.time.dt.month)
+    # compare month by month (time stamps may differ within the month); several values in a month
+    # (5-day or daily output, overlapping files) are averaged into one monthly value
+    mk, ok_ = _monthly_key(m, "model"), _monthly_key(o, "observations")
     mk, ok_ = xr.align(mk, ok_, join="inner")
     if mk.sizes["time"] == 0:
         raise ValueError("model and observations have no common months")

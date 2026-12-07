@@ -1813,3 +1813,19 @@ def test_meridional_plot_cropped_to_region(grid, ds):
     assert xs.min() >= 118 and xs.max() <= 292                    # inside the 120-290E region
     _, ax, _ = pp.plot_meridional_mean(mm, crop=False)
     assert ax.get_xlim()[1] - ax.get_xlim()[0] > 300
+
+
+def test_compare_sea_ice_submonthly_and_duplicates(capsys):
+    t = pd.date_range("2000-01-03", "2003-12-28", freq="5D")
+    cyc = np.sin(2 * np.pi * t.dayofyear.values / 365)
+    si = xr.Dataset({"extent": (("hemisphere", "time"), np.vstack([10 + cyc, 12 - cyc]))},
+                    coords={"time": t, "hemisphere": ["north", "south"]})
+    tm = pd.date_range("1990-01-01", "2010-12-01", freq="MS") + pd.Timedelta(days=14)
+    oc = np.sin(2 * np.pi * tm.month.values / 12)
+    obs = xr.Dataset({"extent": (("hemisphere", "time"), np.vstack([10 + oc, 12 - oc]))},
+                     coords={"time": tm, "hemisphere": ["north", "south"]})
+    c = pp.compare_sea_ice(si, obs, "extent")                          # 5-day model output
+    assert int(c["n_months"].sel(hemisphere="north")) == 48 and "months" in capsys.readouterr().out
+    dup = xr.concat([si.isel(time=slice(0, 150)), si.isel(time=slice(100, None))], "time")   # overlapping files
+    c2 = pp.compare_sea_ice(dup, obs, "extent")
+    assert int(c2["n_months"].sel(hemisphere="north")) == 48 and "repeated" in capsys.readouterr().out
