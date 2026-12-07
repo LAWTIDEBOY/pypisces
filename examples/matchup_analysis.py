@@ -115,8 +115,8 @@ def main(argv=None):
         if a.to_obs_units:
             if a.gridT and grid is not None:
                 T = pp.open_nemo(a.gridT, grid=grid)
-                m = pp.to_obs_units(m, temp=T[[v for v in ("votemper", "thetao", "toce") if v in T][0]],
-                                    sal=T[[v for v in ("vosaline", "so", "soce") if v in T][0]])
+                tname, sname = pp.find_model_ts(T)
+                m = pp.to_obs_units(m, temp=T[tname], sal=T[sname])
             else:
                 m = pp.to_obs_units(m)
         if a.to_model_units:                     # observations -> model units, density of each sample

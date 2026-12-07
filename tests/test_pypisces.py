@@ -1732,3 +1732,18 @@ def test_wcmc036_paged_download_progress(tmp_path, monkeypatch, capsys):
     assert "28/28 polygons" in text and "retrying" in text and "28 polygons downloaded" in text
     regions._fetch_wcmc036(page_size=10, simplify=None, verbose=False)
     assert "maxAllowableOffset" not in seen[-1]
+
+
+def test_find_model_ts_names():
+    d = ("time", "depth", "y", "x")
+    z = np.zeros((1, 2, 2, 2))
+    for t, s in (("votemper", "vosaline"), ("thetao", "so"), ("toce", "soce")):
+        ds = xr.Dataset({t: (d, z), s: (d, z), "tos": (d[:1] + d[2:], z[:, 0]), "sos": (d[:1] + d[2:], z[:, 0])})
+        assert pp.find_model_ts(ds) == (t, s)
+    ds = xr.Dataset({"tos": (("y", "x"), z[0, 0]), "sos": (("y", "x"), z[0, 0])})
+    assert pp.find_model_ts(ds) == ("tos", "sos")                       # surface only
+    ds = xr.Dataset({"my_t": (d, z, {"standard_name": "sea_water_conservative_temperature"}),
+                     "my_s": (d, z, {"standard_name": "sea_water_absolute_salinity"})})
+    assert pp.find_model_ts(ds) == ("my_t", "my_s")                     # by standard_name
+    with pytest.raises(KeyError, match="salinity"):
+        pp.find_model_ts(xr.Dataset({"thetao": (d, z)}))

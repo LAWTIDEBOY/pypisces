@@ -80,8 +80,7 @@ def main(argv=None):
     if a.period:
         ds = ds.sel(time=slice(str(a.period[0]), str(a.period[1])))
     if a.from_ts:
-        tname = next(v for v in ("votemper", "thetao", "toce", "so_pot") if v in ds)
-        sname = next(v for v in ("vosaline", "so", "soce") if v in ds)
+        tname, sname = pp.find_model_ts(ds)
         print(f"model MLD computed from {tname}/{sname}: sigma0 + {a.threshold} kg/m3 from {a.ref_depth:g} m")
         mld = pp.mixed_layer_depth(ds[tname], ds[sname], threshold=a.threshold, ref_depth=a.ref_depth,
                                    bottom=grid.bathymetry)

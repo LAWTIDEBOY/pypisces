@@ -32,6 +32,8 @@ in doubt.
 """
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import xarray as xr
 
@@ -296,3 +298,34 @@ def plot_ts(data, labels=None, weights=None, kind="scatter", color_by=None, ax=N
     ax.set_title(title or r"$\Theta$–$S_A$ diagram (TEOS-10)")
     ax.grid(alpha=0.2)
     return fig, ax
+
+
+#: usual names of the model 3-D temperature and salinity (NEMO 3.6 / 4.x, CMIP)
+MODEL_TEMP_NAMES = ("votemper", "thetao", "toce", "thetao_con", "bigthetao", "potemp", "temp", "votemper_inst")
+MODEL_SAL_NAMES = ("vosaline", "so", "soce", "so_abs", "absso", "salinity", "salt", "vosaline_inst")
+
+
+def find_model_ts(ds, three_d=True):
+    """Names ``(temperature, salinity)`` of the model T/S in a grid_T Dataset,
+    whatever the output convention: ``votemper``/``vosaline`` (NEMO 3.6),
+    ``thetao``/``so`` (CMIP, NEMO 4), ``toce``/``soce``, ... ; otherwise the
+    first variables whose CF ``standard_name`` is a sea-water temperature or
+    salinity. With ``three_d`` (default), variables with a depth dimension
+    come first (``tos``/``sos`` surface fields are taken only if nothing else
+    exists).
+
+    >>> tname, sname = pp.find_model_ts(T)
+    >>> pp.to_obs_units(ds.NO3, temp=T[tname], sal=T[sname])"""
+    def pick(names, pattern):
+        cands = [n for n in names if n in ds.data_vars]
+        cands += [v for v in ds.data_vars if v not in cands and
+                  re.fullmatch(pattern, str(ds[v].attrs.get("standard_name", "")))]
+        if three_d:
+            cands.sort(key=lambda v: "depth" not in ds[v].dims)          # stable: keeps the name order
+        return cands[0] if cands else None
+    t = pick(MODEL_TEMP_NAMES + ("tos", "sst", "sosstsst"), r"sea_water_(potential_|conservative_)?temperature")
+    s = pick(MODEL_SAL_NAMES + ("sos", "sss", "sosaline"), r"sea_water_(practical_|absolute_)?salinity")
+    if t is None or s is None:
+        raise KeyError(f"no {'temperature' if t is None else 'salinity'} found among {list(ds.data_vars)}; "
+                       "give the names yourself, e.g. T['my_temp']")
+    return t, s

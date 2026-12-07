@@ -477,8 +477,8 @@ pp.glodap_mapped_in_model_units(density_kind="potential", errors=True)    # opti
   (`temp_kind=` to change it).
 * WOA fields get the same treatment: `pp.woa_in_model_units("n", "00", "01")`
   (cached), or `pp.to_model_units(no3, temp=t_an, sal=s_an)` for any field.
-  In the other direction, `pp.to_obs_units(ds.NO3, temp=ds_T.votemper,
-  sal=ds_T.vosaline)` converts the model with its own density.
+  In the other direction, `pp.to_obs_units(ds.NO3, temp=T[tn], sal=T[sn])`
+  with `tn, sn = pp.find_model_ts(T)` converts the model with its own density.
 
 ### Surface pCO2 and air-sea CO2 fluxes: Chau et al. (2022)
 
@@ -672,7 +672,7 @@ pp.download_observations(mld=True)                         # de Boyer Montégut 
 T = pp.open_nemo("ORCA2_1m_*_grid_T.nc", grid=grid)
 mld = T[pp.find_model_mld(T)]                              # mldr10_3 preferred (0.03 kg/m3 from 10 m)
 # or from T/S with the same criterion as the atlases:
-# mld = pp.mixed_layer_depth(T.votemper, T.vosaline, threshold=0.03, ref_depth=10, bottom=grid.bathymetry)
+# tn, sn = pp.find_model_ts(T); mld = pp.mixed_layer_depth(T[tn], T[sn], threshold=0.03, ref_depth=10, bottom=grid.bathymetry)
 atlases = pp.open_mld_atlases()                            # {"deboyer_v2023": ..., "sallee2021": ...}
 on_atlas, stats = pp.compare_mld(mld, grid, atlases, period=(1991, 2020))
 stats.to_dataframe()                                       # per atlas and season: bias, rmse, corr, corr_log...
@@ -721,7 +721,8 @@ conversions use the GSW toolbox (`gsw`).
 
 ```python
 T  = pp.open_nemo("ORCA2_1m_*_grid_T.nc", grid=grid)
-ts = pp.to_teos10(T.votemper.mean("time"), T.vosaline.mean("time"))   # -> Dataset SA, CT, p
+tn, sn = pp.find_model_ts(T)                                          # votemper/vosaline, thetao/so, toce/soce...
+ts = pp.to_teos10(T[tn].mean("time"), T[sn].mean("time"))             # -> Dataset SA, CT, p
 obs = pp.to_teos10(pp.open_woa("woa23_t00_01", "t"), pp.open_woa("woa23_s00_01", "s"))
 
 pp.plot_ts([ts, obs], labels=["model", "WOA"])                        # σ0 isolines + freezing line
@@ -1020,7 +1021,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup` |
 | `derived.py` | cache of derived datasets in `data/derived`: `cached`, `clear_derived` |
 | `regions.py` | `RegionMask`, RECCAP2 and MEOW/PPOW loaders, per-region diagnostics |
-| `teos10.py` | TEOS-10 conversions (`to_teos10`, `sigma`, `freezing_temperature`) and `plot_ts` |
+| `teos10.py` | TEOS-10 conversions (`to_teos10`, `sigma`, `freezing_temperature`), `find_model_ts`, `plot_ts` |
 | `taylor.py` | `taylor_stats`, `taylor_diagram`, `TaylorDiagram` |
 | `currents.py` | C-grid currents: `uv_to_t`, `rotate_to_geo`, `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
 | `benchmark.py` | `benchmark`, `plot_benchmark`, `benchmark_table`, `relative_error`, `rank_models` |

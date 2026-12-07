@@ -149,8 +149,7 @@ save(fig, "13_stats_profiles.png")
 # ------------------------------------------------- T-S and Taylor diagrams
 if a.gridT and a.woa_t and a.woa_s:
     T = pp.open_nemo(a.gridT, grid=grid)
-    tvar = next(v for v in ("votemper", "thetao", "toce", "tos") if v in T)
-    svar = next(v for v in ("vosaline", "so", "soce", "sos") if v in T)
+    tvar, svar = pp.find_model_ts(T)
     ts_mod = pp.to_teos10(T[tvar].mean("time"), T[svar].mean("time"))        # kinds from standard_name
     woa_t, woa_s = pp.open_woa(a.woa_t, "t"), pp.open_woa(a.woa_s, "s")
     ts_obs = pp.to_teos10(woa_t, woa_s)                                       # in-situ T, practical S

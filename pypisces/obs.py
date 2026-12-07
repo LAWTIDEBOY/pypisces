@@ -148,7 +148,7 @@ def to_obs_units(da, name=None, factor=None, temp=None, sal=None, density=None, 
     To compare in the model units instead, convert the observations with
     :func:`to_model_units`. By default a constant density of 1025 kg/m3 is
     used. With ``temp`` and ``sal`` (on the same grid as ``da``, e.g. the
-    model ``votemper`` and ``vosaline``), the actual seawater density of each
+    model temperature and salinity, names from :func:`pypisces.find_model_ts`), the actual seawater density of each
     cell is used (``density_kind``: "insitu" (default) or "potential");
     ``density`` gives it directly (kg/m3, number or DataArray). ``factor``
     replaces the whole conversion (e.g. to include a Redfield ratio).

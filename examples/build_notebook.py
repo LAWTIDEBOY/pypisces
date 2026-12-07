@@ -217,6 +217,7 @@ masks land (NEMO writes 0 there). Pass `chunks={"time": 12}` for dask-backed laz
 code(r"""
 ds = pp.open_nemo(model_files["ptrc"], grid=grid)
 T  = pp.open_nemo(model_files["gridT"], grid=grid)
+TEMP, SAL = pp.find_model_ts(T)                   # names in your files: votemper/vosaline, thetao/so, toce/soce...
 ds
 """)
 code(r"""
@@ -333,7 +334,8 @@ pp.plot_meridional_mean(pp.meridional_stat(clim, grid, "max", dlon=5, region=eqp
 """)
 code(r"""
 # per water column (maps): integral over a layer, subsurface maximum, depth of ... any stat
-chl = ds["CHL"].mean("time").assign_attrs(ds["CHL"].attrs)
+chl_vars = ["CHL"] if "CHL" in ds else [v for v in ("NCHL", "DCHL", "PCHL") if v in ds]   # total, or sum of groups
+chl = sum(ds[v] for v in chl_vars).mean("time").assign_attrs(ds[chl_vars[0]].attrs, long_name="Chlorophyll")
 fig, axes = plt.subplots(1, 2, figsize=(15, 4.3))
 inv = pp.vertical_stat(ds["NO3"].mean("time"), grid, "integral", zmax=200) * 1e-3     # mmol/m3 * m = mmol/m2 -> mol/m2
 pp.plot_map(inv.assign_attrs(units="mol m-2", long_name="NO3 0–200 m"), ax=axes[0], title="NO3 inventory 0–200 m")
@@ -386,7 +388,7 @@ ratio = (woa / pp.to_model_units(woa_umolkg)).mean(("lat", "lon"))          # vs
 print("actual / constant density:", ratio.sel(depth=[0, 1000, 2000, 4000, 5500], method="nearest").round(4).values)
 print("surface mean: %.2f µmol/kg -> %.2f %s" % (float(woa_umolkg.isel(depth=0).mean()),
                                                  float(woa.isel(depth=0).mean()), woa.attrs["units"]))
-no3_umolkg = pp.to_obs_units(ds["NO3"], temp=T.votemper, sal=T.vosaline)    # the reverse: model -> µmol/kg
+no3_umolkg = pp.to_obs_units(ds["NO3"], temp=T[TEMP], sal=T[SAL])          # the reverse: model -> µmol/kg (model T/S)
 """)
 code(r"""
 fig, axes = plt.subplots(2, 3, figsize=(18, 8.5))
@@ -489,9 +491,7 @@ potential density anomaly σ_p, freezing line Θ_f(S_A, p) — all computed with
 reading the kind from the CF `standard_name` (or set `temp_kind=`, `sal_kind=`; check `nn_eos` in your namelist).
 """)
 code(r"""
-tv = next(v for v in ("votemper", "thetao", "toce") if v in T)
-sv = next(v for v in ("vosaline", "so", "soce") if v in T)
-ts = pp.to_teos10(T[tv].mean("time"), T[sv].mean("time"))
+ts = pp.to_teos10(T[TEMP].mean("time"), T[SAL].mean("time"))
 ts_obs = pp.to_teos10(pp.open_woa(obs_files["woa_t"], "t"), pp.open_woa(obs_files["woa_s"], "s"))   # WOA: in-situ T, practical S
 print(ts.attrs["conversion"]); print(ts_obs.attrs["conversion"])
 s0 = pp.sigma(ts.SA, ts.CT, p_ref=0)
@@ -671,7 +671,7 @@ obs_m["Θ"], obs_m["S_A"] = tso.CT, tso.SA
 def model_on_obs(da, ref):            # monthly climatology, regridded horizontally and vertically, obs mask
     return pp.interp_depth(rg(pp.climatology(da)), ref.depth.values).where(ref.notnull())
 
-tsm = pp.to_teos10(T[tv], T[sv])
+tsm = pp.to_teos10(T[TEMP], T[SAL])
 Am = {"NO3": model_on_obs(ds["NO3"], obs_m["NO3"]),
      "O2":  model_on_obs(ds["O2"], obs_m["O2"]),
      "Θ":   model_on_obs(tsm.CT, obs_m["Θ"]), "S_A": model_on_obs(tsm.SA, obs_m["S_A"])}
@@ -881,7 +881,7 @@ code(r"""
 fig, ax = pp.plot_mld_zonal(on_atl, atl)
 fig, axes = pp.plot_mld_seasonal(on_atl, atl)
 # MLD from the model T/S with the atlas criterion (sigma0 + 0.03 kg/m3 from 10 m)
-mld_ts = pp.mixed_layer_depth(T.votemper.isel(time=slice(0, 12)), T.vosaline.isel(time=slice(0, 12)),
+mld_ts = pp.mixed_layer_depth(T[TEMP].isel(time=slice(0, 12)), T[SAL].isel(time=slice(0, 12)),
                               threshold=0.03, ref_depth=10, bottom=grid.bathymetry)
 print(mld_ts.attrs["long_name"], float(mld_ts.median()))
 """)
