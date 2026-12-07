@@ -189,7 +189,7 @@ pp.plot_profile(hs["mean"], ax=axes[0], envelopes=[(hs["q10"], hs["q90"])], dept
                 title="Eq. Pacific mean, q10-q90")
 zs = pp.zonal_stat(no3_clim, grid, ["std", "max"], dlat=2)
 pp.plot_zonal_mean(zs["std"], ax=axes[1], cmap="magma", title="Zonal std of NO3")
-vmax = pp.vertical_stat(no3_clim, grid, "integral", zmax=200) * 1e-3   # mmol/m3*m = mmol/m2 -> mol/m2
+vmax = pp.vertical_stat(pp.to_mol_m3(no3_clim), grid, "integral", zmax=200)   # mol/m2, any file units
 axes[2].remove()
 axes[2] = fig.add_subplot(1, 4, 3, projection=pp.plotting.ccrs.Robinson())
 pp.plot_map(vmax.assign_attrs(units="mmol kg-1 m"), ax=axes[2], title="0-200 m NO3 integral")
@@ -223,7 +223,7 @@ if reccap:
     fig, ax = pp.plot_timeseries([oo.volume_mean(no3, grid, zmax=100).sel(region=r) for r in oo.regions],
                                  labels=oo.regions, title="0-100 m NO3 per RECCAP2 basin")
     save(fig, "17_reccap2_basin_timeseries.png")
-    inv = oo.stat(ds.O2, grid, "integral", kind="volume") * 1e-3 / 1e15     # mmol/m3*m3 = mmol -> Pmol
+    inv = oo.stat(pp.to_mol_m3(ds.O2), grid, "integral", kind="volume") / 1e15   # mol -> Pmol, any file units
     print("O2 inventory per basin [Pmol], first month:", inv.isel(time=0).round(2).to_series().to_dict())
     print(pp.compare(model_on_woa, woa, region=sub_obs.mask("Pacific/PEQU-E")).sel(depth=[0, 200, 1000])
           .to_dataframe().round(3))

@@ -30,7 +30,7 @@ from .sections import section, zonal_section, meridional_section, great_circle_p
 from .regrid import (
     WOA_DEPTHS, PointInterpolator, RegularRegridder, regrid_to_regular, regrid_like, interp_depth, regular_axes,
 )
-from .obs import (open_woa, to_obs_units, to_model_units, woa_to_model_units, parse_units, woa_in_model_units, seawater_density, compare,
+from .obs import (open_woa, to_obs_units, to_model_units, to_mol_m3, woa_to_model_units, parse_units, woa_in_model_units, seawater_density, compare,
                   PISCES_TO_WOA)
 from .plotting import (
     plot_map, plot_depth_section, plot_section, plot_zonal_mean, plot_meridional_mean, plot_hovmoller,
@@ -80,4 +80,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.23.4"
+__version__ = "0.23.5"

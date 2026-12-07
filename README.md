@@ -353,8 +353,8 @@ shortcuts.
 pp.horizontal_stat(clim, grid, ["mean", "std", "q10", "q90"], region=eqpac)   # Dataset of profiles
 pp.zonal_stat(clim, grid, "std", dlat=2)                    # lat-depth std
 pp.vertical_stat(chl, grid, "max", zmax=300)                # subsurface maximum map
-pp.vertical_stat(no3, grid, "integral", zmax=200) * 1e-3    # mol/m2 (mmol/m3 * m = mmol/m2)
-pp.volume_stat(ds.O2, grid, "integral") * 1e-3              # global O2 inventory, mol (mmol/m3 * m3 = mmol)
+pp.vertical_stat(pp.to_mol_m3(no3), grid, "integral", zmax=200)   # mol/m2, whatever the file units
+pp.volume_stat(pp.to_mol_m3(ds.O2), grid, "integral")             # global O2 inventory, mol
 pp.meridional_stat(clim, grid, "median", region=eqpac, lon0=0)
 pp.climatology(no3, stat=["mean", "std"])                   # seasonal cycle and interannual spread
 pp.horizontal_stat(woa, None, ["mean", "std"])              # regular grid: grid=None (cos-lat areas)
@@ -790,7 +790,7 @@ prof = sub.mean(clim, grid)                               # mean profile of ever
 spread = sub.stat(clim, grid, ["std", "q10", "q90"])      # any statistic, all regions at once
 pp.plot_profile([prof.sel(region=r) for r in ["Pacific/PEQU-E", "Southern/SO ICE"]], labels=[...])
 ts   = reg["open_ocean"].volume_mean(no3, grid, zmax=100) # (region, time)
-inv  = reg["open_ocean"].total(ds.O2, grid) * 1e-3        # mol per basin (mmol/m3 * m3 = mmol)
+inv  = reg["open_ocean"].total(pp.to_mol_m3(ds.O2), grid) # mol per basin (units read from the file)
 zm   = sub.apply(pp.zonal_stat, clim, grid, regions=["Atlantic/NA SPSS"], stat="max")  # any diagnostic, per region
 pp.horizontal_mean(clim, grid, region=reg["coast"].mask())                 # coastal ocean only
 
@@ -1014,7 +1014,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `diagnostics.py` | horizontal/volume/vertical/zonal/meridional/time statistics, profiles, Hovmöller |
 | `sections.py` | great-circle sections, zonal/meridional sections |
 | `regrid.py` | `RegularRegridder`, `regrid_like`, `interp_depth`, `WOA_DEPTHS` |
-| `obs.py` | `open_woa`, `to_model_units`, `to_obs_units`, `parse_units`, `woa_in_model_units`, `seawater_density`, `compare` |
+| `obs.py` | `open_woa`, `to_model_units`, `to_obs_units`, `to_mol_m3`, `parse_units`, `woa_in_model_units`, `seawater_density`, `compare` |
 | `glodap_mapped.py` | GLODAPv2.2016b mapped climatology: `open_glodap_mapped`, `glodap_mapped_in_model_units` |
 | `mld.py` | MLD atlases, `mixed_layer_depth`, `compare_mld`, MLD plots |
 | `chau2022.py` | Chau et al. (2022) pCO2/CO2 flux product: `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
@@ -1042,7 +1042,9 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
   mmol/m³), `pp.to_obs_units(model)` does the reverse. Both read the `units`
   attribute (`pp.parse_units`: "mmol/m3", "mmol m-3", "mol/L", "µmol/kg",
   "micromoles_per_kilogram"...); a model field without it is taken in
-  `pp.obs.MODEL_UNITS` ("mmol/m3"; set "mol/L" for older outputs). ρ = 1025
+  `pp.obs.MODEL_UNITS` ("mmol/m3"; set "mol/L" for older outputs). For
+  inventories, `pp.to_mol_m3(da)` converts to mol/m³ from the `units`
+  attribute, so integrals come out in mol whatever the output units. ρ = 1025
   kg/m³ by default, or the actual in-situ (or potential) seawater density with
   `temp=`/`sal=` or `density=` (`pp.seawater_density`, TEOS-10): up to ~2 %
   difference at depth. In some PISCES versions/output setups NO3 and PO4 are

@@ -1778,3 +1778,12 @@ def test_taylor_with_dask_inputs():
     assert not any(isinstance(st[v].data, type(mod.data)) for v in st)   # computed, not lazy
     assert st.to_pandas()["corr"] > 0.9                                   # 0-d to_pandas uses .item()
     fig, dia, stats = pp.taylor_diagram({"A": mod, "B": mod * 1.2}, ref.chunk({"depth": 1}))
+
+
+def test_to_mol_m3_any_units():
+    x = xr.DataArray([200.0], attrs={"units": "mmol/m3"})
+    np.testing.assert_allclose(pp.to_mol_m3(x), 0.2)
+    np.testing.assert_allclose(pp.to_mol_m3((x * 1e-6).assign_attrs(units="mol/L")), 0.2)
+    np.testing.assert_allclose(pp.to_mol_m3(xr.DataArray([200.0])), 0.2)          # no units: MODEL_UNITS
+    assert pp.to_mol_m3(x).attrs["units"] == "mol/m3"
+    assert pp.to_mol_m3(x.assign_attrs(units="meq/m3")).attrs["units"] == "eq/m3"

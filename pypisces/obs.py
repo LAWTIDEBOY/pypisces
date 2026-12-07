@@ -200,6 +200,20 @@ def to_model_units(da, units=None, temp=None, sal=None, density=None, density_ki
     return out.assign_attrs(da.attrs, units=target, unit_conversion=f"{src} -> {target} {how}")
 
 
+def to_mol_m3(da, units=None):
+    """A per-volume concentration in mol/m3 (eq/m3 for alkalinity), from its
+    ``units`` attribute (or ``units``; default :data:`MODEL_UNITS`): mmol/m3
+    x 1e-3, mol/L x 1e3... Integrals then come out in moles whatever the
+    output units: ``volume_stat(to_mol_m3(ds.O2), grid, "integral")`` is in
+    mol, ``vertical_stat(..., "integral")`` in mol/m2."""
+    src = units or da.attrs.get("units") or MODEL_UNITS
+    kind, f = parse_units(src)
+    if kind != "volume":
+        raise ValueError(f"{src!r} is not a per-volume unit")
+    unit = "eq/m3" if "eq" in str(src).lower() else "mol/m3"
+    return (da * f).assign_attrs(da.attrs, units=unit)
+
+
 def woa_to_model_units(da, temp=None, sal=None, density=None, density_kind="insitu", units=None):
     """Same as :func:`to_model_units` (kept for compatibility): WOA/GLODAP
     µmol/kg to the model units (default :data:`MODEL_UNITS`, mmol/m3)."""

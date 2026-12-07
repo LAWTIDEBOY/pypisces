@@ -337,14 +337,16 @@ code(r"""
 chl_vars = ["CHL"] if "CHL" in ds else [v for v in ("NCHL", "DCHL", "PCHL") if v in ds]   # total, or sum of groups
 chl = sum(ds[v] for v in chl_vars).mean("time").assign_attrs(ds[chl_vars[0]].attrs, long_name="Chlorophyll")
 fig, axes = plt.subplots(1, 2, figsize=(15, 4.3))
-inv = pp.vertical_stat(ds["NO3"].mean("time"), grid, "integral", zmax=200) * 1e-3     # mmol/m3 * m = mmol/m2 -> mol/m2
+inv = pp.vertical_stat(pp.to_mol_m3(ds["NO3"]).mean("time"), grid, "integral", zmax=200)   # mol/m3 * m = mol/m2
 pp.plot_map(inv.assign_attrs(units="mol m-2", long_name="NO3 0–200 m"), ax=axes[0], title="NO3 inventory 0–200 m")
 pp.plot_map(pp.vertical_stat(chl, grid, "max", zmax=300), ax=axes[1], cmap="YlGn", title="Max Chl in 0–300 m");
 """)
 code(r"""
 # volume statistics (global or per region / layer) and inventories
-v = pp.volume_stat(ds["O2"], grid, ["mean", "std", "integral"], zmax=1000)
-print("O2 inventory 0-1000 m: %.1f Pmol" % (float(v["integral"].isel(time=0)) * 1e-3 / 1e15))   # mmol -> Pmol
+print("O2 units in the file:", ds["O2"].attrs.get("units", "none (taken as %s)" % pp.obs.MODEL_UNITS))
+v = pp.volume_stat(ds["O2"], grid, ["mean", "std"], zmax=1000)                 # in the file units
+inv = pp.volume_stat(pp.to_mol_m3(ds["O2"]), grid, "integral", zmax=1000)      # mol/m3 * m3 = mol, any file units
+print("O2 inventory 0-1000 m: %.4g Pmol" % (float(inv.isel(time=0)) / 1e15))
 v.isel(time=slice(0, 3)).to_dataframe()
 """)
 code(r"""
@@ -436,11 +438,11 @@ for r, ax in zip(regions, axes):
 code(r"""
 # time series and inventories per basin; any diagnostic per region with .apply
 ts_basin = oo.volume_mean(no3, grid, zmax=100)                         # (region, time)
-inv_basin = oo.total(ds["O2"], grid) * 1e-3 / 1e15                     # mmol -> Pmol
+inv_basin = oo.total(pp.to_mol_m3(ds["O2"]), grid) / 1e15              # mol -> Pmol (units read from the file)
 fig, ax = pp.plot_timeseries([ts_basin.sel(region=r) for r in oo.regions], labels=oo.regions,
                              title="0–100 m NO3 per basin")
 zs = sub.apply(pp.zonal_stat, clim, grid, regions=["Atlantic/NA SPSS", "Atlantic/NA STSS"], stat="max", dlat=2)
-print(inv_basin.isel(time=0).round(1).to_series(), "\n", zs.dims)
+print("O2 inventory (Pmol):", inv_basin.isel(time=0).to_series().map("{:.4g}".format).to_dict(), "\n", zs.dims)
 """)
 
 md(r"""
