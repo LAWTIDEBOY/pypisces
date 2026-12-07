@@ -1747,3 +1747,21 @@ def test_find_model_ts_names():
     assert pp.find_model_ts(ds) == ("my_t", "my_s")                     # by standard_name
     with pytest.raises(KeyError, match="salinity"):
         pp.find_model_ts(xr.Dataset({"thetao": (d, z)}))
+
+
+def test_polygons_any_longitude_convention():
+    import shapely.geometry as sg
+    lon1, lat1 = np.arange(-179.5, 180, 1.0), np.arange(-59.5, 60, 1.0)
+    target = xr.Dataset(coords={"lon": lon1, "lat": lat1})
+    lon, lat = np.meshgrid(lon1, lat1)
+    cases = {"0-360 band": sg.box(0, -10, 360, 10),            # whole latitude band given in [0, 360]
+             "-180-180 band": sg.box(-180, 20, 180, 30),
+             "Pacific 0-360": sg.box(150, 40, 250, 50),         # crosses the dateline in [0, 360]
+             "Pacific <-180": sg.box(-210, -30, -110, -20),     # crosses it on the other side
+             "wide 20-380": sg.box(20, -50, 380, -40)}          # wraps the globe starting at 20E
+    m = pp.RegionMask.from_polygons(list(cases.values()), list(cases), target, fill_coast=False)
+    for name, geom in cases.items():
+        got = (m.mask(name)).values
+        minx, miny, maxx, maxy = geom.bounds
+        want = (lat > miny) & (lat < maxy) & (((lon - minx) % 360 < (maxx - minx)) | (maxx - minx >= 360))
+        assert (got == want).all(), name

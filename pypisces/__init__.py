@@ -80,4 +80,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.23.2"
+__version__ = "0.23.3"

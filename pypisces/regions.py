@@ -188,23 +188,28 @@ class RegionMask:
             px = np.where(np.isfinite(px), px, np.nan)
             py = np.where(np.isfinite(py), py, np.nan)
         else:
-            lon180, lon360 = wrap_lon(lon, -180), wrap_lon(lon, 0)
+            lon180 = wrap_lon(lon, -180)
         for geom, lab in zip(geometries, labels):
             if geom is None or geom.is_empty:
                 continue
+            if not geom.is_valid:                       # e.g. self-intersections after simplification
+                geom = shapely.make_valid(geom)
             minx, miny, maxx, maxy = geom.bounds
             if crs is not None:
-                xs, ys = px, py
+                tries = [(px, py)]
             else:
-                xs, ys = (lon360 if maxx > 180 else lon180), lat
-            with np.errstate(invalid="ignore"):
-                sel = (out == 0) & valid & (xs >= minx) & (xs <= maxx) & (ys >= miny) & (ys <= maxy)
-            if not sel.any():
-                continue
+                # any longitude convention ([-180, 180], [0, 360], polygons crossing +/-180 on either side):
+                # each cell centre is tested at lon, lon + 360 and lon - 360 (and further for very wide polygons)
+                k0, k1 = int(np.floor((minx + 180) / 360)), int(np.floor((maxx + 180) / 360))
+                tries = [(lon180 + 360 * k, lat) for k in range(k0, k1 + 1)]
             shapely.prepare(geom)
-            inside = shapely.contains_xy(geom, xs[sel], ys[sel]) | shapely.intersects_xy(geom, xs[sel], ys[sel])
-            idx = np.flatnonzero(sel)[inside]
-            out.flat[idx] = code_of[lab]
+            for xs, ys in tries:
+                with np.errstate(invalid="ignore"):
+                    sel = (out == 0) & valid & (xs >= minx) & (xs <= maxx) & (ys >= miny) & (ys <= maxy)
+                if not sel.any():
+                    continue
+                inside = shapely.contains_xy(geom, xs[sel], ys[sel]) | shapely.intersects_xy(geom, xs[sel], ys[sel])
+                out.flat[np.flatnonzero(sel)[inside]] = code_of[lab]
         if fill_coast:
             out = _fill_nearest(out, lon, lat, valid, max_dist_km or 1.0 * _resolution_km(target, lon),
                                 coast_only=(fill_coast == "coast"))

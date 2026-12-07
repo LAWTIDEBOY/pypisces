@@ -449,29 +449,42 @@ Marine Ecoregions of the World (MEOW: coastal, to 200 m) and Pelagic Provinces o
 one UNEP-WCMC shapefile in `data/masks/meow_ppow/` (269 features: 232 MEOW, 37 PPOW, attribute `TYPE`), fetched once
 by `pp.download_masks()`. `pp.meow_masks(grid, level="ecoregion" | "province" | "realm")` and
 `pp.ppow_masks(grid, level="province" | "realm" | "biome")` take each kind from it; `realm=`, `province=` and
-`select=` filter the polygons. If the file has no PPOW feature, MEOW provinces and realms are shown.
+`select=` filter the polygons. The polygons may use any longitude convention ([-180, 180] or [0, 360], crossing
+the dateline): each cell centre is tested at lon and lon ± 360°. PPOW is shown first, then MEOW.
 """)
 code(r"""
-src = mask_files["meow_ppow"]         # MEOW + PPOW shapefile
-prov = pp.ppow_masks(grid, level="province", path=src) if src else None
-if prov is not None and prov.regions:  # PPOW: open-ocean pelagic provinces and biomes
-    groups = pp.ppow_masks(grid, level="biome", path=src)
-    names = ("PPOW pelagic provinces", "PPOW biome")
-else:                                 # MEOW: coastal provinces and realms
-    prov = pp.meow_masks(grid, level="province", path=src)
-    groups = pp.meow_masks(grid, level="realm", path=src)
-    names = ("MEOW provinces (coastal)", "MEOW realm")
-print(prov, groups, sep="\n")
+# PPOW: pelagic provinces (open ocean) and biomes
+src = mask_files["meow_ppow"]                     # MEOW + PPOW shapefile
+ppow = pp.ppow_masks(grid, level="province", path=src) if src else None
+if ppow is None or not ppow.regions:
+    print("No PPOW polygon in", src)
+else:
+    biomes = pp.ppow_masks(grid, level="biome", path=src)
+    print(ppow, biomes, sep="\n")
+    fig, axes = plt.subplots(1, 2, figsize=(17, 4.5))
+    ppow.plot(ax=axes[0], title="PPOW pelagic provinces (open ocean)")
+    bs = biomes.stat(clim, grid, ["mean", "std"])
+    pp.plot_profile([bs["mean"].sel(region=r) for r in biomes.regions], labels=biomes.regions, ax=axes[1],
+                    envelopes=[(bs["mean"].sel(region=r) - bs["std"].sel(region=r),
+                                bs["mean"].sel(region=r) + bs["std"].sel(region=r)) for r in biomes.regions],
+                    depth_max=1000, title="NO3 per PPOW biome (mean ± std)");
+""")
+code(r"""
+# MEOW: coastal provinces (shelf, to 200 m) and realms
+meow = pp.meow_masks(grid, level="province", path=src)
+realms = pp.meow_masks(grid, level="realm", path=src)
+print(meow, realms, sep="\n")
 fig, axes = plt.subplots(1, 2, figsize=(17, 4.5))
-prov.plot(ax=axes[0], title=names[0])
-bs = groups.stat(clim, grid, ["mean", "std"])
-pp.plot_profile([bs["mean"].sel(region=r) for r in groups.regions], labels=groups.regions, ax=axes[1],
-                envelopes=[(bs["mean"].sel(region=r) - bs["std"].sel(region=r),
-                            bs["mean"].sel(region=r) + bs["std"].sel(region=r)) for r in groups.regions],
-                depth_max=1000, title=f"NO3 per {names[1]} (mean ± std)");
+meow.plot(ax=axes[0], title="MEOW provinces (coastal)")
+rs = realms.stat(clim, grid, ["mean", "std"])
+pp.plot_profile([rs["mean"].sel(region=r) for r in realms.regions], labels=realms.regions, ax=axes[1],
+                envelopes=[(rs["mean"].sel(region=r) - rs["std"].sel(region=r),
+                            rs["mean"].sel(region=r) + rs["std"].sel(region=r)) for r in realms.regions],
+                depth_max=1000, title="NO3 per MEOW realm (mean ± std)");
 """)
 code(r"""
 # save / reload (rasterising polygons is done once), custom masks, polygons
+prov = ppow if ppow is not None and ppow.regions else meow
 prov.to_netcdf(pp.synthetic_dir("provinces_on_orca.nc"))
 prov2 = pp.RegionMask.from_netcdf(pp.synthetic_dir("provinces_on_orca.nc"), grid)
 
