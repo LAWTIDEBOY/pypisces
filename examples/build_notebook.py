@@ -888,8 +888,9 @@ md(r"""
 
 Two atlases (downloaded with `download_observations(mld=True)` into `data/obs/mld`):
 **de Boyer Montégut (2023)** (SEANOE, doi:10.17882/91774; σ0 threshold 0.03 kg/m³ from 10 m, Argo + WOD 1970–2021,
-1°, monthly) and **Sallée et al. (2021)** (Zenodo, doi:10.5281/zenodo.5776180; climatology 1970–2018, MATLAB file
-read automatically). The model MLD is `mldr10_3` (same criterion, preferred by `find_model_mld`) or computed from T/S
+1°, monthly) and **Sallée et al. (2021)** (Zenodo, doi:10.5281/zenodo.5776180; climatology 1970–2018, 0.5°, MATLAB
+structure `MLClimato`, field `ML_depth`, with `ML_depth_stderror`; and the 1970–2018 trends, structure `MLtrend`, field
+`ML_depth_trend`, read with `open_mld_sallee_trend`). The model MLD is `mldr10_3` (same criterion, preferred by `find_model_mld`) or computed from T/S
 with `mixed_layer_depth`. `compare_mld` regrids the model monthly climatology onto each atlas grid and gives
 area-weighted statistics for all months, the deepest (winter) and shallowest (summer) month and each season.
 `examples/mld_evaluation.py` runs the whole evaluation from the command line. Here the atlases are synthetic files in
@@ -903,6 +904,19 @@ mld_stats.to_dataframe()[["model_mean", "obs_mean", "bias", "rmse", "corr", "cor
 """)
 code(r"""
 fig, axes = pp.plot_mld_maps(on_atl["de Boyer Montégut"], atl["de Boyer Montégut"], atlas_label="de Boyer Montégut")
+fig, axes = pp.plot_mld_maps(on_atl["Sallée et al."], atl["Sallée et al."], atlas_label="Sallée et al.")
+""")
+code(r"""
+# Sallée et al. (2021): 1970-2018 MLD trends (units as in the file); lon/lat taken from the climatology file
+if not os.path.exists(obs_files["mld_sallee_trend"]):
+    print("Trend file not downloaded: run the download cell of section 1b (pp.download_observations(mld=True)).")
+else:
+    tr = pp.open_mld_sallee_trend(obs_files["mld_sallee_trend"], climatology=obs_files["mld_sallee"])
+    v = float(np.nanpercentile(np.abs(tr.mld_trend), 98))
+    fig, axes = plt.subplots(1, 2, figsize=(16, 4.5))
+    for ax, m, name in zip(axes, (3, 9), ("March", "September")):
+        pp.plot_map(tr.mld_trend.sel(month=m), ax=ax, cmap="RdBu_r", vmin=-v, vmax=v,
+                    title=f"MLD trend 1970–2018, {name} (Sallée et al. 2021)")
 """)
 code(r"""
 fig, ax = pp.plot_mld_zonal(on_atl, atl)

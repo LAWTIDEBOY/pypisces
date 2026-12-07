@@ -266,7 +266,8 @@ def write_demo_files(directory=".", seamask=None, tripolar=None, monthly_obs=Tru
     mesh = make_tripolar_meshmask(seamask=seamask) if tripolar else make_meshmask()
     names = dict(mesh="mesh_mask.nc", ptrc="ORCA2_1m_ptrc_T.nc", gridT="ORCA2_1m_grid_T.nc", woa_n="woa_n00.nc",
                  woa_o="woa_o00.nc", woa_t="woa_t00.nc", woa_s="woa_s00.nc",
-                 mld_deboyer="mld_dr003_ref10m_like.nc", mld_sallee="GlobalML_Climato_like.mat")
+                 mld_deboyer="mld_dr003_ref10m_like.nc", mld_sallee="GlobalML_Climato_like.mat",
+                 mld_sallee_trend="GlobalML_Trend_like.mat")
     if monthly_obs:
         names.update({f"woa_{v}_monthly": f"woa_{v}_monthly.nc" for v in "nots"})
     if currents:
@@ -278,6 +279,7 @@ def write_demo_files(directory=".", seamask=None, tripolar=None, monthly_obs=Tru
     make_gridT(mesh, nyears=nyears).to_netcdf(p["gridT"])
     make_mld_deboyer_like(p["mld_deboyer"], seamask=seamask)
     make_mld_sallee_like(p["mld_sallee"], seamask=seamask)
+    make_mld_sallee_trend_like(p["mld_sallee_trend"])
     for v, bias in (("n", 2.0), ("o", -5.0), ("t", 1.0), ("s", 1.0)):
         make_woa(v, bias=bias, seamask=seamask).to_netcdf(p[f"woa_{v}"])
         if monthly_obs:
@@ -883,40 +885,68 @@ def make_mld_deboyer_like(path, seamask=None, version="v2023", seed=11):
     return path
 
 
-def make_mld_sallee_like(path, seamask=None, mat_version="5", resolution=0.5, seed=12):
-    """Write a MATLAB file with a monthly MLD climatology (``lon``, ``lat``
-    vectors, ``mld`` and ``mld_std`` arrays (lon, lat, month)) to test the
-    reader of the Sallée et al. (2021) file offline. ``mat_version``: "5"
-    (scipy) or "7.3" (HDF5 with the MATLAB header and transposed storage).
-    The real file's internal names are not documented: the reader detects
-    them, so this file only mimics a plausible layout."""
+def _write_mat_struct(path, struct_name, fields, mat_version):
+    """Write ``{struct_name: {field: array}}`` as a MATLAB file: v5 (scipy) or
+    v7.3 (HDF5 with the MATLAB header, column-major storage). ``fields`` are
+    in MATLAB dimension order."""
     import os
-    rng = np.random.default_rng(seed)
-    lat = np.arange(-90 + resolution / 2, 90, resolution)
-    lon = np.arange(resolution / 2, 360, resolution)           # 0-360, as often in MATLAB products
-    LAT, LON = np.meshgrid(lat, lon, indexing="ij")
-    land = _land_from_seamask(((lon + 180) % 360 - 180)[None, :], lat[:, None], seamask) if seamask is not None \
-        else np.zeros(LAT.shape, bool)
-    mld = np.stack([analytic_mld(LON, LAT, m + 0.5, deep_factor=0.9) * np.exp(0.1 * rng.standard_normal(LAT.shape))
-                    for m in range(12)])                         # (month, lat, lon)
-    mld[:, land] = np.nan
-    arr = np.transpose(mld, (2, 1, 0))                           # MATLAB order (lon, lat, month)
-    data = {"lon": lon, "lat": lat, "mld": arr, "mld_std": 0.2 * arr, "n_profiles": np.ones(arr.shape)}
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     if str(mat_version) == "7.3":
         import h5py
         with h5py.File(path, "w", userblock_size=512) as h:
-            for k, v in data.items():
-                v = np.atleast_2d(v) if np.ndim(v) == 1 else v
-                h.create_dataset(k, data=np.asarray(v, float).T)   # MATLAB writes column-major
-                h[k].attrs["MATLAB_class"] = np.bytes_("double")
+            g = h.create_group(struct_name)
+            g.attrs["MATLAB_class"] = np.bytes_("struct")
+            for k, v in fields.items():
+                g.create_dataset(k, data=np.asarray(v, float).T)        # MATLAB writes column-major
+                g[k].attrs["MATLAB_class"] = np.bytes_("double")
         header = b"MATLAB 7.3 MAT-file, Platform: GLNXA64, Created on: synthetic HDF5 schema 1.00 ."
         with open(path, "r+b") as f:
             f.write(header.ljust(116, b" ") + b"\x00" * 8 + b"\x00\x02IM" + b"\x00" * (512 - 128))
     else:
         from scipy.io import savemat
-        savemat(path, data)
+        savemat(path, {struct_name: fields})
     return path
+
+
+def _sallee_grid(resolution):
+    lat = np.arange(-78.0, 90.0 + resolution / 2, resolution)          # 337 latitudes at 0.5° (78°S-90°N)
+    lon = np.arange(resolution / 2, 360, resolution)                     # 720 longitudes at 0.5°, 0-360
+    return lon, lat
+
+
+def make_mld_sallee_like(path, seamask=None, mat_version="7.3", resolution=0.5, seed=12):
+    """MATLAB file with the layout of ``GlobalML_Climato_1970_2018.mat``
+    (Sallée et al. 2021): a structure ``MLClimato`` with ``lon`` (720x1),
+    ``lat`` (337x1) and monthly fields 12 x 337 x 720: ``ML_depth`` (the
+    MLD), ``ML_depth_stderror``, ``ML_temp``, ``ML_psal``, ``medianyear``
+    and ``nbobs`` (counts of a few hundred, which must not be taken for the
+    MLD). ``mat_version``: "7.3" (HDF5, as the real file) or "5"."""
+    rng = np.random.default_rng(seed)
+    lon, lat = _sallee_grid(resolution)
+    LAT, LON = np.meshgrid(lat, lon, indexing="ij")
+    land = _land_from_seamask(((lon + 180) % 360 - 180)[None, :], lat[:, None], seamask) if seamask is not None \
+        else np.zeros(LAT.shape, bool)
+    mld = np.stack([analytic_mld(LON, LAT, m + 0.5, deep_factor=0.9) * np.exp(0.1 * rng.standard_normal(LAT.shape))
+                    for m in range(12)])                                 # (month, lat, lon) = MATLAB 12 x 337 x 720
+    mld[:, land] = np.nan
+    nb = np.where(np.isnan(mld), np.nan, np.round(rng.uniform(5, 600, mld.shape)))
+    fields = {"lon": lon[:, None], "lat": lat[:, None], "ML_temp": 15 + 0 * mld + 10 * np.cos(np.deg2rad(LAT)),
+              "ML_depth": mld, "ML_psal": 35 + 0 * mld, "ML_depth_stderror": 0.1 * mld,
+              "ML_temp_stderror": 0.2 + 0 * mld, "medianyear": 2005 + 0 * mld, "nbobs": nb}
+    return _write_mat_struct(path, "MLClimato", fields, mat_version)
+
+
+def make_mld_sallee_trend_like(path, mat_version="7.3", resolution=0.5, seed=14):
+    """MATLAB file with the layout of ``GlobalML_Trend_1970_2018.mat``: a
+    structure ``MLtrend`` (no coordinates) with 12 x 337 x 720 fields
+    ``ML_depth_trend``, ``ML_depth_stderror``, ``ML_0_200stratif_trend``..."""
+    rng = np.random.default_rng(seed)
+    lon, lat = _sallee_grid(resolution)
+    LAT = np.meshgrid(lat, lon, indexing="ij")[0]
+    tr = np.stack([0.5 * np.sin(np.deg2rad(LAT)) + 0.1 * rng.standard_normal(LAT.shape) for _ in range(12)])
+    fields = {"ML_depth_trend": tr, "ML_sal_BaseMLstratif_trend": 0 * tr, "ML_0_200stratif_trend": 0.01 * tr,
+              "ML_depth_stderror": 0.2 + 0 * tr, "ML_0_200stratif_stderror": 0.01 + 0 * tr}
+    return _write_mat_struct(path, "MLtrend", fields, mat_version)
 
 
 def make_glodap_mapped_like(directory, seamask=None, layout="archive", seed=13):
@@ -1056,7 +1086,7 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
                                                                                   # writes other files in synthetic/
     os.makedirs(d, exist_ok=True)
     p = lambda *a: os.path.join(d, *a)                                       # noqa: E731
-    stamp = p(".tutorial_files_complete_v2")           # v2: monthly WOA depth limits as in WOA23
+    stamp = p(".tutorial_files_complete_v3")           # v3: Sallée et al. files with the real MLClimato/MLtrend layout
     if overwrite or not os.path.exists(stamp):
         f = write_demo_files(d, seamask=seamask)                             # grid, ptrc, grid_T/U/V, WOA, MLD...
         mesh = xr.open_dataset(f["mesh"])
@@ -1076,6 +1106,7 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
            "woa_monthly": {v: p(f"woa_{v}_monthly.nc") for v in "nots"},
            "socat": p("SOCAT_like_monthly.nc"), "glodap": p("GLODAP_like.nc"), "glodap_mapped": p("glodap_mapped"),
            "mld_deboyer": p("mld_dr003_ref10m_like.nc"), "mld_sallee": p("GlobalML_Climato_like.mat"),
+           "mld_sallee_trend": p("GlobalML_Trend_like.mat"),
            "nsidc": p("nsidc"), "nsidc0051": p("nsidc0051"), "chau2022": p("chau2022"),
            "altimetry": p("cmems_like_altimetry_monthly.nc")}
     return model, obs

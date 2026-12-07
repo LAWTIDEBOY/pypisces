@@ -58,7 +58,7 @@ ATLAS_CRITERION = (0.03, 10.0)
 
 
 # ------------------------------------------------------------- catalogue
-def mld_sources(deboyer=("v2023",), sallee=True, sallee_trends=False):
+def mld_sources(deboyer=("v2023",), sallee=True, sallee_trends=True):
     """:class:`~pypisces.observations.ObsSource` entries of the MLD atlases."""
     from .observations import ObsSource
     src = []
@@ -135,11 +135,17 @@ def open_mld_deboyer(path=None, version="v2023", min_obs=0):
     return ds
 
 
-def read_mat(path):
+def read_mat(path, names=None):
     """Content of a MATLAB file as ``{name: numpy array}`` (structures
     flattened as ``struct.field``), for MATLAB v5 (scipy) and v7.3 (HDF5,
-    h5py; arrays transposed back to MATLAB's order)."""
+    h5py; arrays transposed back to MATLAB's order). ``names``: read only
+    the fields whose name (full ``struct.field`` or last part, any case) is
+    listed, which avoids loading every array of a large v7.3 file."""
     path = os.fspath(path)
+    wanted = None if names is None else {str(n).lower() for n in names}
+
+    def keep(flat):
+        return wanted is None or flat.lower() in wanted or flat.split(".")[-1].lower() in wanted
     with open(path, "rb") as f:
         head = f.read(512)
     out = {}
@@ -147,7 +153,7 @@ def read_mat(path):
         import h5py
 
         def visit(name, obj):
-            if isinstance(obj, h5py.Dataset) and not name.startswith("#refs#"):
+            if isinstance(obj, h5py.Dataset) and not name.startswith("#refs#") and keep(name.replace("/", ".")):
                 if obj.dtype.kind in "fiub" and obj.dtype.names is None:
                     a = obj[()]
                     out[name.replace("/", ".")] = np.squeeze(np.asarray(a).T if np.ndim(a) > 1 else np.asarray(a))
@@ -162,6 +168,8 @@ def read_mat(path):
         if isinstance(v, mat_struct):
             for k in v._fieldnames:
                 walk(f"{prefix}.{k}", getattr(v, k))
+        elif not keep(prefix):
+            return
         elif isinstance(v, np.ndarray) and v.dtype.kind in "fiub":
             out[prefix] = np.squeeze(v)
         elif np.isscalar(v) and isinstance(v, (int, float, np.number)):
@@ -204,7 +212,11 @@ def mat_inventory(path, stats=True):
 
 _LON = re.compile(r"(^|[._])(lon|lons|long|longitude|xlon|lon_?grid|x)$", re.I)
 _LAT = re.compile(r"(^|[._])(lat|lats|latitude|ylat|lat_?grid|y)$", re.I)
-_BAD = re.compile(r"(std|err|trend|slope|nb|^n_|_n$|count|nobs|n_obs|mask|sig|unc|pval|lon|lat)", re.I)
+_BAD = re.compile(r"(std|err|trend|slope|nb|^n_|_n$|count|nobs|n_obs|mask|sig|unc|pval|lon|lat|median|year|"
+                  r"temp|sal|psal|stratif)", re.I)
+#: names of the MLD arrays in the Sallée et al. (2021) files (structures ``MLClimato`` and ``MLtrend``)
+SALLEE_VARIABLE = "ML_depth"
+SALLEE_TREND_VARIABLE = "ML_depth_trend"
 
 
 def _axis_1d(a, axis):
@@ -223,13 +235,17 @@ def _axis_1d(a, axis):
 
 
 def open_mld_sallee(path=None, variable=None, lon=None, lat=None, cache=True, verbose=True):
-    """Sallée et al. (2021) MLD climatology (MATLAB file) as a Dataset
-    ``mld`` (month, lat, lon) in m.
+    """Sallée et al. (2021) MLD climatology (``GlobalML_Climato_1970_2018.mat``)
+    as a Dataset ``mld`` (month, lat, lon) in m, with ``mld_stderror``.
 
-    The MLD array (a numeric array whose name contains "mld", with 12
-    months), the longitudes and latitudes are found automatically; give
-    ``variable``, ``lon``, ``lat`` (names from :func:`mat_inventory`) if
-    needed. Depths stored as negative numbers are made positive.
+    The file holds a structure ``MLClimato`` with ``lon`` (720), ``lat``
+    (337) and monthly fields (12 x 337 x 720): ``ML_depth`` (used),
+    ``ML_temp``, ``ML_psal``, stratification fields, their ``_stderror``,
+    ``medianyear`` and ``nbobs``. ``variable`` (default ``ML_depth``),
+    ``lon``, ``lat`` select other fields (names from :func:`mat_inventory`);
+    in another file without ``ML_depth`` the MLD array is guessed. Only the
+    needed fields are read. Depths stored as negative numbers are made
+    positive.
 
     ``cache``: the standardised climatology is kept in ``<data>/derived``
     (netCDF), so the large MATLAB file is parsed only once."""
@@ -240,7 +256,7 @@ def open_mld_sallee(path=None, variable=None, lon=None, lat=None, cache=True, ve
         raise FileNotFoundError(f"{path} not found: run pp.download_observations(mld=True) first")
     stem = os.path.splitext(os.path.basename(path))[0]
     ds = cached(f"mld_sallee2021_{stem}", lambda: _read_sallee(path, variable, lon, lat), sources=[path],
-                params={"path": os.path.abspath(path), "variable": variable, "lon": lon, "lat": lat, "reader": 2},
+                params={"path": os.path.abspath(path), "variable": variable, "lon": lon, "lat": lat, "reader": 3},
                 cache=cache, verbose=False)
     if verbose:
         m = ds["mld"].values
@@ -261,26 +277,50 @@ def open_mld_sallee(path=None, variable=None, lon=None, lat=None, cache=True, ve
     return ds
 
 
+def _find(content, name):
+    """Key of ``content`` matching ``name`` (full ``struct.field`` or last part, any case), or None."""
+    if name is None:
+        return None
+    n = str(name).lower()
+    return next((k for k in content if k.lower() == n or k.split(".")[-1].lower() == n), None)
+
+
 def _read_sallee(path, variable, lon, lat):
-    content = read_mat(path)
+    want = variable or SALLEE_VARIABLE
+    names = [want, f"{want}_stderror", lon or "lon", lat or "lat"]
+    content = read_mat(path, names=names)              # only these fields (the file has ~18 large arrays)
+    key = _find(content, want)
+    if key is None or (lon is None and not any(_LON.search(k) for k in content)):
+        content = read_mat(path)                       # another layout: everything, then guess
+        key = _find(content, variable) if variable else None
+    else:
+        variable = key
     inv = "\n".join(f"  {k}: {np.shape(v)}" for k, v in content.items())
-    lon_name = lon or next((k for k in content if _LON.search(k)), None)
-    lat_name = lat or next((k for k in content if _LAT.search(k)), None)
+    lon_name = (_find(content, lon) or lon) if lon else next((k for k in content if _LON.search(k)), None)
+    lat_name = (_find(content, lat) or lat) if lat else next((k for k in content if _LAT.search(k)), None)
+    for n in (lon_name, lat_name):
+        if n is not None and n not in content:
+            raise ValueError(f"{n!r} not in {path}; pass lon=, lat= among: {list(content)}")
     if lon_name is None or lat_name is None:
         raise ValueError(f"longitude/latitude not found in {path}; pass lon=, lat= among:\n{inv}")
     lo = _axis_1d(content[lon_name], "lon")
     la = _axis_1d(content[lat_name], "lat")
+    if variable is not None:
+        variable = _find(content, variable) or variable
+        if variable not in content:
+            raise ValueError(f"{variable!r} not in {path}; available:\n{inv}")
     if variable is None:
-        cand = [k for k, v in content.items()
-                if "mld" in k.lower() and np.ndim(v) == 3 and 12 in np.shape(v)
-                and {lo.size, la.size} <= set(np.shape(v)) and not _BAD.search(k.split(".")[-1].replace("mld", ""))]
-        if not cand:
-            cand = [k for k, v in content.items() if np.ndim(v) == 3 and 12 in np.shape(v)
-                    and {lo.size, la.size} <= set(np.shape(v))]
+        monthly = [k for k, v in content.items() if np.ndim(v) == 3 and 12 in np.shape(v)
+                   and {lo.size, la.size} <= set(np.shape(v))]
+        last = lambda k: k.split(".")[-1]                                          # noqa: E731
+        clean = lambda k: re.sub(r"mld|ml_?depth", "", last(k), flags=re.I)      # noqa: E731
+        cand = [k for k in monthly if re.search(r"mld|ml_?depth", last(k), re.I) and not _BAD.search(clean(k))]
+        if not cand:                                   # no MLD-like name: never counts, years, T, S, stratification
+            cand = [k for k in monthly if not _BAD.search(last(k))]
         if not cand:
             raise ValueError(f"no monthly MLD array (12 x {la.size} x {lo.size}) found in {path}; "
                              f"pass variable= among:\n{inv}")
-        cand.sort(key=lambda k: (not re.search(r"clim|mean|mld$", k, re.I), len(k)))
+        cand.sort(key=lambda k: (not re.search(r"ml_?depth$|mld$|clim|mean", k.split(".")[-1], re.I), len(k)))
         variable = cand[0]
         others = ", ".join(cand[1:6])
     else:
@@ -295,13 +335,71 @@ def _read_sallee(path, variable, lon, lat):
         raise ValueError(f"cannot match the dimensions {shape} of {variable!r} with lon ({lo.size}) and lat "
                          f"({la.size})") from None
     a = np.transpose(a, (im, ilat, ilon))
-    if np.nanmedian(a) < 0:
-        a = -a
-    return _standard(a, lo, la, np.arange(1, 13),
+    sign = -1.0 if np.nanmedian(a) < 0 else 1.0
+    a = sign * a
+    err_key = _find(content, variable.split(".")[-1] + "_stderror")
+    extra = {}
+    if err_key is not None and np.shape(content[err_key]) == tuple(shape):
+        e = np.transpose(np.asarray(content[err_key], float), (im, ilat, ilon))
+        extra["mld_stderror"] = (("month", "lat", "lon"), e.astype("float32"))
+    ds = _standard(a, lo, la, np.arange(1, 13),
                      {"title": "Sallée et al. (2021) MLD climatology 1970-2018", "citation": SALLEE_CITATION,
                       "source_file": path, "source_variable": variable, "source_lon": lon_name,
                       "source_lat": lat_name, "other_candidates": others,
-                      "criterion": "Sallée et al. (2021): density threshold method of the paper"})
+                      "criterion": "Sallée et al. (2021): density threshold method of the paper"}, extra=extra)
+    if "mld_stderror" in ds:
+        ds["mld_stderror"] = ds["mld_stderror"].where(ds["mld"].notnull())
+        ds["mld_stderror"].attrs.update(long_name="standard error of the mixed-layer depth", units="m")
+    return ds
+
+
+def open_mld_sallee_trend(path=None, variable=SALLEE_TREND_VARIABLE, climatology=None, cache=True):
+    """Sallée et al. (2021) 1970-2018 MLD trends (``GlobalML_Trend_1970_2018.mat``,
+    structure ``MLtrend``) as a Dataset ``mld_trend`` (month, lat, lon) with
+    ``mld_trend_stderror``, in the units of the file (see Sallée et al. 2021).
+
+    The trend file has no coordinates: ``lon``/``lat`` come from the
+    climatology file (``climatology``, default the downloaded one), which
+    has the same 337 x 720 grid. ``variable``: ``ML_depth_trend`` (default),
+    or e.g. ``ML_0_200stratif_trend``, ``ML_BaseMLstratif_trend``."""
+    from .paths import obs_path
+    from .derived import cached
+    path = obs_path("mld_sallee2021_trends") if path is None else os.fspath(path)
+    clim = obs_path("mld_sallee2021") if climatology is None else os.fspath(climatology)
+    for f in (path, clim):
+        if not os.path.exists(f):
+            raise FileNotFoundError(f"{f} not found: run pp.download_observations(mld=True) first")
+
+    def compute():
+        coords = read_mat(clim, names=["lon", "lat"])
+        lo = _axis_1d(coords[next(k for k in coords if _LON.search(k))], "lon")
+        la = _axis_1d(coords[next(k for k in coords if _LAT.search(k))], "lat")
+        base = variable.split(".")[-1].replace("_trend", "")
+        content = read_mat(path, names=[variable, f"{base}_stderror"])
+        key = _find(content, variable)
+        if key is None:
+            raise ValueError(f"{variable!r} not in {path}; available: {list(mat_inventory(path, stats=False).index)}")
+        shape = list(np.shape(content[key]))
+        im = shape.index(12)
+        ilat = next(i for i, n in enumerate(shape) if n == la.size and i != im)
+        ilon = next(i for i, n in enumerate(shape) if n == lo.size and i not in (im, ilat))
+        order = (im, ilat, ilon)
+        data = {"mld_trend": np.transpose(np.asarray(content[key], float), order)}
+        ek = _find(content, f"{base}_stderror")
+        if ek is not None and list(np.shape(content[ek])) == shape:
+            data["mld_trend_stderror"] = np.transpose(np.asarray(content[ek], float), order)
+        ds = xr.Dataset({k: (("month", "lat", "lon"), v.astype("float32")) for k, v in data.items()},
+                        coords={"month": np.arange(1, 13), "lat": la,
+                                "lon": (np.asarray(lo, float) + 180) % 360 - 180}).sortby("lat").sortby("lon")
+        ds["mld_trend"].attrs.update(long_name=f"1970-2018 trend of {base} (Sallée et al. 2021)",
+                                     units="as in the file (see Sallée et al. 2021)")
+        ds.attrs.update(title="Sallée et al. (2021) MLD trends 1970-2018", citation=SALLEE_CITATION,
+                        source_file=path, source_variable=key)
+        return ds
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return cached(f"mld_sallee2021_{stem}_{variable.split('.')[-1]}", compute, sources=[path, clim],
+                  params={"variable": variable}, cache=cache, verbose=False)
+
 
 
 ATLASES = {"deboyer_v2023": lambda: open_mld_deboyer(version="v2023"),

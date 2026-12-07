@@ -1237,15 +1237,24 @@ def test_mld_atlases_and_comparison(grid, tmp_path):
     assert int(pp.open_mld_deboyer(deb, min_obs=10 ** 6).mld.count()) == 0
     for v in ("5", "7.3"):
         p = sy.make_mld_sallee_like(tmp_path / f"s{v}.mat", mat_version=v, resolution=2.0)
-        inv = pp.mat_inventory(p)
-        assert inv.loc["mld", "shape"] == (180, 90, 12) and inv.loc["lon", "shape"] == (180,)
+        inv = pp.mat_inventory(p)                       # real layout: struct MLClimato, 12 x lat x lon
+        assert inv.loc["MLClimato.ML_depth", "shape"] == (12, 85, 180) and inv.loc["MLClimato.lon", "shape"] == (180,)
         sal = pp.open_mld_sallee(p)
-        assert sal.attrs["source_variable"] == "mld" and sal.mld.dims == ("month", "lat", "lon")
+        assert sal.attrs["source_variable"] == "MLClimato.ML_depth" and sal.mld.dims == ("month", "lat", "lon")
+        assert "mld_stderror" in sal and float(sal.mld.median()) < 200          # not nbobs (counts of ~300)
+        t = sy.make_mld_sallee_trend_like(tmp_path / f"t{v}.mat", mat_version=v, resolution=2.0)
+        tr = pp.open_mld_sallee_trend(t, climatology=p)
+        assert tr.attrs["source_variable"] == "MLtrend.ML_depth_trend" and tr.mld_trend.shape == (12, 85, 180)
+        assert "mld_trend_stderror" in tr and float(tr.lat.min()) == -78
+        assert pp.open_mld_sallee_trend(t, variable="ML_0_200stratif_trend", climatology=p).attrs[
+            "source_variable"] == "MLtrend.ML_0_200stratif_trend"
         assert float(sal.lon.min()) < -170 and np.all(np.diff(sal.lon) > 0)                 # 0-360 -> -180..180
         expect = sy.analytic_mld(-41.0, 59.0, 3.5, deep_factor=0.9)
         assert abs(float(sal.mld.sel(month=3, lat=59, lon=-41, method="nearest")) / expect - 1) < 0.5
     with pytest.raises(ValueError, match="cannot match|pass variable"):
         pp.open_mld_sallee(p, variable=None, lon="lon", lat="lon")
+    with pytest.raises(ValueError, match="not in"):
+        pp.open_mld_sallee(p, variable="no_such_field")
     # model with the NEMO online MLD
     tt = pd.date_range("2000-01-15", periods=24, freq="MS")
     mm = np.stack([sy.analytic_mld(grid.lon.values, grid.lat.values, t.month + 0.5) for t in tt])
@@ -1264,7 +1273,7 @@ def test_mld_atlases_and_comparison(grid, tmp_path):
         fig, _ = f()
         plt.close(fig)
     assert [s.name for s in pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=False)] == \
-        ["mld_deboyer_v2023", "mld_sallee2021"]
+        ["mld_deboyer_v2023", "mld_sallee2021", "mld_sallee2021_trends"]
 
 
 def test_density_unit_conversion(grid):
@@ -1612,7 +1621,7 @@ def test_datasets_yaml_and_status(tmp_path, monkeypatch):
         assert d["woa_variables"] == ("t", "s", "o", "n", "p", "i", "A") and d["mld"] is True
         assert d["woa_periods"] == ("annual", "seasonal", "monthly")
         st = pp.observation_status()
-        assert len(st) == 7 * 17 + 26 + 2 + 2 + 1 and (st.status == "to download").all()     # WOA annual+seasonal+monthly
+        assert len(st) == 7 * 17 + 26 + 2 + 3 + 1 and (st.status == "to download").all()     # WOA annual+seasonal+monthly; MLD: 3 files
         assert st.set_index("name").loc["woa23_A14_01"].description == "WOA23 AOU, spring (Apr-Jun), 1.00°"
         assert o["woa_seasonal"]["n"] == [pp.obs_path(f"woa23_n{c}_01") for c in ("13", "14", "15", "16")]
         os.makedirs(os.path.dirname(pp.obs_path("woa23_p00_01")), exist_ok=True)

@@ -114,13 +114,14 @@ def woa23_sources(variables=("t", "s", "o", "n", "p", "i"), periods=("annual", "
 
 def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_periods=("annual", "monthly"),
                         woa_resolution="1.00", socat=("yearly",), glodap=True, glodap_mapped=False, nsidc=True,
-                        mld=True, mld_deboyer=("v2023",), mld_sallee_trends=False,
+                        mld=True, mld_deboyer=("v2023",), mld_sallee_trends=True,
                         glodap_mapped_variables=None, glodap_mapped_source="archive"):
     """List of :class:`ObsSource` to download (nothing is downloaded).
 
     ``mld``: mixed-layer depth atlases (de Boyer Montégut ``mld_deboyer``
-    versions, Sallée et al. 2021 climatology, and its trends with
-    ``mld_sallee_trends``), see :mod:`pypisces.mld`."""
+    versions, Sallée et al. 2021 climatology and its 1970-2018 trends; both
+    files by default, ``mld_sallee_trends=False`` for the climatology only),
+    see :mod:`pypisces.mld`."""
     src = woa23_sources(woa_variables, woa_periods, woa_resolution) if woa_variables else []
     for kind in (socat or ()):
         src.append(ObsSource(

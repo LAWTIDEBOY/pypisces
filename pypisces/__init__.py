@@ -74,10 +74,10 @@ from .chau2022 import (
     plot_co2_flux_budget,
 )
 from .mld import (
-    open_mld_deboyer, open_mld_sallee, open_mld_atlases, mixed_layer_depth, find_model_mld, compare_mld,
+    open_mld_deboyer, open_mld_sallee, open_mld_sallee_trend, open_mld_atlases, mixed_layer_depth, find_model_mld, compare_mld,
     model_mld_climatology, mld_on_atlas, plot_mld_maps, plot_mld_zonal, plot_mld_seasonal, mat_inventory,
 )
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.23.10"
+__version__ = "0.24.0"

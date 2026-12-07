@@ -394,7 +394,7 @@ woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or 
 | GLODAPv2.2016b mapped | NOAA NCEI archive `0162565/.../GLODAPv2.2016b_MappedClimatologies.tar.gz`, GEOMAR mirror (`glodap_mapped_source="erddap"`: EMODnet ERDDAP) | 1° climatology, 33 depth surfaces, all variables (optional) |
 | Chau et al. (2022) | Copernicus Marine `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008` (doi:10.48670/moi-00047): `cmems_obs-mob_glo_bgc-car_{my,nrt}_irr-i` | monthly surface pCO2, air-sea CO2 flux, pH, TA, DIC, Ω, 0.25°, 1985– |
 | MLD de Boyer Montégut | SEANOE `seanoe.org/data/00806/91774` (v2023, v2022) | monthly MLD, 0.03 kg/m³ from 10 m, 1° |
-| MLD Sallée et al. (2021) | Zenodo record 5776180 (`GlobalML_Climato_1970_2018.mat`; trends with `mld_sallee_trends=True`) | MLD climatology 1970–2018 (MATLAB) |
+| MLD Sallée et al. (2021) | Zenodo record 5776180: `GlobalML_Climato_1970_2018.mat` and `GlobalML_Trend_1970_2018.mat` (both by default) | MLD climatology 1970–2018 (`MLClimato.ML_depth`, 0.5°) and trends (`MLtrend.ML_depth_trend`), MATLAB |
 | NSIDC Sea Ice Index v4 | `noaadata.apps.nsidc.org/NOAA/G02135/{north,south}/{daily,monthly}/data/` | daily extent, monthly extent and area (CSV) |
 | Copernicus Marine | `copernicusmarine` toolbox | any dataset, e.g. DUACS altimetry (`pp.cmems.ALTIMETRY_MONTHLY`) |
 
@@ -674,6 +674,7 @@ mld = T[pp.find_model_mld(T)]                              # mldr10_3 preferred 
 # or from T/S with the same criterion as the atlases:
 # tn, sn = pp.find_model_ts(T); mld = pp.mixed_layer_depth(T[tn], T[sn], threshold=0.03, ref_depth=10, bottom=grid.bathymetry)
 atlases = pp.open_mld_atlases()                            # {"deboyer_v2023": ..., "sallee2021": ...}
+trend = pp.open_mld_sallee_trend()                         # Sallée et al. 1970-2018 trends (month, lat, lon)
 on_atlas, stats = pp.compare_mld(mld, grid, atlases, period=(1991, 2020))
 stats.to_dataframe()                                       # per atlas and season: bias, rmse, corr, corr_log...
 pp.plot_mld_maps(on_atlas["deboyer_v2023"], atlases["deboyer_v2023"])   # winter / summer: model, obs, bias
@@ -704,10 +705,16 @@ climatology on each atlas grid (`--from-ts` to compute the MLD from T/S,
   months, for the deepest month of each cell ("max (winter)"), the shallowest
   ("min (summer)") and JFM/AMJ/JAS/OND. `corr_log` and `ratio_median` (median
   model/atlas) are less dominated by the few very deep winter values.
-* **The Sallée et al. file** is MATLAB (v5 or v7.3/HDF5). Its MLD array and
-  coordinates are detected automatically; `pp.mat_inventory(path)` lists the
+* **The Sallée et al. files** are MATLAB files (v5 and v7.3/HDF5 are both
+  read). The climatology is a structure `MLClimato` with `lon` (720), `lat`
+  (337) and monthly 12 × 337 × 720 fields: `ML_depth` (used, with
+  `ML_depth_stderror`), `ML_temp`, `ML_psal`, stratification fields,
+  `medianyear` and `nbobs`; only the needed fields are read. The trend file
+  (structure `MLtrend`, `ML_depth_trend` and other trends, no coordinates)
+  takes lon/lat from the climatology file. `pp.mat_inventory(path)` lists the
   content with statistics (median, range, most frequent value), and
-  `open_mld_sallee(variable=..., lon=..., lat=...)` sets them. The reader prints
+  `open_mld_sallee(variable=..., lon=..., lat=...)` /
+  `open_mld_sallee_trend(variable=...)` select other fields. The reader prints
   the variable it used and its median and range, and warns when one value
   dominates the field (a fill value or the wrong array). To use another
   variable in the comparison: `atl = pp.open_mld_atlases(); atl["sallee2021"] =
