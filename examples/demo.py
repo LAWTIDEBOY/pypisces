@@ -270,9 +270,10 @@ if a.wwf_arctic:
 # --------------------------------------------- multi-model benchmark heat map
 monthly = {v: getattr(a, f"woa_{v}_monthly", None) for v in "no"}
 if monthly["n"] and monthly["o"]:
-    LEV = [0, 50, 100, 200, 500, 1000]
-    obs_m = {"NO3": pp.to_model_units(pp.open_woa(monthly["n"], "n").sel(depth=LEV)),     # µmol/kg -> mmol/m3
-             "O2": pp.to_model_units(pp.open_woa(monthly["o"], "o").sel(depth=LEV))}
+    wm = {c: pp.open_woa(monthly[c], c) for c in "no"}
+    LEV = [z for z in (0, 50, 100, 200, 500, 800, 1000) if all(z in w.depth.values for w in wm.values())]   # WOA monthly NO3/O2: to 800 m
+    obs_m = {"NO3": pp.to_model_units(wm["n"].sel(depth=LEV)),     # µmol/kg -> mmol/m3
+             "O2": pp.to_model_units(wm["o"].sel(depth=LEV))}
     rgm = pp.RegularRegridder(grid, lon=obs_m["NO3"].lon, lat=obs_m["NO3"].lat)
     on_m = lambda da, ref: pp.interp_depth(rgm(pp.climatology(da)), ref.depth.values).where(ref.notnull())
     Am = {"NO3": on_m(no3, obs_m["NO3"]), "O2": on_m(ds["O2"], obs_m["O2"])}

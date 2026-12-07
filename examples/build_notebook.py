@@ -679,10 +679,12 @@ Here the models are the synthetic run ("Model A") and three deliberately degrade
 B has a seasonal cycle shifted by two months, C a bias plus noise, D only zonal means.
 """)
 code(r"""
-LEV = [0, 50, 100, 200, 500, 1000]                      # a few levels keep the arrays small
-t_m = pp.open_woa(obs_files["woa_monthly"]["t"], "t").sel(depth=LEV)
-s_m = pp.open_woa(obs_files["woa_monthly"]["s"], "s").sel(depth=LEV)
-obs_m = {v: pp.to_model_units(pp.open_woa(obs_files["woa_monthly"][c], c).sel(depth=LEV), temp=t_m, sal=s_m)
+wm = {c: pp.open_woa(obs_files["woa_monthly"][c], c) for c in "tson"}
+# a few levels keep the arrays small; only those present in every file (WOA23 monthly: NO3/O2 to 800 m, T/S to 1500 m)
+LEV = [z for z in (0, 50, 100, 200, 500, 800, 1000) if all(z in w.depth.values for w in wm.values())]
+print("benchmark levels (m):", LEV)
+t_m, s_m = wm["t"].sel(depth=LEV), wm["s"].sel(depth=LEV)
+obs_m = {v: pp.to_model_units(wm[c].sel(depth=LEV), temp=t_m, sal=s_m)
          for v, c in (("NO3", "n"), ("O2", "o"))}      # WOA µmol/kg -> model units (mmol/m3)
 tso = pp.to_teos10(t_m, s_m)
 obs_m["Θ"], obs_m["S_A"] = tso.CT, tso.SA

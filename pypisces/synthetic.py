@@ -281,7 +281,9 @@ def write_demo_files(directory=".", seamask=None, tripolar=None, monthly_obs=Tru
     for v, bias in (("n", 2.0), ("o", -5.0), ("t", 1.0), ("s", 1.0)):
         make_woa(v, bias=bias, seamask=seamask).to_netcdf(p[f"woa_{v}"])
         if monthly_obs:
-            make_woa(v, bias=bias, seamask=seamask, monthly=True).to_netcdf(p[f"woa_{v}_monthly"])
+            zmax = 800 if v in "noapiA" else 1500         # as WOA23: monthly nutrients/O2 to 800 m, T/S to 1500 m
+            make_woa(v, bias=bias, seamask=seamask, monthly=True,
+                     depths=WOA_DEPTHS[WOA_DEPTHS <= zmax]).to_netcdf(p[f"woa_{v}_monthly"])
     if currents:
         gu, gv, ssh = make_currents(mesh, nyears=nyears)
         gu.to_netcdf(p["gridU"])
@@ -1054,7 +1056,7 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
                                                                                   # writes other files in synthetic/
     os.makedirs(d, exist_ok=True)
     p = lambda *a: os.path.join(d, *a)                                       # noqa: E731
-    stamp = p(".tutorial_files_complete")
+    stamp = p(".tutorial_files_complete_v2")           # v2: monthly WOA depth limits as in WOA23
     if overwrite or not os.path.exists(stamp):
         f = write_demo_files(d, seamask=seamask)                             # grid, ptrc, grid_T/U/V, WOA, MLD...
         mesh = xr.open_dataset(f["mesh"])
