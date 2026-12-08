@@ -117,6 +117,28 @@ def _warn_missing_variables(seen):
                   f"pp.time_has_data(ds[{var!r}]) to keep the time steps with data.")
 
 
+def _clean_time(ds):
+    """Repeated time stamps (overlapping files, e.g. two runs or output sets
+    covering the same months) are merged: for each value the first valid one
+    is kept, so a variable present in only one of the overlapping files is
+    not lost. An unsorted time axis is sorted. A message says what was done."""
+    if "time" not in ds.dims or ds.sizes["time"] < 2 or "time" not in ds.indexes:
+        return ds
+    idx = ds.indexes["time"]
+    if idx.has_duplicates:
+        n = int(idx.duplicated().sum())
+        timeless = [v for v in ds.data_vars if "time" not in ds[v].dims]
+        bounds = [v for v in ds.data_vars if "time" in ds[v].dims and v.endswith("_bounds")]
+        merged = ds.drop_vars(timeless + bounds).groupby("time").first(skipna=True)
+        ds = merged.merge(ds[timeless]) if timeless else merged
+        print(f"open_nemo: {n} repeated time stamps (overlapping files?) merged into {ds.sizes['time']} time steps "
+              "(first valid value kept). Check the file pattern if this is not expected.")
+    elif not (idx.is_monotonic_increasing or idx.is_monotonic_decreasing):
+        ds = ds.sortby("time")
+        print("open_nemo: time steps were not in order (file names do not sort by date?): sorted by time.")
+    return ds
+
+
 def time_has_data(da, dim="time"):
     """Boolean per time step: True where ``da`` holds at least one valid
     value. Only the top level is read for 3-D fields (cheap on large lazy
@@ -247,6 +269,7 @@ def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, poi
         # XIOS: time_counter may be the start of the averaging period;
         # time_centered is what we want to plot against.
         ds = ds.assign_coords(time=np.asarray(ds["time_centered"].values)).drop_vars("time_centered")
+    ds = _clean_time(ds)
     if variables is not None:   # bounds kept by the per-file selection
         ds = ds.drop_vars([v for v in _STD_KEEP if v in ds.variables])
     if grid is not None:

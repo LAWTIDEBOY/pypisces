@@ -159,7 +159,7 @@ def benchmark(models, obs, metrics=DEFAULT_METRICS, modes=("space", "time", "spa
         out.append(xr.concat(per_var, dim="variable").expand_dims(model=[mname]))
     score = xr.concat(out, dim="model").rename("score")
     order = ["model", "variable"] + (["region"] if regions else []) + ["mode", "metric"]
-    return score.transpose(*order)
+    return score.transpose(*order).compute()   # a small table: computed (one pass over dask data)
 
 
 def relative_error(score, reference="median"):
@@ -167,6 +167,7 @@ def relative_error(score, reference="median"):
     the same row: (E - E_ref) / E_ref, where E is the metric turned into an
     error (``1 - corr``, ``|log std_n|``, ``|bias|``, RMSE...). Negative =
     better than the typical model."""
+    score = score.compute()                  # small table; may arrive lazy (dask)
     err = xr.concat([xr.apply_ufunc(ERROR_OF.get(str(m), lambda v: v * np.nan), score.sel(metric=m))
                      for m in score["metric"].values], dim="metric").assign_coords(metric=score["metric"])
     ref = err.median("model") if reference == "median" else err.mean("model")
@@ -175,6 +176,7 @@ def relative_error(score, reference="median"):
 
 def rank_models(score):
     """Rank of each model (1 = best) in every row, from the metric errors."""
+    score = score.compute()                  # small table; may arrive lazy (dask)
     err = xr.concat([xr.apply_ufunc(ERROR_OF.get(str(m), lambda v: v * np.nan), score.sel(metric=m))
                      for m in score["metric"].values], dim="metric").assign_coords(metric=score["metric"])
     from scipy.stats import rankdata

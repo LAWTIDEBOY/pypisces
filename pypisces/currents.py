@@ -310,7 +310,7 @@ def vector_stats(model, obs, dims=None, weights="area"):
     sm, so = np.hypot(model["u"], model["v"]), np.hypot(obs["u"], obs["v"])
     out = xr.Dataset({
         "vcorr": np.abs(rho).assign_attrs(long_name="vector correlation (Kundu 1976)"),
-        "veering": xr.apply_ufunc(np.angle, rho, kwargs={"deg": True}).assign_attrs(units="degree"),
+        "veering": xr.apply_ufunc(np.angle, rho, kwargs={"deg": True}, dask="allowed").assign_attrs(units="degree"),
         "rmsvd": np.sqrt(wmean(np.abs(wm - wo) ** 2)).assign_attrs(units="m/s"),
         "speed_bias": (wmean(sm) - wmean(so)).assign_attrs(units="m/s"),
         "speed_ratio": wmean(sm) / wmean(so),

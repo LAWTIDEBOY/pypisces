@@ -1872,3 +1872,33 @@ def test_variable_missing_from_some_files(files, grid, tmp_path, capsys):
     assert np.isnan(float(pp.volume_stat(x.isel(time=-1), grid, "integral")))          # nothing valid: NaN, not 0
     assert float(pp.volume_stat(x.isel(time=0), grid, "integral")) > 0
     assert int(pp.volume_stat(x.isel(time=-1), grid, "count")) == 0
+
+
+def test_overlapping_and_unsorted_files(files, grid, tmp_path, capsys):
+    import glob, warnings
+    import matplotlib
+    matplotlib.use("Agg")
+    src = xr.open_dataset(sorted(glob.glob(files["ptrc"]))[0])
+    n = src.sizes["time_counter"]
+    src.isel(time_counter=slice(0, n // 2 + 2)).to_netcdf(tmp_path / "Z_1m_a_ptrc_T.nc")       # names not in date order
+    src.isel(time_counter=slice(n // 2, None)).drop_vars("O2").to_netcdf(tmp_path / "A_1m_b_ptrc_T.nc")  # overlap, no O2
+    capsys.readouterr()
+    ds = pp.open_nemo(str(tmp_path / "*_1m_*_ptrc_T.nc"), grid=grid)
+    out = capsys.readouterr().out
+    assert "2 repeated time stamps" in out
+    assert ds.sizes["time"] == n and ds.indexes["time"].is_monotonic_increasing and not ds.indexes["time"].has_duplicates
+    assert bool(pp.time_has_data(ds.NO3).all()) and int(pp.time_has_data(ds.O2).sum()) == n // 2 + 2   # O2 kept
+    hov = pp.hovmoller(ds.NO3, grid)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        pp.plot_hovmoller(hov.isel(time=[3, 1, 2, 2, 0]))                  # unsorted and repeated: no warning
+    rng = np.random.default_rng(2)
+    ref = xr.DataArray(rng.normal(size=(12, 3, 10, 20)), dims=("time", "depth", "lat", "lon"),
+                       coords={"time": np.arange(12), "depth": [0.0, 50, 100], "lat": np.linspace(-50, 50, 10),
+                               "lon": np.linspace(0, 340, 20)})
+    score = pp.benchmark({"A": {"NO3": ref.chunk({"time": 4}) + 0.1}, "B": {"NO3": (ref * 1.3).chunk({"time": 4})}},
+                         {"NO3": ref.chunk({"time": 6})}, metrics=("corr", "std_n", "crmse_n", "nrmse", "nbias"),
+                         modes=("space", "time", "time_local", "spacetime"), weights="volume")
+    assert type(score.data).__name__ == "ndarray"                        # computed, not lazy
+    pp.plot_benchmark(score)                                              # dask inputs: no apply_ufunc error
+    pp.plot_benchmark(score, color="rank")

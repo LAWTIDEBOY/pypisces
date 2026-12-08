@@ -303,6 +303,10 @@ o2 = o2.compute()                                             # reads and reduce
 * **Explicit chunks** accept the standard names, e.g. `chunks={"time": 12,
   "depth": 25}`, or the file's own (`time_counter`, `deptht`). `chunks={}` gives
   one chunk per file and variable.
+* **Overlapping or unsorted files.** Repeated time stamps (two runs or output
+  sets covering the same months) are merged into one time step, keeping the
+  first valid value of each variable; a time axis out of order (file names that
+  do not sort by date) is sorted. `open_nemo` prints a message in both cases.
 * **Variables missing from some files.** When a variable is absent from some
   of the joined files (e.g. O2 written only some years, or a pattern that also
   catches another output set), xarray fills its time steps from those files

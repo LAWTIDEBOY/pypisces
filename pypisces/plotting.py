@@ -297,6 +297,12 @@ def plot_depth_section(da, x=None, ax=None, fig=None, cmap="viridis", vmin=None,
     if x is None:
         x = [d for d in da.dims if d != "depth"][0]
     da = da.transpose("depth", ...)
+    if x == "time" and da["time"].ndim == 1:      # repeated or unsorted times would break the cell edges
+        idx = da.indexes.get("time")
+        if idx is not None and idx.has_duplicates:
+            da = da.groupby("time").mean()
+        elif idx is not None and not idx.is_monotonic_increasing:
+            da = da.sortby("time")
     fig, ax = get_fig_ax(ax, fig, figsize)
     xv = da[x].values
     if x == "time":
