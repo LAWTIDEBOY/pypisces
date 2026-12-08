@@ -477,7 +477,9 @@ else:
                     depth_max=1000, title="NO3 per PPOW biome (mean ± std)");
 """)
 code(r"""
-# MEOW: coastal provinces (shelf, to 200 m) and realms
+# MEOW: coastal provinces and realms. The UNEP-WCMC MEOW polygons stop at the shelf edge; as in the original
+# MEOW definition, ocean cells within 200 nautical miles of the coast take the nearest ecoregion (offshore_km=370,
+# the default; offshore_km=0 for the polygons only)
 meow = pp.meow_masks(grid, level="province", path=src)
 realms = pp.meow_masks(grid, level="realm", path=src)
 print(meow, realms, sep="\n")

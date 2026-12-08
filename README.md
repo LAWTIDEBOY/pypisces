@@ -866,7 +866,12 @@ pp.plot_map(arctic.where(clim.isel(depth=0)), polar="north")
 ```
 
 MEOW and PPOW are one UNEP-WCMC shapefile in `data/masks/meow_ppow/` (232 MEOW +
-37 PPOW features). Any shapefile already in that folder is used, whatever its
+37 PPOW features). In that layer the MEOW polygons stop at the shelf edge (the PPOW
+provinces cover the ocean beyond), so on a 1-2° grid only a thin coastal fringe
+falls inside them. `meow_masks` therefore gives the ocean cells within 370 km
+(200 nautical miles, the original MEOW extent) of the coast the nearest
+ecoregion (`offshore_km=`; 0 for the cells inside the polygons only). The coast
+is the model land plus the MEOW polygons far from it (small islands). Any shapefile already in that folder is used, whatever its
 name (copy it there by hand if the server is unreachable); nothing is downloaded
 when it is there. The download shows a progress line; polygons are simplified
 on the server to 0.01° (~1 km) to keep it small (`pp.download_meow_ppow(simplify=None)`

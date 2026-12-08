@@ -95,6 +95,55 @@ def _fill_nearest(codes, lon, lat, valid, max_dist_km, coast_only=False):
     return out
 
 
+def _extend_offshore(codes, geometries, geom_codes, lon, lat, valid, km, crs=None, island_km=None):
+    """Give unassigned ocean cells within ``km`` of the coast (nearest land
+    cell, on the sphere) the code of the nearest polygon, found through the
+    polygon vertices (also within ``km``). Used for MEOW ecoregions, which
+    extend 200 nautical miles offshore in their original definition but stop
+    at the shelf edge in the UNEP-WCMC MEOW/PPOW layer."""
+    import shapely
+    todo = valid & (codes == 0)
+    if not todo.any() or valid.all():
+        return codes
+    xy, cv = [], []
+    for g, c in zip(geometries, geom_codes):
+        if g is None or g.is_empty:
+            continue
+        v = shapely.get_coordinates(g)
+        xy.append(v)
+        cv.append(np.full(len(v), c, "int32"))
+    if not xy:
+        return codes
+    xy, cv = np.concatenate(xy), np.concatenate(cv)
+    vx, vy = xy[:, 0], xy[:, 1]
+    if crs is not None:
+        from pyproj import Transformer
+        vx, vy = Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform(vx, vy)
+    ok = np.isfinite(vx) & np.isfinite(vy)
+    land = ~valid & np.isfinite(lon) & np.isfinite(lat)
+    if not ok.any():
+        return codes
+    if island_km is None:                               # ~ two cells of the grid
+        island_km = 2 * float(np.nanmedian(np.abs(np.diff(lat, axis=0)))) * 111.2 if lat.ndim == 2 and lat.shape[0] > 1 \
+            else 200.0
+    if not land.any():
+        lon, lat, land = np.array([0.0]), np.array([-90.0]), np.array([True])   # no land: polygons only
+    chord = lambda d: 2 * EARTH_RADIUS_KM * np.arcsin(np.clip(d / 2, 0, 1))      # noqa: E731
+    pts = lonlat_to_xyz(lon[todo], lat[todo])
+    land_tree = cKDTree(lonlat_to_xyz(lon[land], lat[land]))
+    vxyz = lonlat_to_xyz(vx[ok], vy[ok])
+    # coast = model land, plus the polygon vertices far from model land (small islands are not land on a
+    # 1-2° grid, but their shelf polygons are there)
+    island = chord(land_tree.query(vxyz)[0]) > island_km
+    coast = np.concatenate([lonlat_to_xyz(lon[land], lat[land]), vxyz[island]])
+    d_coast = chord(cKDTree(coast).query(pts)[0])
+    d_poly, i = cKDTree(vxyz).query(pts)
+    hit = (d_coast <= km) & (chord(d_poly) <= km)
+    out = codes.copy()
+    out.flat[np.flatnonzero(todo)[hit]] = cv[ok][i[hit]]
+    return out
+
+
 def _resolution_km(target, lon):
     if isinstance(target, ORCAGrid):
         return target.nominal_resolution_km
@@ -163,7 +212,8 @@ class RegionMask:
         return cls(da, names, name or codes.name or "regions", ocean=xr.DataArray(valid, dims=dims, coords=coords))
 
     @classmethod
-    def from_polygons(cls, geometries, labels, target, name="regions", fill_coast=False, max_dist_km=None, crs=None):
+    def from_polygons(cls, geometries, labels, target, name="regions", fill_coast=False, max_dist_km=None, crs=None,
+                      offshore_km=None):
         """Rasterise polygons onto ``target``.
 
         ``labels`` gives the region name of each geometry; several geometries
@@ -181,6 +231,9 @@ class RegionMask:
         True for all such cells, ``"coast"`` only for cells next to land
         (fixes coarse model coastlines without pushing open-ocean region
         boundaries outward).
+        ``offshore_km``: ocean cells outside every polygon but within this
+        distance of the coast take the nearest polygon (e.g. 370 km = 200
+        nautical miles for MEOW ecoregions clipped at the shelf edge).
         """
         import shapely
 
@@ -216,6 +269,9 @@ class RegionMask:
                     continue
                 inside = shapely.contains_xy(geom, xs[sel], ys[sel]) | shapely.intersects_xy(geom, xs[sel], ys[sel])
                 out.flat[np.flatnonzero(sel)[inside]] = code_of[lab]
+        if offshore_km:
+            out = _extend_offshore(out, geometries, [code_of[lab] for lab in labels], lon, lat, valid,
+                                   float(offshore_km), crs)
         if fill_coast:
             out = _fill_nearest(out, lon, lat, valid, max_dist_km or 1.0 * _resolution_km(target, lon),
                                 coast_only=(fill_coast == "coast"))
@@ -966,6 +1022,7 @@ def _prop(p, names):
 
 
 def meow_ppow_masks(source=None, target=None, level="province", kind=None, fill_coast=None, max_dist_km=None,
+                    offshore_km=None,
                     select=None, realm=None, province=None, name=None):
     """MEOW/PPOW regions on ``target`` (ORCAGrid or regular grid).
 
@@ -1039,7 +1096,8 @@ def meow_ppow_masks(source=None, target=None, level="province", kind=None, fill_
     name = f"{(name or kind or 'meow_ppow').lower()}_{level}" + (f"_{'_'.join(sorted(realms))}" if realms else "")
     name = name.replace(" ", "_")
     rm = RegionMask.from_polygons([keep_g[k] for k in order], [labels[k] for k in order], target, name=name,
-                                  fill_coast=fill_coast, max_dist_km=max_dist_km, crs=native_crs)
+                                  fill_coast=fill_coast, max_dist_km=max_dist_km, crs=native_crs,
+                                  offshore_km=offshore_km)
     # codes in alphabetical order of names for readability
     srt = sorted(rm.names.items(), key=lambda kv: kv[1])
     remap = {old: new + 1 for new, (old, _) in enumerate(srt)}
@@ -1050,11 +1108,24 @@ def meow_ppow_masks(source=None, target=None, level="province", kind=None, fill_
     return RegionMask(codes, {remap[o]: n for o, n in srt}, name, ocean=rm.ocean)
 
 
-def meow_masks(target=None, level="ecoregion", realm=None, province=None, path=None, **kw):
+#: MEOW ecoregions extend 200 nautical miles offshore (Spalding et al. 2007)
+MEOW_OFFSHORE_KM = 370.4
+
+
+def meow_masks(target=None, level="ecoregion", realm=None, province=None, path=None, offshore_km=MEOW_OFFSHORE_KM,
+               **kw):
     """MEOW coastal regions (Spalding et al. 2007; TYPE = "MEOW" features of
     the MEOW/PPOW shapefile) on ``target``: ``level`` = "ecoregion" (232),
-    "province" (62) or "realm" (12). See :func:`meow_ppow_masks`."""
+    "province" (62) or "realm" (12). See :func:`meow_ppow_masks`.
+
+    In the UNEP-WCMC layer the MEOW polygons stop at the shelf edge (the PPOW
+    provinces cover the ocean beyond), so on a 1-2° grid only a thin coastal
+    fringe falls inside them. As in the original definition of MEOW (200
+    nautical miles offshore), ocean cells within ``offshore_km`` (default
+    370 km) of the coast take the nearest ecoregion. ``offshore_km=0`` keeps
+    only the cells inside the polygons."""
     kw.setdefault("fill_coast", False)
+    kw["offshore_km"] = offshore_km
     kw.setdefault("name", "meow")
     return meow_ppow_masks(path, target, level=level, kind="MEOW", realm=realm, province=province, **kw)
 

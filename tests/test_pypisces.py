@@ -1902,3 +1902,28 @@ def test_overlapping_and_unsorted_files(files, grid, tmp_path, capsys):
     assert type(score.data).__name__ == "ndarray"                        # computed, not lazy
     pp.plot_benchmark(score)                                              # dask inputs: no apply_ufunc error
     pp.plot_benchmark(score, color="rank")
+
+
+def test_meow_offshore_extension(grid, tmp_path):
+    import shapely.geometry as sg
+    from pypisces import regions
+    lon, lat = grid.lon.values, grid.lat.values
+    ocean = grid.mask.isel(depth=0).values if "depth" in grid.mask.dims else grid.mask.values
+    # a thin "shelf" polygon (as UNEP-WCMC MEOW) along a coast of the test grid, and an isolated island shelf
+    j, i = np.argwhere(ocean & ~np.roll(ocean, 1, axis=1))[len(np.argwhere(ocean & ~np.roll(ocean, 1, axis=1))) // 2]
+    x0, y0 = float(lon[j, i]), float(lat[j, i])
+    feats = [{"type": "Feature", "geometry": sg.mapping(sg.box(x0 - 0.3, y0 - 6, x0 + 0.3, y0 + 6)),
+              "properties": {"TYPE": "MEOW", "ECOREGION": "Coast", "PROVINC": "P1", "REALM": "R1"}}]
+    shp = regions.write_shapefile(tmp_path / "shelf.shp", feats)
+    thin = pp.meow_masks(grid, path=shp, offshore_km=0)
+    wide = pp.meow_masks(grid, path=shp)                                   # default: 370 km offshore
+    assert int((wide.codes > 0).sum()) > 1.5 * max(int((thin.codes > 0).sum()), 1)
+    import shapely
+    box = sg.box(x0 - 0.3, y0 - 6, x0 + 0.3, y0 + 6)
+    sel = wide.codes.values > 0                                           # labelled cells stay within ~370 km
+    near = shapely.get_coordinates(shapely.segmentize(box.exterior, 0.05))
+    xyz = pp.regions.lonlat_to_xyz(near[:, 0], near[:, 1])
+    d = pp.regions.cKDTree(xyz).query(pp.regions.lonlat_to_xyz(lon[sel], lat[sel]))[0]
+    km = 2 * pp.regions.EARTH_RADIUS_KM * np.arcsin(d / 2)
+    inside = shapely.contains_xy(box, lon[sel], lat[sel])
+    assert float(km[~inside].max()) <= 370.4 + 1e-6
