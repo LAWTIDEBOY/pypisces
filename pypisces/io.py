@@ -47,11 +47,14 @@ _STD_KEEP = ("time_centered", "time_centered_bounds", "time_counter_bounds")
 
 
 def _distributed_client():
-    """True when a dask.distributed client is active (workers are processes)."""
+    """True when a dask.distributed client is active and its workers are
+    separate processes (started by a nanny). Workers that are threads of this
+    process (``LocalCluster(processes=False)``) share the netCDF4/HDF5 library,
+    which is not thread-safe: files are then opened serially."""
     try:
         from distributed import get_client
-        get_client()
-        return True
+        workers = get_client().scheduler_info().get("workers", {})
+        return bool(workers) and all(w.get("nanny") for w in workers.values())
     except Exception:
         return False
 

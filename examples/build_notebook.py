@@ -1404,19 +1404,117 @@ fig.tight_layout()
 md(r"""
 ## 16. Large datasets (ORCA1 / ORCA025, long runs)
 
-* `pp.open_nemo(files, grid=grid)` opens many (or large) files lazily with dask (automatic chunks); all reductions
-  (`*_stat`, `RegionMask.stat`, regridding) are dask-aware and run per chunk: call `.compute()` or `.load()` at the end.
-* Build a `RegularRegridder` once and reuse it for every variable / time step.
-* Rasterise polygon masks once and keep them with `RegionMask.to_netcdf` / `from_netcdf`.
-* `benchmark` on full 3-D monthly fields is memory-hungry (model × variable × 12 × 102 levels × 1°): select
-  levels or layers (as above), or chunk with dask.
-* Currents: rotate to east/north **before** regridding or averaging vectors (`geo_currents` then
-  `regrid_vectors`); compare monthly model output with monthly-averaged altimetry
-  (`open_altimetry(..., monthly=True)`): daily maps contain more eddy energy.
+A real run is a series of files (one per month or year), often larger than the memory. `pp.open_nemo` opens them
+**lazily** with dask: nothing is read until a result is computed, every diagnostic (`*_stat`, `RegionMask.stat`,
+`RegularRegridder`, `climatology`...) is applied chunk by chunk, and several results computed together share one
+pass over the files. The example below runs this workflow end to end:
+
+1. (optional) start a `dask.distributed` cluster to work in parallel and watch progress;
+2. open a multi-file run with only the variables needed;
+3. look at the chunks before computing anything;
+4. build several diagnostics lazily (inventory, regional means, a regridded climatology);
+5. compute them **in one pass** (`dask.compute`), then save the small results to netCDF so the files are read once.
+
+With the synthetic case, the 24 monthly fields are first written as 24 monthly files, like XIOS outputs.
+With a real run, `files` is simply your file pattern (`model_files["ptrc"]`).
+""")
+code(r"""
+import glob, os, time
+import dask
+
+if USE_SYNTHETIC:                                       # write the synthetic run as 24 monthly files (once)
+    run_dir = os.path.join(os.path.dirname(model_files["ptrc"]), "monthly_files")
+    if len(glob.glob(os.path.join(run_dir, "*_ptrc_T.nc"))) < 24:
+        os.makedirs(run_dir, exist_ok=True)
+        src = xr.open_dataset(model_files["ptrc"])
+        for t in range(src.sizes["time_counter"]):
+            one = src.isel(time_counter=[t])
+            d = pd.Timestamp(one.time_counter.values[0])
+            one.to_netcdf(os.path.join(run_dir, f"ORCA2_1m_{d:%Y%m}01_{d:%Y%m}{d.days_in_month}_ptrc_T.nc"))
+    files = os.path.join(run_dir, "ORCA2_1m_*_ptrc_T.nc")
+else:
+    files = model_files["ptrc"]                         # e.g. '/scratch/me/run42/ORCA1_1m_*_ptrc_T.nc'
+print(len(glob.glob(files)), "files,", round(sum(os.path.getsize(f) for f in glob.glob(files)) / 1e9, 2), "GB on disk")
+""")
+code(r"""
+# 1. optional: a local dask cluster (threads here; on an HPC node use processes, e.g. n_workers=8,
+#    threads_per_worker=1, memory_limit="4GB": open_nemo then reads the file metadata in parallel).
+#    Without a client, dask uses threads in this process.
+try:
+    from dask.distributed import Client, LocalCluster
+    client = Client(LocalCluster(n_workers=1, threads_per_worker=4, processes=False, dashboard_address=None))
+    print(client)
+except ImportError:
+    client = None
+    print("dask.distributed not installed: the default threaded scheduler is used")
+""")
+code(r"""
+# 2. open lazily, only the variables needed (selected in each file as it is opened)
+t0 = time.perf_counter()
+big = pp.open_nemo(files, grid=grid, variables=["NO3", "O2"])
+print(f"opened in {time.perf_counter() - t0:.1f} s; nothing read yet")
+# 3. the chunks: time and depth split into ~128 MiB pieces, each horizontal field kept whole
+big.NO3.data
+""")
+code(r"""
+print(f"NO3: {big.NO3.nbytes / 1e9:.2f} GB in memory if loaded, chunks {big.NO3.data.chunksize}, "
+      f"{big.NO3.data.npartitions} chunks")   # chunks never cross files: here one chunk per monthly file
+# other chunks, e.g. one time step per chunk:  pp.open_nemo(files, grid=grid, chunks={"time": 1})
+""")
+code(r"""
+# 4. lazy diagnostics: nothing is computed in this cell
+o2_inv = (pp.volume_stat(pp.to_mol_m3(big.O2), grid, "integral", zmax=1000) / 1e15).assign_attrs(
+    long_name="O2 inventory 0-1000 m", units="Pmol")                                        # monthly
+no3_basins = masks["open_ocean"].volume_mean(big.NO3, grid, zmax=100)                       # (region, time), 0-100 m
+rg1 = pp.RegularRegridder(grid, dlon=1, dlat=1)                                             # weights built once
+no3_clim_1deg = rg1(pp.climatology(big.NO3.isel(depth=slice(0, 10))))                      # monthly clim., top levels
+print(type(o2_inv.data).__name__, o2_inv.data.npartitions, "chunks |",
+      type(no3_clim_1deg.data).__name__, no3_clim_1deg.shape)
+""")
+code(r"""
+# 5. compute everything in ONE pass over the files (each chunk read once for the three results)
+import warnings
+warnings.filterwarnings("ignore", message=".*large graph.*")   # the grid weights travel with the graph: harmless
+t0 = time.perf_counter()
+o2_inv, no3_basins, no3_clim_1deg = dask.compute(o2_inv, no3_basins, no3_clim_1deg)
+print(f"computed in {time.perf_counter() - t0:.1f} s")
+out_dir = pp.data_dir("derived")
+xr.Dataset({"O2_inventory_0_1000m": o2_inv,
+            "NO3_0_100m_by_basin": no3_basins}).to_netcdf(os.path.join(out_dir, "example_large_timeseries.nc"))
+no3_clim_1deg.to_dataset(name="NO3").to_netcdf(os.path.join(out_dir, "example_large_NO3_clim_1deg.nc"),
+                                               encoding={"NO3": {"zlib": True, "complevel": 4}})
+print("saved to", out_dir, "-> later sessions read these small files instead of the run")
+fig, axes = plt.subplots(1, 3, figsize=(20, 4))
+pp.plot_timeseries(o2_inv, ax=axes[0], title="O2 inventory 0–1000 m [Pmol]")
+for r in no3_basins.region.values:
+    axes[1].plot(no3_basins.time, no3_basins.sel(region=r), label=str(r))
+axes[1].set_title("NO3 0–100 m by basin [mmol/m3]"); axes[1].legend(fontsize=7)
+pp.plot_map(no3_clim_1deg.isel(depth=0).sel(month=1), ax=axes[2], title="NO3 surface, January (1° climatology)")
+fig.tight_layout()
+""")
+code(r"""
+if client is not None:
+    client.close()
+""")
+md(r"""
+**Tips for large runs**
+
+* Open only what you need: `variables=[...]`, then `isel(depth=slice(...))` or `sel(time=slice("1990", "2019"))`
+  before reducing; the unneeded chunks are never read.
+* Chain the lazy results and compute them together with `dask.compute(a, b, c)`: one pass over the files instead of
+  one per result. `.persist()` keeps an intermediate field in (distributed) memory when it is reused many times.
+* Save the reduced results (`to_netcdf`, or `pp.cached(name, compute, sources=...)`, which recomputes only when the
+  run files change) and work from them afterwards.
+* Chunk sizes of 50–200 MB work well; ORCA025 3-D fields (~440 MB per time step) are split over depth automatically.
+  Horizontal fields must stay in one chunk for the horizontal statistics and the regridder (the default).
+* Build a `RegularRegridder` once and reuse it; rasterise polygon masks once and keep them with
+  `RegionMask.to_netcdf` / `from_netcdf`.
+* `benchmark` on full 3-D monthly fields is memory-hungry: select levels or layers first.
 * Quantiles are the most expensive statistics (~1 s per ORCA025 level and time step for 180 latitude bins).
-* Units: the model stays in its units (PISCES: mmol/m³, read from the `units` attribute); observations in µmol/kg
-  are converted with `pp.to_model_units` (seawater density from T/S); `pp.to_obs_units` does the reverse. Check
-  whether NO3/PO4 are written in carbon units in your version. Integrals of mmol/m³ × m³ give mmol (× 1e-3 for mol).
+* On a cluster, start the dask client in a batch job (`n_workers` = cores, `threads_per_worker=1`,
+  `memory_limit` per worker); downloads must be done beforehand on a login node.
+* Units: the model stays in its units (PISCES: mmol/m³, read from the `units` attribute); integrals of mmol/m³ × m³
+  give mmol (`pp.to_mol_m3` first to get mol).
 """)
 
 nb = nbf.v4.new_notebook(cells=cells, metadata={
