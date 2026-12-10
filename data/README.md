@@ -15,6 +15,8 @@ data/
     mld/        MLD climatologies: de Boyer Montégut (netCDF), Sallée et al. 2021 (MATLAB)
     phc/        PHC3.0 temperature and salinity (phc3.0_annual.nc, phc3.0_seasonal.nc)
     dfe/        Huang et al. (2022) monthly dissolved iron (Monthly_dFe_V2.nc)
+    pypisces_data/  pre-processed atlases of the pypisces data repository (pp.datarepo):
+                npp/ (CbPM, VGPM, Arctic NPP), chl/ (Johnson 2013, OC-CCI Arctic), maredat/
     cmems/      Copernicus Marine subsets (pp.cmems_subset); chau2022/: Chau et al. (2022) pCO2 and CO2 fluxes
     manifest.json
   masks/      region masks (see masks/README.md)

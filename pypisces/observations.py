@@ -116,7 +116,9 @@ def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_period
                         woa_resolution="1.00", socat=("yearly",), glodap=True, glodap_mapped=False, nsidc=True,
                         mld=True, mld_deboyer=("v2023",), mld_sallee_trends=True,
                         glodap_mapped_variables=None, glodap_mapped_source="archive",
-                        phc=True, phc_periods=("annual", "seasonal"), dfe=True):
+                        phc=True, phc_periods=("annual", "seasonal"), dfe=True,
+                        pypisces_data=("npp", "chl", "arctic_npp"), maredat=("Diatoms", "Microzooplankton",
+                                                                         "Mesozooplankton"), poc=False):
     """List of :class:`ObsSource` to download (nothing is downloaded).
 
     ``mld``: mixed-layer depth atlases (de Boyer Montégut ``mld_deboyer``
@@ -125,7 +127,16 @@ def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_period
     see :mod:`pypisces.mld`. ``phc``: PHC3.0 temperature and salinity
     (``phc_periods``: annual and seasonal files), see :mod:`pypisces.phc`.
     ``dfe``: Huang et al. (2022) monthly dissolved iron climatology
-    (``Monthly_dFe_V2.nc``), see :mod:`pypisces.dfe`."""
+    (``Monthly_dFe_V2.nc``), see :mod:`pypisces.dfe`.
+
+    Pre-processed atlases of the pypisces data repository (downloaded from
+    that repository, not from the original providers, see
+    :mod:`pypisces.datarepo`): ``pypisces_data``: ``"npp"`` (CbPM and VGPM
+    NPP climatologies), ``"chl"`` (Johnson et al. 2013 Southern Ocean and
+    OC-CCI Arctic chlorophyll), ``"arctic_npp"`` (Lewis et al. 2020 and
+    CMEMS Arctic NPP); ``maredat``: MAREDAT plankton groups (default: the
+    three with a PISCES counterpart, 0.8 GB each; ``True`` for all seven,
+    ~8.8 GB; ``()`` for none); ``poc``: the POC database (CSV)."""
     src = woa23_sources(woa_variables, woa_periods, woa_resolution) if woa_variables else []
     for kind in (socat or ()):
         src.append(ObsSource(
@@ -149,6 +160,9 @@ def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_period
     if dfe:
         from .dfe import dfe_sources
         src += dfe_sources()
+    if pypisces_data or maredat or poc:
+        from .datarepo import repo_sources
+        src += repo_sources(tuple(pypisces_data or ()), maredat=maredat or (), poc=poc)
     if glodap_mapped:
         cit = "Lauvset et al. (2016) ESSD 8, 325-340, doi:10.5194/essd-8-325-2016"
         if glodap_mapped_source == "erddap":
@@ -445,6 +459,8 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
                                 "downloaded": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")}
         except Exception as err:
             failed[s.name] = f"{type(err).__name__}: {err}"
+            if s.extra.get("manual_url"):
+                failed[s.name] += f" -- download it by hand from {s.extra['manual_url']} to {dest}"
             manifest.setdefault("_failed", {})[s.name] = failed[s.name]
             if verbose:
                 print(f"  FAILED {s.name}: {failed[s.name]}")

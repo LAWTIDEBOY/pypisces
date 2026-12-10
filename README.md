@@ -805,6 +805,61 @@ units attributes are swapped in the file; `open_dfe` goes by the dimension names
 `pp.convert_units(da, "nmol/L")` converts any concentration (per volume, or per
 mass with the seawater density).
 
+## Pre-processed atlases of the pypisces data repository
+
+Some observational products are used after a pre-processing (averaging many
+satellite images, regridding...). These files were deposited once in a public
+folder of the French government drive (`pp.datarepo.REPO_FOLDER_URL`,
+https://fichiers.numerique.gouv.fr/explorer/items/8c5bd6de-162e-42df-b644-779671e1f47b)
+and `pp.download_observations(**pp.download_settings())` fetches them from
+there (not from the original providers) into `<data>/obs/pypisces_data/`
+(`npp/`, `chl/`, `maredat/`). If the server answers with a web page (bot
+protection on some networks), the error message gives the folder link and the
+local path where to put the file by hand.
+
+| catalogue name | file | content | period | grid | units |
+|---|---|---|---|---|---|
+| `npp_cbpm_clim` | `CBPM_CLIM.mat` | NPP, Carbon-based Production Model (Westberry et al. 2008), Oregon State Ocean Productivity | monthly climatology | 1° | mg C m⁻² d⁻¹ |
+| `npp_vgpm_clim` | `VGPM_CLIM.mat` | NPP, Vertically Generalized Production Model (Behrenfeld and Falkowski 1997) | monthly climatology | 1° | mg C m⁻² d⁻¹ |
+| `chl_johnson2013_1x1`, `chl_johnson2013` | `Johnson2013_*.npy` | SeaWiFS chlorophyll a, Southern Ocean algorithm of Johnson et al. (2013, JGR Oceans, doi:10.1002/jgrc.20270), south of 30°S | mean of 157 months, 1997-09 – 2010-09 | 1° and 1/12° | mg m⁻³ |
+| `chl_occci_arctic` | `OCCCI_CLIMATOLOGY_2000_2019_May_Sept_Mean_CHL_025deg.nc` | Arctic chlorophyll a, OC-CCI (Copernicus Marine OCEANCOLOUR_ARC_BGC_L4_MY_009_124) | May–September mean, 2000–2019 | 0.25° | mg m⁻³ |
+| `npp_arctic_lewis2020` | `NPP_ARRIGO_2003_2018_reg.npy` | Arctic NPP, Lewis et al. (2020a, JGR Oceans, doi:10.1029/2019JC015706; 2020b, Science, doi:10.1126/science.aay8380) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ (assumed) |
+| `npp_arctic_cmems` | `NPP_CMEMS_2003_2018_reg.npy` | Arctic NPP, Copernicus Marine OC-CCI global product (OCEANCOLOUR_GLO_BGC_L4_MY_009_104) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ (assumed) |
+| `maredat_<group>` | `MarEDat*.nc` | MAREDAT plankton carbon biomass and abundance (Buitenhuis et al. 2013, ESSD, doi:10.5194/essd-5-227-2013) | climatological months | 1°, 33 depths | µg C L⁻¹ |
+| `poc_database` | `Global_POC_Database_2026-08-14.csv` | POC point data (opt-in, `poc=True`; no reader yet) | | | |
+
+```python
+cbpm = pp.open_npp_satellite("cbpm")              # (month, lat, lon), mg C m-2 d-1
+npp = pp.model_npp(diad, grid)                    # INTPP (or TPP / PPPHYN+PPPHYD integrated), mg C m-2 d-1
+pp.npp_total(npp.mean("time"), area=grid.area)    # Pg C / yr
+so = pp.open_chl_johnson2013()                    # 1°; resolution="high" for 1/12°
+chl = pp.model_surface_chl(ds)                    # CHL, or NCHL + DCHL (+ PCHL)
+arc_chl = pp.open_chl_occci_arctic()              # May-Sept mean
+arc_npp = pp.open_npp_arctic("lewis")             # or "cmems"
+dia = pp.maredat_to_model_units(pp.open_maredat("Diatoms", depth_max=200))   # mmol C m-3
+mu = pp.matchup(pp.climatology(ds.PHY2), grid, "lon", "lat", "depth", "time", obs="obs",
+                data=pp.maredat_points(dia))       # same calendar month
+```
+
+Notes:
+
+* The CbPM/VGPM arrays are stored as (180 latitudes from 89.5°S, 360 longitudes
+  from 179.5°W, 12 months); the months averaged are not in the files (give
+  `period=` to record them). NaN = no data (land, sea ice, polar night): the
+  notebook compares the model only where and when the products have data.
+* The Johnson et al. (2013) months are read from the pickled time stamps
+  *without* unpickling (the dates are decoded from their bytes).
+* The Arctic NPP files are bare arrays (721 × 1437): the reader assumes
+  latitudes −90…90 every 0.25° (rows from the south, consistent with the data
+  north of 50°N) and longitudes from −180° every 0.25°, in mg C m⁻² d⁻¹
+  (`pp.satellite.ARCTIC_NPP_GRID`); `lon=`, `lat=`, `units=` override them.
+* MAREDAT: one file per group (0.8–2 GB). By default only the three groups with
+  a PISCES counterpart are downloaded: diatoms (`PHY2`), microzooplankton
+  (`ZOO`), mesozooplankton (`ZOO2`); add `Coccolithophores`, `Phaeocystis`
+  (both part of the PISCES nanophytoplankton `PHY`), `Foraminifers`,
+  `Macrozooplankton` (no counterpart) to `maredat:` in `datasets.yaml`, or
+  `maredat=True` for all. Most cells are empty: compare by match-ups.
+
 ## TEOS-10 Θ–S_A diagrams
 
 Following TEOS-10 (https://www.teos-10.org), properties are expressed as
@@ -1117,6 +1172,9 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `mld.py` | MLD atlases, `mixed_layer_depth`, `compare_mld`, MLD plots |
 | `phc.py` | PHC3.0 temperature and salinity: `open_phc` (annual, seasonal) |
 | `dfe.py` | Huang et al. (2022) dissolved iron climatology: `open_dfe` |
+| `datarepo.py` | pre-processed atlases of the pypisces data repository: `repo_sources`, file list and links |
+| `satellite.py` | satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Johnson 2013, OC-CCI Arctic); `model_npp`, `model_surface_chl`, `npp_total` |
+| `maredat.py` | MAREDAT plankton biomass: `open_maredat`, `maredat_to_model_units`, `maredat_points`, `maredat_inventory` |
 | `chau2022.py` | Chau et al. (2022) pCO2/CO2 flux product: `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
 | `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup`, `points_from_grid` |
 | `periods.py` | model/observation periods: `check_overlap`, `align_months`, `month_index`, `climatology_note` |
@@ -1159,10 +1217,16 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 * **Maps on the native grid** draw each cell with `pcolormesh`; very distorted
   cells near the north fold may show small artefacts at high latitude: plot the
   regridded field (`regrid_to_regular`) for publication maps of the Arctic.
-* **Land on maps.** Land is drawn in dark grey (`land_color` "0.6"), without a
-  coastline line. Natural Earth land (cartopy) is used only when its shapefile
-  is on disk; otherwise maps show the model's own land (masked cells), and
-  nothing is downloaded at plot time (safe on HPC compute nodes). Download it
+* **Land and "no data" on maps.** The map background is white (`background`):
+  cells without a value that are not land (sea ice, polar night, regions an
+  atlas does not cover...) stay white, while land is drawn in grey
+  (`land_color` "0.6"), without a coastline line, so the two cannot be
+  confused. The land comes from Natural Earth when its shapefile is on disk,
+  and from the model mask when one is given: `pp.plot_map(da, land_mask=grid)`,
+  or once for every map, `pp.plotting.MAP_DEFAULTS["land_mask"] = grid` (fields
+  of other shapes ignore it). With neither, cells without a value are drawn
+  in grey as before, with a warning. Nothing is downloaded at plot time (safe
+  on HPC compute nodes). Download it
   once on a machine with internet access: `pp.download_natural_earth()` (110m
   and 50m land and coastlines, ~2.5 MB, into `<data>/cartopy`; `scales=("110m",
   "50m", "10m")` for detailed regional maps). It tries the Natural Earth server,
@@ -1172,6 +1236,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
   `land` = `"auto"` (default), `True` (always, cartopy downloads if needed),
   `"mask"` (model land only) or `False`; `coastlines` = `False` (default),
   `"auto"` (Natural Earth if on disk) or `True`; `land_color` (`"0.6"`);
+  `background` (`"white"`, "no data"); `land_mask` (e.g. the grid);
   `scale` = `"auto"`, `"110m"`, `"50m"`, `"10m"`.
 * Model and observations must be on the same grid for Taylor statistics: regrid
   the model first (`regrid_like` / `RegularRegridder` + `interp_depth`).

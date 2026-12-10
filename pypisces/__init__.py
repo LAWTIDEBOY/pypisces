@@ -34,6 +34,10 @@ from . import periods
 from . import phc, dfe
 from .phc import open_phc
 from .dfe import open_dfe
+from . import datarepo, satellite, maredat
+from .satellite import (open_npp_satellite, open_chl_johnson2013, open_chl_occci_arctic, open_npp_arctic, model_npp,
+                        model_surface_chl, npp_total)
+from .maredat import open_maredat, maredat_to_model_units, maredat_points, maredat_inventory, available_maredat
 from .periods import describe_period, check_overlap
 from .obs import (open_woa, to_obs_units, to_model_units, convert_units, to_mol_m3, woa_to_model_units, parse_units, woa_in_model_units, seawater_density, compare,
                   PISCES_TO_WOA)
@@ -85,4 +89,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.26.0"
+__version__ = "0.27.0"

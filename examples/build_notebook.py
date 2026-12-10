@@ -42,6 +42,8 @@ md(r"""
 | 14e | Sea-ice concentration maps (NSIDC-0051) | `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `model_on_nsidc0051`, `nsidc0051_area_extent`, `plot_nsidc0051` |
 | 14i | Temperature and salinity vs PHC3.0 (Arctic, seasons) | `open_phc`, `RegularRegridder`, `compare` |
 | 14j | Dissolved iron vs Huang et al. (2022) | `open_dfe`, `convert_units`, `compare`, `plot_comparison` |
+| 14k | Satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Southern Ocean, Arctic) | `open_npp_satellite`, `open_npp_arctic`, `open_chl_johnson2013`, `open_chl_occci_arctic`, `model_npp`, `model_surface_chl`, `npp_total` |
+| 14l | Plankton biomass vs MAREDAT | `open_maredat`, `maredat_inventory`, `maredat_to_model_units`, `maredat_points`, `matchup` |
 | 14b | Currents on U/V points vs altimetry | `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
 | 15 | Composing figures | `ax=` / `fig=` on every plot, `get_fig_ax` |
 | 16 | Large datasets | dask, reusing weights, saving masks |
@@ -196,6 +198,7 @@ detects and removes the two periodic **halo** columns of ORCA grids, and builds 
 """)
 code(r"""
 grid = pp.ORCAGrid.from_meshmask(model_files["mesh"])
+pp.plotting.MAP_DEFAULTS["land_mask"] = grid     # maps of native fields: model land in grey, "no data" in white
 grid
 """)
 code(r"""
@@ -1202,6 +1205,179 @@ for ax, (name, (x0, x1, y0, y1)) in zip(axes, boxes.items()):
         ax.plot(sub.month, sub.weighted(w.sel(lat=sub.lat).fillna(0)).mean(("lat", "lon")), "-o", color=c, ms=3, label=lab)
     ax.set_title(name); ax.set_xticks(range(1, 13)); ax.set_ylabel("dFe [nmol/L]"); ax.legend()
 fig.tight_layout()
+""")
+
+md(r"""
+## 14k. Satellite net primary production and chlorophyll
+
+These atlases were pre-processed once and are downloaded from the **pypisces data repository**
+(`pp.datarepo`, a public folder of the French government drive), not from the original providers:
+
+| atlas | content | period | grid | units |
+|---|---|---|---|---|
+| CbPM (`CBPM_CLIM.mat`) | Carbon-based Production Model, Oregon State Ocean Productivity | monthly climatology | 1° | mg C m⁻² d⁻¹ |
+| VGPM (`VGPM_CLIM.mat`) | Vertically Generalized Production Model, idem | monthly climatology | 1° | mg C m⁻² d⁻¹ |
+| Johnson et al. (2013) | SeaWiFS chlorophyll a, Southern Ocean algorithm, south of 30°S | mean of 157 months 1997–2010 | 1° and 1/12° | mg m⁻³ |
+| OC-CCI Arctic (CMEMS) | chlorophyll a | May–September mean, 2000–2019 | 0.25° | mg m⁻³ |
+| Lewis et al. (2020) | Arctic NPP with regional chlorophyll algorithms | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ (assumed) |
+| CMEMS OC-CCI | global NPP product, Arctic part | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ (assumed) |
+
+CbPM and VGPM bracket the satellite estimates: VGPM derives NPP from chlorophyll and a temperature-dependent
+photosynthetic efficiency, CbPM from phytoplankton carbon (backscatter) and its growth rate (Chl:C), and gives lower
+NPP in the subtropical gyres and higher NPP at high latitudes. Satellites see nothing under the sea ice and during the
+polar night: the model is compared only where and when the products have data. The Johnson et al. (2013) algorithm
+corrects the underestimation of high chlorophyll by the global algorithms in the Southern Ocean.
+
+The model NPP is the vertically integrated production `INTPP` (or `TPP` / `PPPHYN + PPPHYD` integrated with the grid
+cell thickness), converted to mg C m⁻² d⁻¹ by `pp.model_npp`; the model chlorophyll is `CHL` (or `NCHL + DCHL`) at the
+surface. The Arctic NPP files are bare arrays: their grid and units are assumptions written in the attributes.
+""")
+code(r"""
+diad = pp.open_nemo(model_files["diad"], grid=grid)
+npp_mod = pp.model_npp(diad, grid)                                    # mg C m-2 d-1, (time, y, x)
+sat = {"CbPM": pp.open_npp_satellite("cbpm", obs_files["npp_cbpm"]),
+       "VGPM": pp.open_npp_satellite("vgpm", obs_files["npp_vgpm"])}
+pp.periods.climatology_note("NPP vs CbPM / VGPM", diad, sat["CbPM"])
+rg_npp = pp.RegularRegridder(grid, lon=sat["CbPM"].lon, lat=sat["CbPM"].lat)
+npp_on = rg_npp(pp.climatology(npp_mod))                              # monthly climatology on the 1° grid
+# annual means over the months with satellite data (polar night and sea ice excluded on both sides)
+ann = {k: (npp_on.where(v.notnull()).mean("month"), v.mean("month")) for k, v in sat.items()}
+totals = {"model (all cells, all months)": float(pp.npp_total(npp_mod.mean("time"), area=grid.area))}
+for k, (m, o) in ann.items():
+    totals[f"model where {k} has data"] = float(pp.npp_total(m))
+    totals[k] = float(pp.npp_total(o))
+pd.Series(totals, name="NPP [Pg C / yr]").round(1).to_frame()
+""")
+code(r"""
+fig, axes = plt.subplots(2, 3, figsize=(20, 9))
+for row, (k, (m, o)) in zip(axes, ann.items()):
+    pp.plot_comparison(m, o, axes=row, cmap="viridis", vmin=0, vmax=1200, bias_max=600, cbar_label="NPP [mg C m-2 d-1]",
+                       titles=(f"Model NPP (months with {k} data)", f"{k}", f"Model − {k}"))
+fig.tight_layout()
+""")
+code(r"""
+# zonal means and seasonal cycle of the NPP (hemispheric means over the cells with data)
+fig, axes = plt.subplots(1, 3, figsize=(19, 4.5))
+for k, (m, o) in ann.items():
+    axes[0].plot(o.lat, o.mean("lon"), label=k)
+axes[0].plot(m.lat, ann["CbPM"][0].mean("lon"), "k", lw=2, label="model")
+axes[0].set_xlabel("latitude"); axes[0].set_ylabel("NPP [mg C m-2 d-1]"); axes[0].set_title("Zonal mean, annual"); axes[0].legend()
+for ax, (hemi, sl) in zip(axes[1:], (("north of 30°N", slice(30, 90)), ("south of 30°S", slice(-90, -30)))):
+    w = np.cos(np.deg2rad(npp_on.lat.sel(lat=sl)))
+    for k, o in sat.items():
+        ax.plot(o.month, o.sel(lat=sl).weighted(w).mean(("lat", "lon")), "-o", ms=3, label=k)
+    mm = npp_on.sel(lat=sl).where(sat["CbPM"].sel(lat=sl).notnull())
+    ax.plot(mm.month, mm.weighted(w).mean(("lat", "lon")), "k-o", ms=3, lw=2, label="model")
+    ax.set_title(f"Seasonal cycle, {hemi}"); ax.set_xticks(range(1, 13)); ax.legend()
+fig.tight_layout()
+""")
+code(r"""
+# Southern Ocean chlorophyll vs Johnson et al. (2013) (1°; resolution="high" for the 1/12° field)
+chl_mod = pp.model_surface_chl(ds)                                    # mg m-3, (time, y, x)
+jo = pp.open_chl_johnson2013(obs_files["chl_johnson2013"])
+pp.periods.climatology_note("Chl vs Johnson et al. (2013)", ds, jo)
+chl_so = pp.RegularRegridder(grid, lon=jo.lon, lat=jo.lat)(chl_mod.mean("time")).where(jo.notnull())
+print(pd.Series(pp.matchup_stats(chl_so.values.ravel(), jo.values.ravel(), log=True)).loc[
+    ["n", "pearson_r", "ratio_geomean", "within_factor_2"]].round(3).to_dict())
+fig, axes = plt.subplots(1, 3, figsize=(19, 6))
+lim = dict(vmin=-1.3, vmax=0.5)
+pp.plot_map(np.log10(chl_so).assign_attrs(units="log10 mg m-3"), ax=axes[0], polar="south", lat_limit=-30,
+            cmap="viridis", title="Model surface Chl (mean)", **lim, cbar_label="log10 Chl [mg m-3]")
+pp.plot_map(np.log10(jo).assign_attrs(units="log10 mg m-3"), ax=axes[1], polar="south", lat_limit=-30, cmap="viridis",
+            title="Johnson et al. (2013)", **lim, cbar_label="log10 Chl [mg m-3]")
+pp.plot_map(np.log10(chl_so / jo).assign_attrs(units="log10 ratio"), ax=axes[2], polar="south", lat_limit=-30,
+            cmap="RdBu_r", vmin=-1, vmax=1, title="log10(model / satellite)", cbar_label="log10 ratio")
+fig.tight_layout()
+""")
+code(r"""
+# Arctic: chlorophyll May-September (OC-CCI) and annual NPP (Lewis et al. 2020, CMEMS)
+occ = pp.open_chl_occci_arctic(obs_files["chl_occci_arctic"])
+summer = chl_mod.where(chl_mod.time.dt.month.isin([5, 6, 7, 8, 9]), drop=True).mean("time")
+pp.periods.climatology_note("Arctic Chl vs OC-CCI (May-Sept)", ds, occ)
+chl_arc = pp.RegularRegridder(grid, lon=occ.lon, lat=occ.lat)(summer).where(occ.notnull())
+arc = {"Lewis et al. (2020)": pp.open_npp_arctic("lewis", obs_files["npp_arctic_lewis"]),
+       "CMEMS OC-CCI": pp.open_npp_arctic("cmems", obs_files["npp_arctic_cmems"])}
+first = next(iter(arc.values()))
+pp.periods.climatology_note("Arctic NPP", diad, first)
+npp_arc = pp.RegularRegridder(grid, lon=first.lon, lat=first.lat)(npp_mod.mean("time"))
+fig, axes = plt.subplots(2, 3, figsize=(19, 12))
+pp.plot_map(np.log10(chl_arc).assign_attrs(units="log10 mg m-3"), ax=axes[0, 0], polar="north", lat_limit=60,
+            vmin=-1, vmax=0.7, title="Model surface Chl, May–Sept", cbar_label="log10 Chl [mg m-3]")
+pp.plot_map(np.log10(occ).assign_attrs(units="log10 mg m-3"), ax=axes[0, 1], polar="north", lat_limit=60, vmin=-1,
+            vmax=0.7, title="OC-CCI, May–Sept 2000–2019", cbar_label="log10 Chl [mg m-3]")
+pp.plot_map(np.log10(chl_arc / occ).assign_attrs(units="log10 ratio"), ax=axes[0, 2], polar="north", lat_limit=60,
+            cmap="RdBu_r", vmin=-1, vmax=1, title="log10(model / OC-CCI)", cbar_label="log10 ratio")
+pp.plot_map(npp_arc.where(first.notnull()).assign_attrs(units="mg C m-2 d-1"), ax=axes[1, 0], polar="north",
+            lat_limit=60, vmin=0, vmax=400, title="Model NPP, annual mean", cbar_label="NPP [mg C m-2 d-1]")
+for ax, (k, o) in zip(axes[1, 1:], arc.items()):
+    pp.plot_map(o, ax=ax, polar="north", lat_limit=60, vmin=0, vmax=400, title=f"{k}, 2003–2018", cbar_label="NPP [mg C m-2 d-1]")
+fig.tight_layout()
+arctic = lambda da: da.sel(lat=slice(66.5, 90))                       # noqa: E731  (Arctic circle)
+pd.Series({"model": float(pp.npp_total(arctic(npp_arc).where(arctic(first).notnull()), per="year_tg")),
+           **{k: float(pp.npp_total(arctic(o), per="year_tg")) for k, o in arc.items()}},
+          name="NPP north of 66.5°N [Tg C / yr]").round(0).to_frame()
+""")
+
+md(r"""
+## 14l. Plankton biomass vs MAREDAT
+
+MAREDAT (Buitenhuis et al. 2013, ESSD) compiles carbon biomass and abundance measurements of plankton functional
+types, gridded on 1° × 1°, 33 depths and 12 climatological months; most cells are empty, so the comparison is a
+**match-up** of each non-empty cell with the model monthly climatology (same calendar month, nearest wet cell, model
+levels interpolated to the observation depth). The files come from the pypisces data repository (one file per group,
+0.8–2 GB): by default the three groups with a PISCES counterpart are downloaded (`maredat=` in `datasets.yaml`).
+
+| MAREDAT group | PISCES | relation |
+|---|---|---|
+| Diatoms | `PHY2` | equivalent |
+| Microzooplankton | `ZOO` | equivalent |
+| Mesozooplankton | `ZOO2` | equivalent |
+| Coccolithophores, *Phaeocystis* | `PHY` | part of the nanophytoplankton (`PHY` is an upper bound) |
+| Foraminifers, Macrozooplankton | — | no counterpart (observations only) |
+
+Biomass is converted from µg C L⁻¹ to mmol C m⁻³ (÷ 12.011) with `pp.maredat_to_model_units`. The measurements span
+several decades: the model climatology is compared by calendar month only.
+""")
+code(r"""
+groups = pp.available_maredat(obs_files["maredat"])
+print("MAREDAT files present:", groups)
+pp.maredat_inventory(groups, obs_files["maredat"], depth_max=200) if groups else None
+""")
+code(r"""
+pairs = {}
+for g in groups:
+    tracer = pp.maredat.MAREDAT_GROUPS[g]["pisces"]
+    if tracer is None or tracer not in ds:
+        continue
+    obs_g = pp.maredat_to_model_units(pp.open_maredat(g, obs_files["maredat"], depth_max=200))   # mmol C m-3
+    model_clim = pp.climatology(pp.convert_units(ds[tracer], "mmol/m3"))                         # (month, depth, y, x)
+    pairs[g] = pp.matchup(model_clim, grid, "lon", "lat", "depth", "time", obs="obs",
+                          data=pp.maredat_points(obs_g), label=f"MAREDAT {g} vs {tracer}, climatological months")
+if pairs:
+    fig, axes = plt.subplots(1, len(pairs), figsize=(6.5 * len(pairs), 6), squeeze=False)
+    for ax, (g, mu) in zip(axes[0], pairs.items()):
+        tr = pp.maredat.MAREDAT_GROUPS[g]["pisces"]
+        pp.plot_matchup(mu, log=True, ax=ax, color_by="depth", units="mmol C m-3", title=f"{g} vs {tr} (0–200 m)",
+                        label_obs=f"MAREDAT {g}", label_model=f"model {tr}")
+    fig.tight_layout()
+    display(pd.DataFrame({g: pp.matchup_stats(mu, log=True) for g, mu in pairs.items()}).T[
+        ["n", "pearson_r", "spearman_rho", "ratio_geomean", "within_factor_2"]].round(3))
+""")
+code(r"""
+# where the measurements are: upper-100 m annual-mean model biomass with the MAREDAT cells on top
+if pairs:
+    import cartopy.crs as ccrs
+    fig, axes = plt.subplots(1, len(pairs), figsize=(7 * len(pairs), 4), squeeze=False,
+                             subplot_kw={"projection": ccrs.Robinson()})
+    for ax, (g, mu) in zip(axes[0], pairs.items()):
+        tr = pp.maredat.MAREDAT_GROUPS[g]["pisces"]
+        top = ds[tr].where(ds[tr].depth <= 100).mean(("time", "depth"))
+        pp.plot_map(np.log10(top).assign_attrs(units="log10 mmol C m-3"), ax=ax, vmin=-1.5, vmax=0.7,
+                    title=f"{tr} (0–100 m) and MAREDAT {g} cells")
+        ok = mu[mu.reason == ""]
+        ax.scatter(ok.lon, ok.lat, c=np.log10(ok.obs.clip(lower=1e-3)), s=6, vmin=-1.5, vmax=0.7, cmap="viridis",
+                   edgecolors="k", linewidths=0.2, transform=ccrs.PlateCarree())
+    fig.tight_layout()
 """)
 
 md(r"""

@@ -45,6 +45,15 @@ observations:
   phc_annual:    {name: phc3_annual, description: "PHC3.0 temperature and salinity, annual"}
   phc_seasonal:  {name: phc3_seasonal, description: "PHC3.0 temperature and salinity, winter (MAM) / summer (JAS)"}
   dfe:           {name: dfe_huang2022, description: "Huang et al. (2022) monthly dissolved iron (Monthly_dFe_V2.nc)"}
+  # pre-processed atlases of the pypisces data repository (pp.datarepo): downloaded from that repository
+  npp_cbpm:      {name: npp_cbpm_clim, description: "Satellite NPP, CbPM monthly climatology, 1° (CBPM_CLIM.mat)"}
+  npp_vgpm:      {name: npp_vgpm_clim, description: "Satellite NPP, VGPM monthly climatology, 1° (VGPM_CLIM.mat)"}
+  chl_johnson2013: {folder: pypisces_data/chl, description: "Southern Ocean chlorophyll, Johnson et al. (2013), 1° and 1/12°"}
+  chl_occci_arctic: {name: chl_occci_arctic, description: "Arctic chlorophyll, OC-CCI, May-Sept mean 2000-2019, 0.25°"}
+  npp_arctic_lewis: {name: npp_arctic_lewis2020, description: "Arctic NPP, Lewis et al. (2020), mean 2003-2018, 0.25°"}
+  npp_arctic_cmems: {name: npp_arctic_cmems, description: "Arctic NPP, CMEMS OC-CCI, mean 2003-2018, 0.25°"}
+  maredat:       {folder: pypisces_data/maredat, description: "MAREDAT plankton biomass, one file per group"}
+  poc:           {name: poc_database, description: "Global POC database (CSV)"}
   nsidc:         {folder: nsidc, description: "NSIDC Sea Ice Index v4 (extent, area)"}
   nsidc0051:     {folder: nsidc0051, description: "NSIDC-0051 sea-ice concentration maps (Earthdata login)"}
   chau2022:      {folder: cmems/chau2022, description: "Chau et al. (2022) pCO2 and CO2 fluxes (Copernicus Marine)"}
@@ -63,3 +72,8 @@ download:
   mld: true
   phc: true                              # PHC3.0 annual + seasonal
   dfe: true                              # dissolved iron climatology (Zenodo 6994318, V2)
+  # pre-processed atlases of the pypisces data repository (pp.datarepo)
+  pypisces_data: [npp, chl, arctic_npp]  # CbPM/VGPM NPP, Johnson 2013 + OC-CCI chlorophyll, Arctic NPP (~30 MB)
+  maredat: [Diatoms, Microzooplankton, Mesozooplankton]   # 0.8 GB each; add Coccolithophores, Phaeocystis,
+                                         # Foraminifers, Macrozooplankton (1.4-2 GB each) if needed
+  poc: false                             # Global_POC_Database (CSV, point data; no reader yet)

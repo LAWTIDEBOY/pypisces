@@ -761,7 +761,7 @@ def test_catalog_urls():
     assert gm.url.endswith("/0162565/1.1/data/0-data/mapped/GLODAPv2.2016b_MappedClimatologies.tar.gz")
     assert gm.extra["mirrors"][0].endswith("GLODAPv2.2016b.MappedProduct.tar.gz")
     er = pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=False, mld=False, glodap_mapped=True,
-                                glodap_mapped_source="erddap", phc=False, dfe=False)[0]
+                                glodap_mapped_source="erddap", phc=False, dfe=False, pypisces_data=(), maredat=())[0]
     assert "GLODAPv2_2016b_MappedClimatologies.nc?TCO2,PI_TCO2,Cant,TAlk" in er.url
     q = pp.woa23_sources(("o",), ("seasonal",), "0.25")
     assert [s.url.rsplit("/", 1)[1] for s in q] == [f"woa23_all_o{p}_04.nc" for p in (13, 14, 15, 16)]
@@ -939,7 +939,7 @@ def test_sea_ice_compare_and_plots(nsidc_dir, files, grid):
 
 def test_nsidc_catalog():
     src = {s.name: s for s in pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=True, mld=False,
-                                                     phc=False, dfe=False)}
+                                                     phc=False, dfe=False, pypisces_data=(), maredat=())}
     assert src["nsidc_north_daily"].url == \
         "https://noaadata.apps.nsidc.org/NOAA/G02135/north/daily/data/N_seaice_extent_daily_v4.0.csv"
     assert src["nsidc_south_daily"].url.endswith("/south/daily/data/S_seaice_extent_daily_v4.0.csv")
@@ -1187,7 +1187,7 @@ def test_natural_earth_when_available(grid, ds, tmp_path, monkeypatch):
         assert ne.choose_scale("land", 3) == "50m" and ne.choose_scale("land", scale="10m") is None
         fig, ax, _ = pp.plot_map(ds.NO3.isel(time=0, depth=0), polar="north", lat_limit=60, coastlines=False)
         assert sum(type(a).__name__ == "FeatureArtist" for a in ax._children) == 1   # land only (default)
-        assert ax.get_facecolor()[:3] == (0.6, 0.6, 0.6) or pp.plotting.MAP_DEFAULTS["land_color"] != "0.6"
+        assert ax.get_facecolor()[:3] == (1.0, 1.0, 1.0)            # "no data" in white, land from Natural Earth
         plt.close(fig)
         fig, ax, _ = pp.plot_map(ds.NO3.isel(time=0, depth=0), polar="north", lat_limit=60, coastlines="auto")
         assert sum(type(a).__name__ == "FeatureArtist" for a in ax._children) == 2   # land + coastlines
@@ -1273,7 +1273,8 @@ def test_mld_atlases_and_comparison(grid, tmp_path):
               lambda: pp.plot_mld_seasonal(on, {"deboyer": d, "sallee": sal})):
         fig, _ = f()
         plt.close(fig)
-    assert [s.name for s in pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=False)] == \
+    assert [s.name for s in pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=False,
+                                                   pypisces_data=(), maredat=())] == \
         ["mld_deboyer_v2023", "mld_sallee2021", "mld_sallee2021_trends", "phc3_annual", "phc3_seasonal",
          "dfe_huang2022"]
 
@@ -1623,7 +1624,8 @@ def test_datasets_yaml_and_status(tmp_path, monkeypatch):
         assert d["woa_variables"] == ("t", "s", "o", "n", "p", "i", "A") and d["mld"] is True
         assert d["woa_periods"] == ("annual", "seasonal", "monthly")
         st = pp.observation_status()
-        assert len(st) == 7 * 17 + 26 + 2 + 3 + 1 + 3 and (st.status == "to download").all()   # WOA; MLD: 3; PHC 2 + dFe 1
+        assert len(st) == 7 * 17 + 26 + 2 + 3 + 1 + 3 + 10 + 3 and (st.status == "to download").all()
+        # WOA; NSIDC; ...; MLD: 3; PHC 2 + dFe 1; data repository: 10 small files + 3 MAREDAT groups
         assert st.set_index("name").loc["woa23_A14_01"].description == "WOA23 AOU, spring (Apr-Jun), 1.00°"
         assert o["woa_seasonal"]["n"] == [pp.obs_path(f"woa23_n{c}_01") for c in ("13", "14", "15", "16")]
         os.makedirs(os.path.dirname(pp.obs_path("woa23_p00_01")), exist_ok=True)
@@ -1999,3 +2001,65 @@ def test_dfe_reader_and_units(tmp_path):
     cat = {s.name: s for s in pp.observation_catalog(**pp.download_settings())}
     assert cat["dfe_huang2022"].filename.endswith("Monthly_dFe_V2.nc") and "6994318" in cat["dfe_huang2022"].url
     assert cat["phc3_annual"].url.endswith("phc3.0_annual.nc") and cat["phc3_seasonal"].url.endswith("phc3.0_seasonal.nc")
+
+
+# ----------------------------------------------------- pypisces data repository
+def test_datarepo_sources_and_readers(tmp_path):
+    import matplotlib
+    matplotlib.use("Agg")
+    from pypisces import synthetic as sy
+    src = pp.datarepo.repo_sources(maredat=("Diatoms",))
+    names = {s.name for s in src}
+    assert {"npp_cbpm_clim", "chl_johnson2013_1x1", "npp_arctic_lewis2020", "maredat_diatoms"} <= names
+    assert all(s.url.startswith("https://fichiers.numerique.gouv.fr/media/item/") for s in src)
+    assert not next(s for s in src if s.name == "npp_cbpm_clim").expect_netcdf
+    d = str(tmp_path)
+    sy.make_datarepo_like(d, maredat=("Diatoms",))
+    cb = pp.open_npp_satellite("cbpm", tmp_path / "npp")
+    assert cb.dims == ("month", "lat", "lon") and cb.shape == (12, 180, 360)
+    assert float(cb.lat[0]) == -89.5 and float(cb.lon[0]) == -179.5
+    # January: Southern Ocean (60°S) has data, the Arctic (80°N) is dark
+    assert cb.sel(month=1, lat=-59.5).notnull().sum() > 200 and cb.sel(month=1, lat=79.5).notnull().sum() == 0
+    jo = pp.open_chl_johnson2013(tmp_path / "chl")
+    assert jo.shape == (60, 360) and float(jo.lat.max()) == -30.5
+    assert jo.attrs["time_coverage"].startswith("1997-09 – 2010-09")
+    assert pp.open_chl_johnson2013(tmp_path / "chl", resolution="high").lat.size == 240
+    oc = pp.open_chl_occci_arctic(tmp_path / "chl")
+    assert float(oc.lon.min()) < -179 and float(oc.lat.min()) >= 50
+    for prod in ("lewis", "cmems"):
+        a = pp.open_npp_arctic(prod, tmp_path / "npp")
+        assert float(a.lat.min()) == 45 and a.notnull().any()
+    m = pp.open_maredat("diat", tmp_path / "maredat", depth_max=200)
+    assert m.dims == ("month", "depth", "lat", "lon") and float(m.depth.max()) <= 200
+    mm = pp.maredat_to_model_units(m)
+    assert mm.attrs["units"] == "mmol/m3" and np.isclose(float(mm.max()), float(m.max()) / 12.011)
+    pts = pp.maredat_points(mm)
+    assert len(pts) == int(m.notnull().sum()) and pts.time.dt.month.min() >= 1
+
+
+def test_model_npp_units():
+    from pypisces.satellite import _production_factor
+    assert np.isclose(_production_factor("mol/m2/s"), 12011 * 86400)
+    assert np.isclose(_production_factor("mmolC/m2/d"), 12.011)
+    assert np.isclose(_production_factor("g C m-2 yr-1"), 1e3 / 365.25)
+    ds = xr.Dataset({"INTPP": (("y", "x"), np.full((2, 2), 1e-6), {"units": "mol/m2/s"})})
+    npp = pp.model_npp(ds)
+    assert npp.attrs["units"] == "mg C m-2 d-1" and np.allclose(npp, 1e-6 * 12011 * 86400)
+    chl = pp.model_surface_chl(xr.Dataset({"NCHL": (("depth", "x"), np.ones((2, 3))),
+                                           "DCHL": (("depth", "x"), np.ones((2, 3)))}))
+    assert np.allclose(chl, 2) and chl.dims == ("x",)
+
+
+def test_plot_map_nodata_white_land_grey():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    lon, lat = np.arange(-179.5, 180, 10.0), np.arange(-85, 90, 10.0)
+    da = xr.DataArray(np.ones((lat.size, lon.size)), coords={"lat": lat, "lon": lon}, dims=("lat", "lon"))
+    land = np.zeros(da.shape, bool)
+    land[5:7, 5:8] = True
+    da = da.where(~land).where(np.abs(da.lat) < 60)           # land + "no data" poleward of 60°
+    fig, ax, pm = pp.plot_map(da, land_mask=land)
+    assert ax.get_facecolor()[:3] == (1.0, 1.0, 1.0)          # "no data" background white
+    assert len(ax.collections) >= 2                             # data + land layer
+    plt.close(fig)

@@ -90,7 +90,7 @@ def download_settings(path=None):
     """Arguments of :func:`pypisces.download_observations` for the
     evaluation (``download`` section of ``datasets.yaml``)."""
     d = dict(datasets_config(path)["download"])
-    for k in ("woa_variables", "woa_periods", "socat"):
+    for k in ("woa_variables", "woa_periods", "socat", "pypisces_data", "maredat"):
         if isinstance(d.get(k), list):
             d[k] = tuple(d[k])
     return d

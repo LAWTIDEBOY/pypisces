@@ -57,38 +57,49 @@ def get_fig_ax(ax=None, fig=None, figsize=None, projection=None, polar=False):
 #: Default options of the maps; change them once for a session, e.g.
 #: ``pypisces.plotting.MAP_DEFAULTS.update(land="mask", coastlines=False)``.
 #:
+#: * ``background``: colour of the map where there is no value and no land,
+#:   i.e. the "no data" areas (``"white"``), distinct from the land.
 #: * ``land``: ``"auto"`` (default) Natural Earth land if its shapefile is on
-#:   disk (see :mod:`pypisces.naturalearth`), else the data's own land (cells
-#:   without values drawn in ``land_color``); ``True`` Natural Earth land,
-#:   downloaded by cartopy if needed; ``"mask"`` data's land only; ``False``
-#:   nothing.
+#:   disk (see :mod:`pypisces.naturalearth`), else the land mask given to
+#:   :func:`plot_map` (``land_mask=``, e.g. the ORCA grid), else, with a
+#:   warning, every cell without value is drawn as land (land and "no data"
+#:   then look the same); ``True`` Natural Earth land, downloaded by cartopy
+#:   if needed; ``"mask"`` only the ``land_mask`` (or, without one, every
+#:   cell without value); ``False`` nothing.
 #: * ``coastlines``: ``False`` (default: no coastline line, the land fill marks
 #:   the coast); ``"auto"`` Natural Earth coastlines if on disk; ``True``
 #:   always (cartopy downloads them if needed).
 #: * ``land_color``: grey of the land (``"0.6"``).
+#: * ``land_mask``: default ``land_mask`` of :func:`plot_map`, e.g.
+#:   ``MAP_DEFAULTS["land_mask"] = grid`` once: every native ORCA field is then
+#:   drawn with the model land in grey (fields of other shapes ignore it).
 #: * ``scale``: Natural Earth resolution, ``"auto"`` (by map extent among the
 #:   ones on disk) or ``"110m"``, ``"50m"``, ``"10m"``.
 #:
 #: Download the shapefiles once with ``pp.download_natural_earth()``.
-MAP_DEFAULTS = {"coastlines": False, "land": "auto", "land_color": "0.6", "scale": "auto"}
+MAP_DEFAULTS = {"coastlines": False, "land": "auto", "land_color": "0.6", "background": "white", "scale": "auto"}
+_WARNED_NO_LAND = []
 
 
 def add_land_and_coastlines(ax, land=None, coastlines=None, extent_deg=None, land_color=None, scale=None,
-                            coast_kwargs=None):
+                            coast_kwargs=None, land_mask_drawn=False, background=None):
     """Land and coastlines of a map, following :data:`MAP_DEFAULTS` (see
-    there). The data's own land is always shown in ``land_color`` through
-    the axes background; Natural Earth land is added on top when wanted
-    and available. Returns ``(land_scale, coast_scale)`` (None when not
-    drawn from Natural Earth)."""
+    there). The axes background (cells without value that are not land:
+    "no data") is ``background`` (white by default); the land is drawn in
+    ``land_color`` from Natural Earth when wanted and available.
+    ``land_mask_drawn``: the caller already drew the land from a mask. When
+    there is neither, the cells without value are shown in the land colour
+    (as before), with a warning. Returns ``(land_scale, coast_scale)`` (None
+    when not drawn from Natural Earth)."""
     from . import naturalearth as ne
     land = MAP_DEFAULTS["land"] if land is None else land
     coastlines = MAP_DEFAULTS["coastlines"] if coastlines is None else coastlines
     color = MAP_DEFAULTS["land_color"] if land_color is None else land_color
     scale = MAP_DEFAULTS.get("scale", "auto") if scale is None else scale
+    background = MAP_DEFAULTS.get("background", "white") if background is None else background
     ckw = dict(linewidth=0.5)
     ckw.update(coast_kwargs or {})
-    if land is not False:
-        ax.set_facecolor(color)               # cells without values (model land) in the land colour
+    ax.set_facecolor(background)              # "no data" cells
     land_scale = coast_scale = None
     if land is True:
         land_scale = ne.add_land(ax, color, scale, extent_deg=extent_deg)
@@ -97,6 +108,14 @@ def add_land_and_coastlines(ax, land=None, coastlines=None, extent_deg=None, lan
             land_scale = "110m"
     elif land == "auto":
         land_scale = ne.add_land(ax, color, scale, extent_deg=extent_deg)
+    if land is not False and land_scale is None and not land_mask_drawn:
+        ax.set_facecolor(color)               # no land source: cells without values drawn as land
+        if not _WARNED_NO_LAND:
+            _WARNED_NO_LAND.append(True)
+            import warnings
+            warnings.warn("plot_map: no Natural Earth land on disk and no land_mask: cells without value are drawn "
+                          "in the land colour (land and 'no data' look the same). Run pp.download_natural_earth() "
+                          "once, or pass land_mask=grid.", stacklevel=3)
     if coastlines is True:
         coast_scale = ne.add_coastlines(ax, scale=scale, extent_deg=extent_deg, **ckw)
         if coast_scale is None:
@@ -190,9 +209,17 @@ _AZIMUTHAL = ("NorthPolarStereo", "SouthPolarStereo", "Stereographic", "Orthogra
 def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap="viridis", vmin=None, vmax=None,
              levels=None, extend="both", robust=True, coastlines=None, land=None, gridlines=True,
              extent=None, colorbar=True, cbar_label=None, title=None, figsize=(10, 5), polar=None, lat_limit=None,
-             circular=None, **kwargs):
+             circular=None, land_mask=None, background=None, **kwargs):
     """Map of a 2-D field on the native ORCA grid (2-D lon/lat) or on a
     regular grid (1-D lon/lat).
+
+    Cells without value that are not land ("no data": sea ice, polar night,
+    regions an atlas does not cover...) are drawn in ``background`` (default
+    white, :data:`MAP_DEFAULTS`), the land in grey (``land_color``), so the
+    two cannot be confused. ``land_mask``: True on land, as an array of the
+    shape of ``da``, a DataArray, or an :class:`~pypisces.ORCAGrid` (its
+    land, for native ORCA fields); used when Natural Earth is not on disk or
+    with ``land="mask"``.
 
     ``land`` (default :data:`MAP_DEFAULTS`: ``"auto"``): Natural Earth land
     when its shapefile is on disk (``pp.download_natural_earth()``),
@@ -265,7 +292,26 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     kw.update(dict(norm=norm) if norm is not None else dict(vmin=vmin, vmax=vmax))
     kw.update(kwargs)
     pm = ax.pcolormesh(X, Y, data, **kw)
-    add_land_and_coastlines(ax, land, coastlines, extent_deg=_extent_deg(extent, lat_limit if polar else None))
+    land_opt = MAP_DEFAULTS["land"] if land is None else land
+    drawn = False
+    if land_mask is None:
+        land_mask = MAP_DEFAULTS.get("land_mask")
+    if land_mask is not None and land_opt is not False:
+        if True:
+            lm = _land_mask_values(land_mask, da)
+            if lm is not None:
+                if polar is not None:
+                    lm = lm[rows]
+                if azimuthal and lm.shape[1] + 1 == X.shape[1]:
+                    lm = np.concatenate([lm, lm[:, :1]], axis=1)
+                if lm.shape == np.shape(X):
+                    color = MAP_DEFAULTS["land_color"]
+                    ax.pcolormesh(X, Y, np.ma.masked_where(~(lm & np.ma.getmaskarray(data)), np.ones(lm.shape)),
+                                  transform=transform, cmap=mcolors.ListedColormap([color]), shading="auto",
+                                  rasterized=True, zorder=pm.get_zorder() + 0.1)
+                    drawn = True
+    add_land_and_coastlines(ax, land, coastlines, extent_deg=_extent_deg(extent, lat_limit if polar else None),
+                            land_mask_drawn=drawn, background=background)
     if gridlines:
         gkw = dict(xlocs=np.arange(-180, 180, 30 if polar else 60)) if (polar or azimuthal) else {}
         ax.gridlines(linewidth=0.3, color="0.5", alpha=0.6, draw_labels=False, **gkw)
@@ -280,6 +326,17 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
                      pad=0.05, extend=extend, label=_label(da, cbar_label))
     ax.set_title(title if title is not None else (da.name or ""))
     return fig, ax, pm
+
+
+def _land_mask_values(land_mask, da):
+    """Boolean land array matching the 2-D field ``da`` (None if it cannot
+    be matched)."""
+    m = land_mask
+    if hasattr(m, "mask2d"):                       # ORCAGrid
+        m = ~m.mask2d.astype(bool)
+    vals = np.asarray(getattr(m, "values", m)).astype(bool)
+    vals = np.squeeze(vals)
+    return vals if vals.shape == da.shape else None
 
 
 # ---------------------------------------------------- depth vs x diagrams
