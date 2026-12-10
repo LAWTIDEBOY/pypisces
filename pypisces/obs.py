@@ -82,7 +82,8 @@ def open_woa(paths, var="n", field="an", month=None):
     files = files or [paths]
     # WOA uses "months since 1955-01-01", which is not CF-decodable
     dss = [xr.open_dataset(f, decode_times=False) for f in files]
-    ds = xr.concat(dss, dim="time") if len(dss) > 1 else dss[0]
+    ds = xr.concat(dss, dim="time", data_vars="minimal", coords="minimal", compat="override",
+                   join="override") if len(dss) > 1 else dss[0]        # variables without time from the first file
     name = var if var in ds.data_vars else f"{var}_{field}"
     da = ds[name]
     if "time" in da.dims:

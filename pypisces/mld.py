@@ -584,7 +584,7 @@ def compare_mld(model, grid, atlases, period=None, method="idw"):
     on_atlas, rows = {}, {}
     for name, at in atlases.items():
         climatology_note(f"MLD vs {name}", src, at)
-        m = mld_on_atlas(clim, grid, at, method)
+        m = mld_on_atlas(clim, grid, at, method).compute()   # 12 maps on the atlas grid: small, computed once
         o = at["mld"].where(m.notnull())
         on_atlas[name] = m
         w = regular_area(o.isel(month=0)) * xr.ones_like(o)
@@ -612,6 +612,7 @@ def plot_mld_maps(model_on, atlas, label="model", atlas_label=None, axes=None, f
     """Maps of the deepest (winter) and shallowest (summer) monthly MLD:
     model, atlas and model − atlas (rows: max, min). ``model_on`` is the
     model on the atlas grid (:func:`compare_mld`). Returns ``(fig, axes)``."""
+    model_on = model_on.compute() if hasattr(model_on, "compute") else model_on   # small; plotting needs numpy
     import matplotlib.pyplot as plt
     from .plotting import plot_map
     atlas_label = atlas_label or atlas.attrs.get("title", "atlas")
@@ -641,6 +642,7 @@ def plot_mld_zonal(model_on, atlases, label="model", ax=None, fig=None, figsize=
         atlases = {atlases.attrs.get("title", "atlas"): atlases}
     if not isinstance(model_on, dict):
         model_on = {next(iter(atlases)): model_on}
+    model_on = {k: v.compute() for k, v in model_on.items()}          # small maps; plotting needs numpy
     if ax is None:
         fig, ax = plt.subplots(1, 2, figsize=figsize, sharey=False) if fig is None else (fig, fig.subplots(1, 2))
     else:
@@ -683,6 +685,10 @@ def plot_mld_seasonal(model_on, atlases, regions=None, label="model", axes=None,
     ``{name: (lon_min, lon_max, lat_min, lat_max)}`` (default
     :data:`DEFAULT_REGIONS`; lon_min > lon_max crosses the dateline) or a
     :class:`~pypisces.RegionMask` on the atlas grid."""
+    if isinstance(model_on, dict):
+        model_on = {k: v.compute() for k, v in model_on.items()}
+    elif hasattr(model_on, "compute"):
+        model_on = model_on.compute()
     import matplotlib.pyplot as plt
     from .diagnostics import regular_area
     from .regions import RegionMask
