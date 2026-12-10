@@ -114,7 +114,7 @@ def _as_array(x, data, n=None):
 
 def matchup(model, grid=None, lon=None, lat=None, depth=None, time=None, obs=None, data=None,
             max_dist_km=None, vertical="linear", time_tolerance=None, below_bottom="reject",
-            aggregate=None, keep=None):
+            aggregate=None, keep=None, time_match="month", label="match-up", verbose=True):
     """Match observations with a model field.
 
     Parameters
@@ -136,9 +136,16 @@ def matchup(model, grid=None, lon=None, lat=None, depth=None, time=None, obs=Non
         observation; above the first level: first level; between the
         deepest wet level and the sea floor: deepest wet level) or
         "nearest".
-    time_tolerance : with a ``time`` dim, reject observations farther than
-        this from the nearest model time step (e.g. "16D"); default: half
-        the median model time step.
+    time_match : with a ``time`` dim: "month" (default) pairs each
+        observation with the nearest model time step of the same calendar
+        year and month (others are rejected, reason "no model time");
+        "tolerance" uses ``time_tolerance`` only.
+    time_tolerance : with ``time_match="tolerance"``, reject observations
+        farther than this from the nearest model time step (e.g. "16D");
+        default: half the median model time step.
+    label, verbose : the model and observation periods and their common
+        months are printed as ``[label] ...``; with no month in common a
+        WARNING is printed and every point is rejected (``n_matched`` = 0).
     below_bottom : "reject" (NaN) or "nearest" (deepest wet level) for
         observations deeper than the local model sea floor (bathymetry of
         the grid; on a regular grid, half-way below the deepest valid level).
@@ -181,6 +188,8 @@ def matchup(model, grid=None, lon=None, lat=None, depth=None, time=None, obs=Non
         if t is None:
             raise ValueError(f"the model has a {tdim!r} dimension: give the observation times (time=)")
         tt = pd.to_datetime(t).values.astype("datetime64[ns]")
+        from .periods import check_overlap
+        common = check_overlap(base if tdim == "time" else None, tt, label, verbose=verbose)
         if tdim == "month":
             months = base["month"].values.astype(int)
             pos = {m: k for k, m in enumerate(months)}
@@ -205,6 +214,10 @@ def matchup(model, grid=None, lon=None, lat=None, depth=None, time=None, obs=Non
             else:
                 tol = pd.Timedelta(time_tolerance).to_timedelta64()
             bad = (gap > tol) | np.isnat(tt)
+            if time_match == "month":                     # the model step of the same calendar year and month
+                from .periods import month_index
+                tidx = month_index(mt, tt)
+                bad = tidx < 0
             reason[bad & (reason == "")] = "no model time"
             tidx = np.where(bad, -1, tidx)
             model_time = np.where(tidx >= 0, mt[np.clip(tidx, 0, None)], np.datetime64("NaT"))
@@ -323,6 +336,15 @@ def matchup(model, grid=None, lon=None, lat=None, depth=None, time=None, obs=Non
 
 
 # -------------------------------------------------------------- statistics
+def points_from_grid(da, name="value"):
+    """The non-missing values of a gridded observation field (e.g. SOCAT
+    monthly fCO2 on ``time, lat, lon``) as scattered points: a DataFrame
+    with ``lon``, ``lat`` (and ``time``, ``depth`` if present) and ``name``,
+    one row per valid cell, to pass to :func:`matchup` (``data=``)."""
+    s = da.rename(name).to_dataframe()[[name]].dropna().reset_index()
+    return s[[c for c in ("lon", "lat", "depth", "time") if c in s.columns] + [name]]
+
+
 def matchup_stats(model=None, obs=None, log=False, data=None):
     """Statistics of match-ups (``model`` against ``obs``).
 
@@ -421,6 +443,9 @@ def plot_matchup(data=None, model=None, obs=None, log=False, color_by=None, kind
         if np.issubdtype(c.dtype, np.datetime64):
             c = pd.DatetimeIndex(c).year + (pd.DatetimeIndex(c).dayofyear - 1) / 365.25
     x, y = x[m], y[m]
+    if x.size == 0:
+        print("plot_matchup: no matched pair (no common time, place or depth): nothing plotted.")
+        return None
     st = matchup_stats(y, x, log=log)
     fig, ax = get_fig_ax(ax, fig, figsize)
     if kind == "auto":

@@ -255,13 +255,14 @@ def co2_flux_budget(fgco2, grid=None, regions=None, ice_free=None):
     return xr.Dataset({"flux": flux.assign_attrs(units="PgC/yr", long_name="air-sea CO2 flux (positive: sink)")})
 
 
-def compare_surface_carbon(model, grid, obs, method="idw", period=None):
+def compare_surface_carbon(model, grid, obs, method="idw", period=None, verbose=True):
     """Compare a model field (pCO2 in µatm or flux in mol C m-2 yr-1,
     converted with :func:`to_chau_units`) with the Chau et al. product.
 
     The model monthly time series is regridded onto the product grid
     (coarsen the product first, ``open_chau2022(coarsen=4)``) over the
-    common months. Returns ``(model_on_obs, stats)``: ``stats`` has the
+    common months (printed with both periods; with none, a WARNING and
+    ``(None, None)``). Returns ``(model_on_obs, stats)``: ``stats`` has the
     area-weighted bias, rmse, corr and std_ratio of the time-mean maps
     (``space``), of the mean seasonal cycle anomalies pooled in space and
     time (``seasonal``), of the monthly anomalies (``interannual``), and the
@@ -277,8 +278,10 @@ def compare_surface_carbon(model, grid, obs, method="idw", period=None):
     mk = m["time"].dt.strftime("%Y-%m").values
     ok_ = o["time"].dt.strftime("%Y-%m").values
     common = sorted(set(mk) & set(ok_))
-    if not common:
-        raise ValueError("no common month between the model and the product")
+    from .periods import check_overlap
+    check_overlap(model, o, "Chau et al. (2022)", verbose=verbose)
+    if not common:                                    # warning printed by check_overlap
+        return None, None
     m = m.isel(time=[list(mk).index(c) for c in common])
     o = o.isel(time=[list(ok_).index(c) for c in common])
     m = m.assign_coords(time=o["time"].values)
@@ -316,8 +319,13 @@ def plot_co2_flux_budget(model=None, obs=None, regions=None, model_label="model"
                          axes=None, figsize=None, annual=True):
     """Time series (annual means) and mean seasonal cycle of the
     integrated CO2 flux (PgC/yr) from :func:`co2_flux_budget`, for each
-    region, model against the product. Returns ``(fig, axes)``."""
+    region, model against the product. Returns ``(fig, axes)``; with no
+    month in common, a WARNING and ``(None, None)``."""
     import matplotlib.pyplot as plt
+    if model is not None and obs is not None:
+        from .periods import check_overlap
+        if check_overlap(model, obs, "CO2 flux budget").size == 0:
+            return None, None                          # warning printed: nothing plotted
     ref = model if model is not None else obs
     regs = list(ref["region"].values) if regions is None else list(regions)
     if axes is None:

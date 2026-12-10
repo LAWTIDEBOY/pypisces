@@ -89,6 +89,9 @@ def open_woa(paths, var="n", field="an", month=None):
         da = da.squeeze("time", drop=True) if da.sizes["time"] == 1 else da.assign_coords(time=np.arange(1, da.sizes["time"] + 1)).rename(time="month")
     if month is not None and "month" in da.dims:
         da = da.sel(month=month)
+    s, e = ds.attrs.get("time_coverage_start"), ds.attrs.get("time_coverage_end")
+    if s and e:                                        # years the climatology represents (WOA global attributes)
+        da = da.assign_attrs(time_coverage=f"{str(s)[:4]}–{str(e)[:4]}")
     return da.drop_vars([c for c in da.coords if c not in da.dims], errors="ignore")
 
 

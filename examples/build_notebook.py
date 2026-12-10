@@ -375,6 +375,7 @@ code(r"""
 rg = pp.RegularRegridder(grid, lon=woa.lon, lat=woa.lat)                 # weights computed once
 model_on_woa = pp.interp_depth(rg(clim), woa.depth.values).where(woa.notnull())
 # same as: pp.regrid_like(clim, grid, woa)
+pp.periods.climatology_note("NO3 vs WOA23 annual", no3, woa)    # model years averaged vs the years WOA represents
 stats = pp.compare(model_on_woa, woa)
 stats.sel(depth=[0, 100, 500, 1000, 3000]).to_dataframe().round(3)
 """)
@@ -625,6 +626,7 @@ def perturb(da, gain, wiggle):          # fake "Model B" for the demonstration (
     return m + gain * (da - m) + wiggle * float(da.std()) * np.sin(np.deg2rad(4 * da.lat))
 
 woa_o = pp.to_model_units(pp.open_woa(obs_files["woa_o"], "o"), temp=t_an, sal=s_an)   # µmol/kg -> mmol/m3
+pp.periods.climatology_note("Taylor diagram vs WOA23", ds, woa_o)
 o2 = ds["O2"].mean("time")                                                              # model units
 refs = {"NO3": woa, "O2": woa_o, "Θ": ts_obs.CT, "S_A": ts_obs.SA}
 A = {"NO3": model_on_woa, "O2": on_obs(o2, woa_o), "Θ": on_obs(ts.CT, ts_obs.CT), "S_A": on_obs(ts.SA, ts_obs.SA)}
@@ -698,6 +700,7 @@ obs_m = {v: pp.to_model_units(wm[c].sel(depth=LEV), temp=t_m, sal=s_m)
          for v, c in (("NO3", "n"), ("O2", "o"))}      # WOA µmol/kg -> model units (mmol/m3)
 tso = pp.to_teos10(t_m, s_m)
 obs_m["Θ"], obs_m["S_A"] = tso.CT, tso.SA
+pp.periods.climatology_note("benchmark vs WOA23 monthly", ds, wm["n"])   # model monthly climatology of these years
 
 def model_on_obs(da, ref):            # monthly climatology, regridded horizontally and vertically, obs mask
     return pp.interp_depth(rg(pp.climatology(da)), ref.depth.values).where(ref.notnull())
@@ -757,10 +760,28 @@ pp.plot_map((flux * 12.011 * pp.carbon.SECONDS_PER_YEAR).assign_attrs(units="gC 
             ax=axes[1], cmap="RdBu_r", vmin=-20, vmax=20, title="Air–sea CO2 flux (positive into the ocean)");
 """)
 md(r"""
-For PISCES, compare the model surface pCO2 converted to fugacity (`pp.fco2_from_pco2(pco2, sst)`) with SOCAT fCO2
-where SOCAT has data, and the model flux `Cflx` (mol m⁻² s⁻¹, positive into the ocean) with flux products.
-GLODAP bottle data are compared **at the sample positions**: `sample_model_at` picks the nearest model cell,
-interpolates in depth and uses the sample month of a model climatology.
+**Model vs SOCAT, month by month.** The model surface pCO2 is converted to fugacity (`pp.fco2_from_pco2(pco2, sst)`)
+and compared with SOCAT where and **when** SOCAT has data: every SOCAT cell-month becomes a point
+(`pp.points_from_grid`), and `matchup` pairs it with the model cell **in the same year and month**. The model and
+SOCAT periods and their common months are printed; with no month in common, nothing is compared or plotted.
+""")
+code(r"""
+diad = pp.open_nemo(model_files["diad"], grid=grid)
+pco2 = pp.to_chau_units(diad[pp.find_model_carbon(diad, "spco2")], "spco2")      # model surface pCO2 in µatm
+fco2_model = pp.fco2_from_pco2(pco2, T[TEMP].isel(depth=0)).assign_attrs(units="µatm")
+pts = pp.points_from_grid(soc.fco2, "fco2")                                       # one row per SOCAT cell-month
+mu_soc = pp.matchup(fco2_model, grid, "lon", "lat", time="time", obs="fco2", data=pts, label="SOCAT fCO2")
+if mu_soc.attrs["n_matched"]:
+    fig, axes = plt.subplots(1, 2, figsize=(17, 5))
+    pp.plot_matchup(mu_soc, ax=axes[0], color_by="time", units="µatm", title="Model vs SOCAT fCO2 (same month)")
+    bias = mu_soc.assign(bias=mu_soc.model - mu_soc.obs).groupby(["lat", "lon"])["bias"].mean().to_xarray()
+    pp.plot_map(bias.assign_attrs(units="µatm", long_name="model − SOCAT fCO2"), ax=axes[1], cmap="RdBu_r",
+                vmin=-40, vmax=40, title="Mean bias over the matched months")
+""")
+md(r"""
+GLODAP bottle data are compared **at the sample positions and dates**: `sample_model_at` picks the nearest model
+cell, interpolates in depth, and takes the model month **of the same year** as the sample (samples outside the
+model period are left out; the periods are printed).
 """)
 code(r"""
 gl = pp.open_glodap(GLODAP, variables=("nitrate", "oxygen", "tco2", "temperature", "salinity"))   # WOCE flag 2 only
@@ -769,21 +790,24 @@ if "temperature" in gl and "salinity" in gl:     # density of each bottle (TEOS-
 else:                                            # (the synthetic file has no T/S: 1025 kg/m3)
     ts_gl = {}
 gl_no3 = pp.to_model_units(gl.nitrate, obs_units="umol/kg", **ts_gl)     # µmol/kg -> mmol/m3
-model_no3 = pp.climatology(ds["NO3"])                                     # monthly climatology, model units
-m_at = pp.sample_model_at(model_no3, grid, gl.lon, gl.lat, gl.depth, time=gl.time)
+model_no3 = ds["NO3"]                                                     # monthly series, model units
+m_at = pp.sample_model_at(model_no3, grid, gl.lon, gl.lat, gl.depth, time=gl.time, label="GLODAP bottles")
 ok = np.isfinite(m_at) & np.isfinite(gl_no3)
-print(pp.taylor_stats(m_at.where(ok), gl_no3.where(ok), weights=None, dims=("sample",)).to_pandas().round(3).to_dict())
+print(f"{int(ok.sum())} bottles matched (same place, depth, year and month)")
+if ok.any():
+    print(pp.taylor_stats(m_at.where(ok), gl_no3.where(ok), weights=None, dims=("sample",)).to_pandas().round(3).to_dict())
 
-fig, axes = plt.subplots(1, 3, figsize=(21, 5))
-axes[0].hexbin(gl_no3.where(ok), m_at.where(ok), gridsize=60, mincnt=1, bins="log", cmap="viridis")
-axes[0].plot([0, 45], [0, 45], "k--", lw=0.8); axes[0].set_xlabel("GLODAP NO3 [mmol/m³]"); axes[0].set_ylabel("model NO3 [mmol/m³]")
-axes[0].set_title("Model vs GLODAP bottles")
-grd = pp.glodap_to_grid(gl, "nitrate", dlon=2, dlat=2)
-pp.plot_map(grd.sel(depth=1000, method="nearest"), ax=axes[1], title="GLODAP NO3 binned at 1000 m (2°)")
-axes[2].scatter(gl.lat.where(ok), gl.depth.where(ok), c=(m_at - gl_no3).where(ok), s=2, cmap="RdBu_r",
-                vmin=-5, vmax=5)
-axes[2].set_ylim(5000, 0); axes[2].set_xlabel("Latitude"); axes[2].set_ylabel("Depth [m]")
-axes[2].set_title("Model − GLODAP at the samples");
+if ok.any():
+    fig, axes = plt.subplots(1, 3, figsize=(21, 5))
+    axes[0].hexbin(gl_no3.where(ok), m_at.where(ok), gridsize=60, mincnt=1, bins="log", cmap="viridis")
+    axes[0].plot([0, 45], [0, 45], "k--", lw=0.8); axes[0].set_xlabel("GLODAP NO3 [mmol/m³]"); axes[0].set_ylabel("model NO3 [mmol/m³]")
+    axes[0].set_title("Model vs GLODAP bottles")
+    grd = pp.glodap_to_grid(gl, "nitrate", dlon=2, dlat=2)
+    pp.plot_map(grd.sel(depth=1000, method="nearest"), ax=axes[1], title="GLODAP NO3 binned at 1000 m (2°)")
+    axes[2].scatter(gl.lat.where(ok), gl.depth.where(ok), c=(m_at - gl_no3).where(ok), s=2, cmap="RdBu_r",
+                    vmin=-5, vmax=5)
+    axes[2].set_ylim(5000, 0); axes[2].set_xlabel("Latitude"); axes[2].set_ylabel("Depth [m]")
+    axes[2].set_title("Model − GLODAP at the samples");
 """)
 md(r"""
 ### GLODAPv2.2016b mapped climatology in model units
@@ -824,10 +848,11 @@ ice = pp.open_nemo(model_files["icemod"], grid=grid)
 conc = ice[pp.seaice.find_concentration(ice)]
 si_model = pp.sea_ice_area_extent(conc, grid)            # Dataset: area, extent (hemisphere, time)
 si_obs = pp.load_nsidc(obs_files["nsidc"])                        # extent, area (monthly), extent_daily
-cmp_ext = pp.compare_sea_ice(si_model, si_obs, "extent")
+cmp_ext = pp.compare_sea_ice(si_model, si_obs, "extent")   # prints the model / NSIDC periods and common months
 cmp_area = pp.compare_sea_ice(si_model, si_obs, "area")
-print("common period:", cmp_ext.attrs["period"])
-xr.concat([cmp_ext, cmp_area], dim="variable").assign_coords(variable=["extent", "area"]).to_dataframe().round(2).T
+if cmp_ext is not None and cmp_area is not None:            # None: no month in common (warning printed)
+    display(xr.concat([cmp_ext, cmp_area], dim="variable").assign_coords(variable=["extent", "area"])
+            .to_dataframe().round(2).T)
 """)
 code(r"""
 fig, axes = pp.plot_sea_ice({"model": si_model}, si_obs, variables=("extent", "area"))
@@ -866,18 +891,23 @@ Here the maps are synthetic, in the NSIDC-0051 format, over the model period.
 """)
 code(r"""
 # pp.download_nsidc0051(start="1995-01-01", end="2004-12-31")   # real data: once, needs an Earthdata login
-obs_n = pp.open_nsidc0051(os.path.join(obs_files["nsidc0051"], "north", "monthly"), "north", start="1995", end="2004-12",
+tm = pp.periods.time_values(conc)                                   # read the maps of the model years only
+y0, y1 = str(tm.min())[:4], str(tm.max())[:4]
+obs_n = pp.open_nsidc0051(os.path.join(obs_files["nsidc0051"], "north", "monthly"), "north", start=y0, end=f"{y1}-12",
                           pole_hole="ice")
-clim_n = pp.nsidc0051_climatology(obs_n, period=(1995, 2004), stats=("mean", "std"))
-print(clim_n)
-# model climatology on the NSIDC grid, and the bias
-model_n = pp.model_on_nsidc0051(pp.climatology(conc.sel(time=slice("1995", "2004"))), grid, obs_n)
-fig, axes = plt.subplots(2, 3, figsize=(18, 12), subplot_kw={"projection": pp.nsidc0051.nsidc0051_projection("north")})
-for row, m in zip(axes, (3, 9)):
-    pp.plot_nsidc0051(clim_n.siconc_mean.sel(month=m), "north", ax=row[0], title=f"NSIDC-0051, month {m}")
-    pp.plot_nsidc0051(model_n.sel(month=m), "north", ax=row[1], title=f"model, month {m}")
-    pp.plot_nsidc0051(model_n.sel(month=m) - clim_n.siconc_mean.sel(month=m), "north", ax=row[2], cmap="RdBu_r",
-                      vmin=-0.6, vmax=0.6, edge=None, title="model − obs")
+conc_c, obs_c_n = pp.periods.align_months(conc, obs_n.siconc, "NSIDC-0051 maps")   # same months on both sides
+if conc_c is not None:
+    yrs = pd.DatetimeIndex(conc_c.time.values).year
+    clim_n = pp.nsidc0051_climatology(obs_n.sel(time=obs_n.time.dt.year.isin(np.unique(yrs))),
+                                      period=(int(yrs.min()), int(yrs.max())), stats=("mean", "std"))
+    # model climatology of the same months on the NSIDC grid, and the bias
+    model_n = pp.model_on_nsidc0051(pp.climatology(conc_c), grid, obs_n)
+    fig, axes = plt.subplots(2, 3, figsize=(18, 12), subplot_kw={"projection": pp.nsidc0051.nsidc0051_projection("north")})
+    for row, m in zip(axes, (3, 9)):
+        pp.plot_nsidc0051(clim_n.siconc_mean.sel(month=m), "north", ax=row[0], title=f"NSIDC-0051, month {m}")
+        pp.plot_nsidc0051(model_n.sel(month=m), "north", ax=row[1], title=f"model, month {m}")
+        pp.plot_nsidc0051(model_n.sel(month=m) - clim_n.siconc_mean.sel(month=m), "north", ax=row[2], cmap="RdBu_r",
+                          vmin=-0.6, vmax=0.6, edge=None, title="model − obs")
 """)
 code(r"""
 # extent and area from the maps (Sea Ice Index conventions) next to the model
@@ -950,15 +980,20 @@ diad = pp.open_nemo(model_files["diad"], grid=grid)
 flux = pp.to_chau_units(diad[pp.find_model_carbon(diad, "fgco2")], "fgco2")   # mol/m2/s -> mol C m-2 yr-1
 pco2 = pp.to_chau_units(diad[pp.find_model_carbon(diad, "spco2")], "spco2")
 bm, bo = pp.co2_flux_budget(flux, grid), pp.co2_flux_budget(obs_c.fgco2)
-print("mean sink (PgC/yr):", bm.flux.mean("time").round(2).to_pandas().to_dict(), "| product:",
-      bo.flux.mean("time").round(2).to_pandas().to_dict())
-fig, axes = pp.plot_co2_flux_budget(bm, bo)
+fig, axes = pp.plot_co2_flux_budget(bm, bo)              # prints both periods; nothing plotted without overlap
+if fig is not None:                                       # mean sinks over the common months
+    common = np.intersect1d(pp.periods.year_month(bm.time.values), pp.periods.year_month(bo.time.values))
+    pick = lambda b: b.flux.isel(time=np.isin(pp.periods.year_month(b.time.values), common)).mean("time")
+    print("mean sink over the common months (PgC/yr):", pick(bm).round(2).to_pandas().to_dict(), "| product:",
+          pick(bo).round(2).to_pandas().to_dict())
 """)
 code(r"""
-on_c, st_c = pp.compare_surface_carbon(pco2, grid, obs_c.spco2)
-print(st_c.attrs["months"]); print(st_c.to_dataframe().round(3))
-fig, axes = pp.plot_comparison(on_c.mean("time"), obs_c.spco2.mean("time"), cmap="RdYlBu_r",
-                               titles=("model pCO2", "Chau et al. (2022)", "model − product"), cbar_label="µatm")
+on_c, st_c = pp.compare_surface_carbon(pco2, grid, obs_c.spco2)    # prints both periods and the common months
+if st_c is not None:
+    print(st_c.to_dataframe().round(3))
+    o_common = obs_c.spco2.sel(time=on_c.time)                         # the product over the same months
+    fig, axes = pp.plot_comparison(on_c.mean("time"), o_common.mean("time"), cmap="RdYlBu_r",
+                                   titles=("model pCO2", "Chau et al. (2022)", "model − product"), cbar_label="µatm")
 # per RECCAP2 basin
 print(pp.co2_flux_budget(flux, grid, regions=masks["open_ocean"]).flux.mean("time").round(3).to_pandas())
 """)
@@ -967,9 +1002,10 @@ md(r"""
 ## 14h. Match-ups with scattered observations
 
 `matchup` pairs every observation (lon, lat, depth, time) with the model: nearest wet model cell (k-d tree, built once
-per grid), linear interpolation between the model levels around the observation depth, nearest model time step (or
-the month of a climatology). It rejects points too far from the ocean, below the model sea floor or outside the
-model period, and gives the reason. It reads each model time step once (only the needed columns for lazy data):
+per grid), linear interpolation between the model levels around the observation depth, and the model time step of the
+**same year and month** (`time_match="month"`, the default; with a climatology, the same calendar month). It prints
+the model and observation periods and their common months, rejects points too far from the ocean, below the model
+sea floor or outside the model period, and gives the reason. With no month in common it warns and matches nothing. It reads each model time step once (only the needed columns for lazy data):
 about 1.5 s for a million observations on ORCA2. `matchup_stats` gives N, Pearson r and p-value, Spearman ρ and p-value,
 bias, RMSE, the std ratio and OLS / reduced-major-axis regressions, in linear or log10 space; `plot_matchup` draws them.
 `examples/matchup_analysis.py` does the same from a CSV/Parquet/netCDF table of observations.
@@ -977,24 +1013,26 @@ bias, RMSE, the std ratio and OLS / reduced-major-axis regressions, in linear or
 code(r"""
 bottles = pd.DataFrame({"lon": gl.lon.values, "lat": gl.lat.values, "depth": gl.depth.values,
                         "time": gl.time.values, "no3": gl_no3.values}).dropna()      # GLODAP NO3 in mmol/m3
-# the bottles span 1972-2023 but the run 1995-2004: with the time series (no3) most would be rejected as
-# "no model time"; with the monthly climatology (model_no3, section 14c) each bottle uses its month
-print("time series:", pp.matchup(no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles).attrs["n_matched"])
-mu = pp.matchup(model_no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles)   # mmol/m3
+# model_no3: the monthly model series (section 14c); each bottle is paired with the model month of the same year
+mu = pp.matchup(model_no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles, label="GLODAP NO3")
 print(mu.attrs["n_matched"], "of", mu.attrs["n_input"], "matched; rejected:",
       mu.loc[mu.reason != "", "reason"].value_counts().to_dict())
-mu[["lon", "lat", "depth", "time", "obs", "model", "dist_km", "model_month"]].head()
+mu.loc[mu.reason == "", ["lon", "lat", "depth", "time", "obs", "model", "dist_km", "model_time"]].head()
 """)
 code(r"""
-fig, axes = plt.subplots(1, 2, figsize=(14, 6.2))
-pp.plot_matchup(mu, ax=axes[0], color_by="depth", title="NO3 match-ups (linear)",
-                label_obs="GLODAP NO3", label_model="model NO3")
-pp.plot_matchup(mu, log=True, ax=axes[1], color_by="depth", title="log10-log10")
-pd.DataFrame({"linear": pp.matchup_stats(mu), "log10": pp.matchup_stats(mu, log=True)}).round(4)
+if mu.attrs["n_matched"] == 0:
+    print("No match-up (no common month): nothing plotted.")
+else:
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6.2))
+    pp.plot_matchup(mu, ax=axes[0], color_by="depth", title="NO3 match-ups (linear)",
+                    label_obs="GLODAP NO3", label_model="model NO3")
+    pp.plot_matchup(mu, log=True, ax=axes[1], color_by="depth", title="log10-log10")
+    display(pd.DataFrame({"linear": pp.matchup_stats(mu), "log10": pp.matchup_stats(mu, log=True)}).round(4))
 """)
 code(r"""
 # one match-up per model cell, level and month (densely sampled cells no longer dominate the statistics)
-mu_cell = pp.matchup(model_no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles, aggregate="cell")
+mu_cell = pp.matchup(model_no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles, aggregate="cell",
+                     verbose=False)
 print(len(mu), "->", len(mu_cell), "match-ups;", pp.matchup_stats(mu_cell)["pearson_r"])
 """)
 
@@ -1036,12 +1074,14 @@ pp.plot_currents(alt.mean("time"), ax=axes[1, 1], background="adt", cmap="RdBu_r
 code(r"""
 # regrid the east/north components (rotation first!) onto the altimetry grid, then compare
 rg_alt = pp.RegularRegridder(grid, lon=alt.lon.values, lat=alt.lat.values)
-geo_o = pp.regrid_vectors(geo, grid, alt, regridder=rg_alt)
-cur_o = pp.regrid_vectors(cur, grid, alt, regridder=rg_alt)
-vs = xr.concat([pp.vector_stats(geo_o, alt), pp.vector_stats(cur_o, alt),
-                pp.vector_stats(geo_o.mean("time"), alt.mean("time"))], dim="case").assign_coords(
-    case=["geostrophic, monthly", "total surface, monthly", "geostrophic, time mean"])
-vs.to_dataframe().round(3)
+geo_o, alt_g = pp.periods.align_months(pp.regrid_vectors(geo, grid, alt, regridder=rg_alt), alt, "altimetry (geostrophic)")
+cur_o, alt_c = pp.periods.align_months(pp.regrid_vectors(cur, grid, alt, regridder=rg_alt), alt, "altimetry (total)",
+                                       verbose=False)
+if geo_o is not None:                                # same months on both sides (None: no common month)
+    vs = xr.concat([pp.vector_stats(geo_o, alt_g), pp.vector_stats(cur_o, alt_c),
+                    pp.vector_stats(geo_o.mean("time"), alt_g.mean("time"))], dim="case").assign_coords(
+        case=["geostrophic, monthly", "total surface, monthly", "geostrophic, time mean"])
+    display(vs.to_dataframe().round(3))
 """)
 md(r"""
 `vcorr` is the magnitude of the complex vector correlation (Kundu 1976, rotation-invariant) and `veering` its
@@ -1049,27 +1089,29 @@ phase (mean rotation from observed to model vectors, degrees); `rmsvd` is the RM
 and component-wise skill:
 """)
 code(r"""
-ke_m, ke_o = pp.kinetic_energy(geo_o), pp.kinetic_energy(alt)
-fig, axes = plt.subplots(1, 3, figsize=(22, 4.5))
-lev = dict(vmin=0, vmax=float((ke_o.EKE * 1e4).quantile(0.98)), cmap="magma")
-pp.plot_map((ke_m.EKE * 1e4).assign_attrs(units="cm² s⁻²", long_name="EKE"), ax=axes[0], title="Model EKE", **lev)
-pp.plot_map((ke_o.EKE * 1e4).assign_attrs(units="cm² s⁻²", long_name="EKE"), ax=axes[1], title="Altimetry EKE", **lev)
-zke = xr.concat([pp.zonal_stat(k.EKE * 1e4, None, "mean", dlat=2) for k in (ke_m, ke_o)], dim="src")
-axes[2].plot(zke.lat, zke.isel(src=0), label="model"); axes[2].plot(zke.lat, zke.isel(src=1), label="altimetry")
-axes[2].set_xlabel("Latitude"); axes[2].set_ylabel("EKE [cm² s⁻²]"); axes[2].legend(); axes[2].set_title("Zonal-mean EKE")
-fig.tight_layout()
+if geo_o is not None:                                # model and altimetry over the same months
+    ke_m, ke_o = pp.kinetic_energy(geo_o), pp.kinetic_energy(alt_g)
+    fig, axes = plt.subplots(1, 3, figsize=(22, 4.5))
+    lev = dict(vmin=0, vmax=float((ke_o.EKE * 1e4).quantile(0.98)), cmap="magma")
+    pp.plot_map((ke_m.EKE * 1e4).assign_attrs(units="cm² s⁻²", long_name="EKE"), ax=axes[0], title="Model EKE", **lev)
+    pp.plot_map((ke_o.EKE * 1e4).assign_attrs(units="cm² s⁻²", long_name="EKE"), ax=axes[1], title="Altimetry EKE", **lev)
+    zke = xr.concat([pp.zonal_stat(k.EKE * 1e4, None, "mean", dlat=2) for k in (ke_m, ke_o)], dim="src")
+    axes[2].plot(zke.lat, zke.isel(src=0), label="model"); axes[2].plot(zke.lat, zke.isel(src=1), label="altimetry")
+    axes[2].set_xlabel("Latitude"); axes[2].set_ylabel("EKE [cm² s⁻²]"); axes[2].legend(); axes[2].set_title("Zonal-mean EKE")
+    fig.tight_layout()
 """)
 code(r"""
 # currents in the Taylor diagram and the multi-model benchmark (components, speed, EKE)
-fig, ax = plt.subplots(1, 2, figsize=(20, 7))
-pp.taylor_diagram({"geostrophic": {"u": geo_o.u, "v": geo_o.v, "speed": geo_o.speed},
-                   "total surface": {"u": cur_o.u, "v": cur_o.v, "speed": cur_o.speed}},
-                  {"u": alt.u, "v": alt.v, "speed": alt.speed}, ax=ax[0], title="Surface currents vs altimetry")
-cs = pp.benchmark({"geostrophic": {"u": geo_o.u, "v": geo_o.v, "speed": geo_o.speed},
-                   "total surface": {"u": cur_o.u, "v": cur_o.v, "speed": cur_o.speed}},
-                  {"u": alt.u, "v": alt.v, "speed": alt.speed}, modes=("space", "time_local", "spacetime"),
-                  metrics=("corr", "std_n", "nrmse"))
-pp.plot_benchmark(cs, ax=ax[1], title="Currents benchmark");
+if geo_o is not None:                                # model and altimetry over the same months
+    fig, ax = plt.subplots(1, 2, figsize=(20, 7))
+    pp.taylor_diagram({"geostrophic": {"u": geo_o.u, "v": geo_o.v, "speed": geo_o.speed},
+                       "total surface": {"u": cur_o.u, "v": cur_o.v, "speed": cur_o.speed}},
+                      {"u": alt_g.u, "v": alt_g.v, "speed": alt_g.speed}, ax=ax[0], title="Surface currents vs altimetry")
+    cs = pp.benchmark({"geostrophic": {"u": geo_o.u, "v": geo_o.v, "speed": geo_o.speed},
+                       "total surface": {"u": cur_o.u, "v": cur_o.v, "speed": cur_o.speed}},
+                      {"u": alt_g.u, "v": alt_g.v, "speed": alt_g.speed}, modes=("space", "time_local", "spacetime"),
+                      metrics=("corr", "std_n", "nrmse"))
+    pp.plot_benchmark(cs, ax=ax[1], title="Currents benchmark");
 """)
 
 md(r"""

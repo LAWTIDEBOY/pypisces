@@ -653,22 +653,36 @@ def _interp_depth_rows(vals, zs, z):
     return vals[r, lo] * (1 - w) + vals[r, hi] * w
 
 
-def sample_model_at(da, grid, lon, lat, depth=None, time=None, max_dist_km=None, batch=50_000):
+def sample_model_at(da, grid, lon, lat, depth=None, time=None, max_dist_km=None, batch=50_000,
+                    label="model at samples", verbose=True):
     """Model values at observation points (e.g. GLODAP bottles, Argo...).
 
     Horizontal: nearest wet model cell (KD-tree on the sphere; points
     farther than ``max_dist_km``, default 1.5 x the grid resolution, get
     NaN). Vertical: linear interpolation in depth (above the first model
     level: first level; below the deepest wet level: NaN). Time: if ``da``
-    has a ``month`` dim (climatology) the sample month is used; if it has a
-    ``time`` dim, the nearest time step. Processed in batches of ``batch``
-    samples. Returns a DataArray on ``sample``.
+    has a ``time`` dim, the nearest model time step of the same calendar
+    year and month (NaN if the model has no such month); if it has a
+    ``month`` dim (climatology), the sample month. The model and sample
+    periods and their common months are printed (``[label] ...``), with a
+    WARNING and an all-NaN result when they share no month. Processed in
+    batches of ``batch`` samples. Returns a DataArray on ``sample``.
     """
     lon, lat = np.asarray(lon, float), np.asarray(lat, float)
     j, i, dist = grid.nearest(lon, lat)
     max_dist_km = 1.5 * grid.nominal_resolution_km if max_dist_km is None else max_dist_km
     base = da.drop_vars(["lon", "lat"], errors="ignore")
     tt = None if time is None else np.asarray(time, "datetime64[ns]")
+    same_month = None
+    if tt is not None and ("time" in base.dims or "month" in base.dims):
+        from .periods import check_overlap, year_month
+        common = check_overlap(base if "time" in base.dims else None, tt, label, verbose=verbose)
+        if common is not None and common.size == 0:
+            return xr.DataArray(np.full(lon.size, np.nan), dims="sample",
+                                coords={"lon": ("sample", lon), "lat": ("sample", lat)}, attrs=da.attrs, name=da.name)
+        if "time" in base.dims:
+            from .periods import month_index
+            pos_all = month_index(base["time"].values, tt)       # same calendar year and month, -1 if none
     has_depth = depth is not None and "depth" in base.dims
     z = None if depth is None else np.asarray(depth, float)
     out = np.full(lon.size, np.nan)
@@ -680,12 +694,18 @@ def sample_model_at(da, grid, lon, lat, depth=None, time=None, max_dist_km=None,
             if "month" in sel.dims:
                 sel = sel.sel(month=tb.dt.month)
             elif "time" in sel.dims:
-                sel = sel.sel(time=tb, method="nearest")
+                pos = pos_all[s0:s1]
+                same = pos >= 0
+                sel = sel.isel(time=xr.DataArray(np.clip(pos, 0, None), dims="sample"))
+                same_month = same
         if has_depth:
             vals = sel.transpose("sample", "depth").values.astype(float)
             out[s0:s1] = _interp_depth_rows(vals, sel["depth"].values.astype(float), z[s0:s1])
         else:
             out[s0:s1] = np.asarray(sel.values, float).reshape(-1)[: s1 - s0]
+        if same_month is not None:
+            out[s0:s1] = np.where(same_month, out[s0:s1], np.nan)
+            same_month = None
     out = np.where(dist <= max_dist_km, out, np.nan)
     return xr.DataArray(out, dims="sample", coords={"lon": ("sample", lon), "lat": ("sample", lat)},
                         attrs=da.attrs, name=da.name)

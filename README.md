@@ -451,8 +451,10 @@ SOCAT gives the seawater **fugacity** fCO2, not fluxes. `co2_flux` applies the
 bulk formula F = k660 (Sc/660)^−½ K0 ΔfCO2, using the Wanninkhof (2014)
 transfer velocity and Schmidt number and the Weiss (1974) solubility.
 `fco2_from_pco2` applies the ~0.3 % virial correction. GLODAP is point data:
-compare the model at the sample positions (nearest wet cell, depth
-interpolation, sample month of a climatology) rather than regridding.
+compare the model at the sample positions and dates (nearest wet cell, depth
+interpolation, model month of the same year) rather than regridding. SOCAT
+gridded fCO2 is compared the same way: `pp.points_from_grid(soc.fco2)` turns
+every cell-month with data into a point for `matchup`.
 `open_glodap` strips the version prefix (`G2…`, `G3…`) and applies the WOCE
 flags (`secondary_qc=True` for the secondary-QC flag). `to_model_units`
 converts the bottle values (µmol/kg) to the model units, with the density of
@@ -536,6 +538,30 @@ pp.plot_comparison(on_obs.mean("time"), obs.spco2.mean("time"))
   (`interannual`).
 * Cite Chau et al. (2022) and the Copernicus Marine product DOI.
 
+## Time periods of every comparison
+
+Every model–observation comparison prints the periods it uses, so that a
+mismatch is visible:
+
+```
+[GLODAP bottles] model: 2000-01 – 2008-12 (108 steps) | observations: 1972-03 – 2023-11 (1.2e+06 values) | common: 2000-01 – 2008-12 (108 months)
+[MLD vs de Boyer Montégut] model: 2000-01 – 2008-12 (108 steps) averaged | observations: climatology 1970–2021
+```
+
+* **Dated observations** (GLODAP bottles, SOCAT, Chau et al. 2022, NSIDC,
+  NSIDC-0051 maps, altimetry, any `matchup`) are compared month by month, on
+  the same year and month. With no month in common, a `WARNING` is printed and
+  nothing is computed or plotted (`compare_sea_ice` returns None,
+  `compare_surface_carbon` `(None, None)`, `plot_sea_ice` /
+  `plot_co2_flux_budget` / `plot_matchup` draw nothing, `matchup` matches no
+  point, `sample_model_at` returns NaN).
+* **Climatologies** (WOA, MLD atlases, GLODAP mapped): the model period
+  averaged is printed with the years the climatology represents, when the
+  file says so (`pp.periods.climatology_note`).
+* Tools: `pp.check_overlap(model, obs, label)` (common months, printed),
+  `pp.periods.align_months(model, obs, label)` (both series on their common
+  months, same time stamps), `pp.periods.month_index(model_times, obs_times)`.
+
 ## Match-ups with scattered observations
 
 ```python
@@ -563,9 +589,11 @@ saves the figure, every pair (CSV) and the statistics.
   depth: the first level above it, the deepest wet level between that level
   and the sea floor. Points below the model sea floor (grid bathymetry) are
   rejected, or `below_bottom="nearest"` keeps them. `vertical="nearest"` takes
-  the closest level. In time, the nearest model step is used within
-  `time_tolerance` (default half a model step), or the observation's month for
-  a climatology. Each rejected point keeps its `reason`.
+  the closest level. In time, the model step of the same calendar year and
+  month (`time_match="month"`, the default; the nearest one if the model has
+  several in that month); `time_match="tolerance"` uses the nearest step within
+  `time_tolerance` instead; with a climatology, the observation's month. Each
+  rejected point keeps its `reason`.
 * **Speed.** Everything is vectorised: the points are located once, and each
   model time step is read once (only the needed columns when the field is
   lazy/dask). On ORCA2 with 120 monthly 3-D fields, 10⁵ observations take
@@ -1046,7 +1074,8 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `glodap_mapped.py` | GLODAPv2.2016b mapped climatology: `open_glodap_mapped`, `glodap_mapped_in_model_units` |
 | `mld.py` | MLD atlases, `mixed_layer_depth`, `compare_mld`, MLD plots |
 | `chau2022.py` | Chau et al. (2022) pCO2/CO2 flux product: `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
-| `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup` |
+| `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup`, `points_from_grid` |
+| `periods.py` | model/observation periods: `check_overlap`, `align_months`, `month_index`, `climatology_note` |
 | `derived.py` | cache of derived datasets in `data/derived`: `cached`, `clear_derived` |
 | `regions.py` | `RegionMask`, RECCAP2 and MEOW/PPOW loaders, per-region diagnostics |
 | `teos10.py` | TEOS-10 conversions (`to_teos10`, `sigma`, `freezing_temperature`), `find_model_ts`, `plot_ts` |

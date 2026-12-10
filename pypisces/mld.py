@@ -130,7 +130,8 @@ def open_mld_deboyer(path=None, version="v2023", min_obs=0):
         extra["mask"] = (("lat", "lon"), raw["mask"].values.astype(bool))
     ds = _standard(m.values, raw["lon"].values, raw["lat"].values, np.arange(1, m.sizes[tdim] + 1),
                    {"title": f"de Boyer Montégut MLD climatology {version}", "criterion": "density 0.03 kg/m3, 10 m",
-                    "threshold": 0.03, "ref_depth": 10.0, "citation": DEBOYER_CITATION, "source_file": path},
+                    "threshold": 0.03, "ref_depth": 10.0, "citation": DEBOYER_CITATION, "source_file": path,
+                    **({"time_coverage": "1970–2021"} if version == "v2023" else {})},
                    extra)
     return ds
 
@@ -256,7 +257,7 @@ def open_mld_sallee(path=None, variable=None, lon=None, lat=None, cache=True, ve
         raise FileNotFoundError(f"{path} not found: run pp.download_observations(mld=True) first")
     stem = os.path.splitext(os.path.basename(path))[0]
     ds = cached(f"mld_sallee2021_{stem}", lambda: _read_sallee(path, variable, lon, lat), sources=[path],
-                params={"path": os.path.abspath(path), "variable": variable, "lon": lon, "lat": lat, "reader": 3},
+                params={"path": os.path.abspath(path), "variable": variable, "lon": lon, "lat": lat, "reader": 4},
                 cache=cache, verbose=False)
     if verbose:
         m = ds["mld"].values
@@ -343,7 +344,8 @@ def _read_sallee(path, variable, lon, lat):
         e = np.transpose(np.asarray(content[err_key], float), (im, ilat, ilon))
         extra["mld_stderror"] = (("month", "lat", "lon"), e.astype("float32"))
     ds = _standard(a, lo, la, np.arange(1, 13),
-                     {"title": "Sallée et al. (2021) MLD climatology 1970-2018", "citation": SALLEE_CITATION,
+                     {"title": "Sallée et al. (2021) MLD climatology 1970-2018", "time_coverage": "1970–2018",
+                      "citation": SALLEE_CITATION,
                       "source_file": path, "source_variable": variable, "source_lon": lon_name,
                       "source_lat": lat_name, "other_candidates": others,
                       "criterion": "Sallée et al. (2021): density threshold method of the paper"}, extra=extra)
@@ -577,8 +579,11 @@ def compare_mld(model, grid, atlases, period=None, method="idw"):
     if isinstance(atlases, xr.Dataset):
         atlases = {atlases.attrs.get("title", "atlas"): atlases}
     clim = model_mld_climatology(model, period)
+    from .periods import climatology_note
+    src = model.sel(time=slice(str(period[0]), str(period[1]))) if period is not None and "time" in model.dims else model
     on_atlas, rows = {}, {}
     for name, at in atlases.items():
+        climatology_note(f"MLD vs {name}", src, at)
         m = mld_on_atlas(clim, grid, at, method)
         o = at["mld"].where(m.notnull())
         on_atlas[name] = m

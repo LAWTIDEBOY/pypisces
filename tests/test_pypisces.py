@@ -1927,3 +1927,41 @@ def test_meow_offshore_extension(grid, tmp_path):
     km = 2 * pp.regions.EARTH_RADIUS_KM * np.arcsin(d / 2)
     inside = shapely.contains_xy(box, lon[sel], lat[sel])
     assert float(km[~inside].max()) <= 370.4 + 1e-6
+
+
+def test_time_matching_same_year_month_and_no_overlap(capsys):
+    import matplotlib
+    matplotlib.use("Agg")
+    lon, lat = np.arange(0.5, 10, 1.0), np.arange(-4.5, 5, 1.0)
+    t = pd.date_range("2000-01-01", periods=24, freq="MS") + pd.Timedelta(days=14)          # mid-month steps
+    val = np.arange(24.0)[:, None, None] + np.zeros((24, lat.size, lon.size))
+    model = xr.DataArray(val, dims=("time", "lat", "lon"), coords={"time": t, "lat": lat, "lon": lon})
+    obs_t = pd.to_datetime(["2000-03-31", "2000-04-01", "2001-12-20", "2002-01-02"])         # last one: after the run
+    df = pd.DataFrame({"lon": 5.0, "lat": 0.0, "time": obs_t, "v": 0.0})
+    mu = pp.matchup(model, None, "lon", "lat", time="time", obs="v", data=df, label="test")
+    assert list(mu["model"].values[:3]) == [2.0, 3.0, 23.0]             # March 31 -> March, April 1 -> April (same month)
+    assert np.isnan(mu["model"].values[3]) and mu["reason"].values[3] == "no model time"
+    assert "[test] model: 2000-01 – 2001-12" in capsys.readouterr().out
+    late = df.assign(time=obs_t + pd.DateOffset(years=50))
+    mu2 = pp.matchup(model, None, "lon", "lat", time="time", obs="v", data=late, label="late")
+    out = capsys.readouterr().out
+    assert mu2.attrs["n_matched"] == 0 and "WARNING [late]" in out and "no month in common" in out
+    assert pp.plot_matchup(mu2) is None and "nothing plotted" in capsys.readouterr().out
+    # gridded observations as points; align_months
+    soc = model.where(model.lon < 3).isel(time=slice(5, 30))
+    pts = pp.points_from_grid(soc, "fco2")
+    assert list(pts.columns) == ["lon", "lat", "time", "fco2"] and len(pts) == 19 * 3 * lat.size
+    a, b = pp.periods.align_months(model, soc.assign_coords(time=soc.time + np.timedelta64(3, "D")), "align")
+    assert a.sizes["time"] == b.sizes["time"] == 19 and (a.time == b.time).all()
+    a, b = pp.periods.align_months(model, soc.assign_coords(time=soc.time + np.timedelta64(400 * 30, "D")), "x")
+    assert a is None and b is None
+
+
+def test_sample_model_at_same_month(grid, ds, capsys):
+    t = ds.time.values
+    m = pp.sample_model_at(ds.NO3, grid, [-150.0, -150.0], [0.0, 0.0], [10.0, 10.0],
+                           time=[t[0], np.datetime64("1900-01-15")], label="bottles")
+    assert np.isfinite(m.values[0]) and np.isnan(m.values[1])                # outside the run: NaN
+    assert "[bottles]" in capsys.readouterr().out
+    m = pp.sample_model_at(ds.NO3, grid, [-150.0], [0.0], [10.0], time=[np.datetime64("1900-01-15")], label="old")
+    assert np.isnan(m.values).all() and "WARNING [old]" in capsys.readouterr().out

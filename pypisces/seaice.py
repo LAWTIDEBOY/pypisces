@@ -238,9 +238,11 @@ def _monthly_key(da, label):
     return out
 
 
-def compare_sea_ice(model, obs, variable="extent", period=None):
+def compare_sea_ice(model, obs, variable="extent", period=None, verbose=True):
     """Model vs observed monthly sea-ice ``variable`` ("extent" or "area"),
     per hemisphere, over the common period (or ``period=("1990", "2014")``).
+    The model and observation periods and their common months are printed;
+    with no month in common a WARNING is printed and None is returned.
 
     Returns a Dataset with: mean model/obs, ``bias``, ``rmse``, ``corr``
     (monthly series), ``corr_anom`` (anomalies w.r.t. each mean seasonal
@@ -255,9 +257,11 @@ def compare_sea_ice(model, obs, variable="extent", period=None):
     # compare month by month (time stamps may differ within the month); several values in a month
     # (5-day or daily output, overlapping files) are averaged into one monthly value
     mk, ok_ = _monthly_key(m, "model"), _monthly_key(o, "observations")
+    from .periods import check_overlap
+    common = check_overlap(m, o, f"sea-ice {variable}", verbose=verbose)
     mk, ok_ = xr.align(mk, ok_, join="inner")
-    if mk.sizes["time"] == 0:
-        raise ValueError("model and observations have no common months")
+    if (common is not None and common.size == 0) or mk.sizes["time"] == 0:
+        return None
     month = (mk.time % 100).values
     mk, ok_ = mk.assign_coords(month=("time", month)), ok_.assign_coords(month=("time", month))
     cm, co = mk.groupby("month").mean(), ok_.groupby("month").mean()
@@ -324,7 +328,12 @@ def plot_sea_ice(model=None, obs=None, variables=("extent", "area"), hemispheres
     models = model if isinstance(model, dict) else ({model_label: model} if model is not None else {})
     rows = [(h, v) for h in hemispheres for v in variables
             if (obs is not None and v in obs) or any(v in m for m in models.values())]
-    if axes is None:
+    if obs is not None and models:
+        from .periods import check_overlap
+        ov = [v for v in variables if v in obs]
+        if ov and all(check_overlap(m, obs[ov[0]], f"sea ice, {name}", verbose=True).size == 0
+                      for name, m in models.items()):
+            return None, None                            # warning printed: nothing plotted
         fig = fig or plt.figure(figsize=figsize or (18, 3.6 * len(rows)))
         axes = np.array(fig.subplots(len(rows), 3, gridspec_kw={"width_ratios": [2.2, 1, 1.6]}, squeeze=False))
     else:
