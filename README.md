@@ -823,8 +823,8 @@ local path where to put the file by hand.
 | `npp_vgpm_clim` | `VGPM_CLIM.mat` | NPP, Vertically Generalized Production Model (Behrenfeld and Falkowski 1997), MODIS | monthly climatology 2002–2024 | 1° | mg C m⁻² d⁻¹ |
 | `chl_johnson2013_1x1`, `chl_johnson2013` | `Johnson2013_*.npy` | SeaWiFS chlorophyll a, Southern Ocean algorithm of Johnson et al. (2013, JGR Oceans, doi:10.1002/jgrc.20270), south of 30°S | mean of 157 months, 1997-09 – 2010-09 | 1° and 1/12° | mg m⁻³ |
 | `chl_occci_arctic` | `OCCCI_CLIMATOLOGY_2000_2019_May_Sept_Mean_CHL_025deg.nc` | Arctic chlorophyll a, OC-CCI (Copernicus Marine OCEANCOLOUR_ARC_BGC_L4_MY_009_124) | May–September mean, 2000–2019 | 0.25° | mg m⁻³ |
-| `npp_arctic_lewis2020` | `NPP_ARRIGO_2003_2018_reg.npy` | Arctic NPP, Lewis et al. (2020a, JGR Oceans, doi:10.1029/2019JC015706; 2020b, Science, doi:10.1126/science.aay8380) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ (assumed) |
-| `npp_arctic_cmems` | `NPP_CMEMS_2003_2018_reg.npy` | Arctic NPP, Copernicus Marine OC-CCI global product (OCEANCOLOUR_GLO_BGC_L4_MY_009_104) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ (assumed) |
+| `npp_arctic_lewis2020` | `NPP_ARRIGO_2003_2018_reg.npy` | Arctic NPP, Lewis et al. (2020a, JGR Oceans, doi:10.1029/2019JC015706; 2020b, Science, doi:10.1126/science.aay8380) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ |
+| `npp_arctic_cmems` | `NPP_CMEMS_2003_2018_reg.npy` | Arctic NPP, Copernicus Marine OC-CCI global product (OCEANCOLOUR_GLO_BGC_L4_MY_009_104) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ |
 | `maredat_<group>` | `MarEDat*.nc` | MAREDAT plankton carbon biomass and abundance (Buitenhuis et al. 2013, ESSD, doi:10.5194/essd-5-227-2013) | climatological months | 1°, 33 depths | µg C L⁻¹ |
 | `poc_database` | `Global_POC_Database_2026-08-14.csv` | POC point data (opt-in, `poc=True`; no reader yet) | | | |
 
@@ -849,10 +849,10 @@ Notes:
   notebook compares the model only where and when the products have data.
 * The Johnson et al. (2013) months are read from the pickled time stamps
   *without* unpickling (the dates are decoded from their bytes).
-* The Arctic NPP files are bare arrays (721 × 1437): the reader assumes
-  latitudes −90…90 every 0.25° (rows from the south, consistent with the data
-  north of 50°N) and longitudes from −180° every 0.25°, in mg C m⁻² d⁻¹
-  (`pp.satellite.ARCTIC_NPP_GRID`); `lon=`, `lat=`, `units=` override them.
+* The Arctic NPP files are bare arrays (721 × 1437, mg C m⁻² d⁻¹): the reader
+  builds their grid, `lon, lat = np.meshgrid(np.arange(-179.25, 180, 0.25),
+  np.arange(-90, 90.25, 0.25))` (`pp.satellite.ARCTIC_NPP_GRID`; `lon=`,
+  `lat=`, `units=` override it).
 * MAREDAT: one file per group (0.8–2 GB). By default only the three groups with
   a PISCES counterpart are downloaded: diatoms (`PHY2`), microzooplankton
   (`ZOO`), mesozooplankton (`ZOO2`); add `Coccolithophores`, `Phaeocystis`

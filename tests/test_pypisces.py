@@ -2030,6 +2030,7 @@ def test_datarepo_sources_and_readers(tmp_path):
     for prod in ("lewis", "cmems"):
         a = pp.open_npp_arctic(prod, tmp_path / "npp")
         assert float(a.lat.min()) == 45 and a.notnull().any()
+        assert a.lon.size == 1437 and float(a.lon[0]) == -179.25 and float(a.lon[-1]) == 179.75
     m = pp.open_maredat("diat", tmp_path / "maredat", depth_max=200)
     assert m.dims == ("month", "depth", "lat", "lon") and float(m.depth.max()) <= 200
     mm = pp.maredat_to_model_units(m)

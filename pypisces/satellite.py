@@ -28,16 +28,17 @@ Datasets
   OCEANCOLOUR_ARC_BGC_L4_MY_009_124): May-September mean over 2000-2019,
   bilinearly remapped to a global 0.25° grid (``cdo remapbil,global_0.25``),
   variable ``CHL`` in mg m-3.
-* **Arctic NPP** on a 0.25° grid (721 latitudes 90°S-90°N, 1437
-  longitudes; data north of 50°N), mean over 2003-2018:
+* **Arctic NPP** on a 0.25° grid (721 latitudes from 90°S to 90°N, 1437
+  longitudes from 179.25°W to 179.75°E; data north of 50°N), mean over
+  2003-2018, mg C m-2 d-1:
   ``NPP_ARRIGO_2003_2018_reg.npy``, the Arctic algorithm of Lewis et al.
   (2020a, JGR Oceans, doi:10.1029/2019JC015706; 2020b, Science,
   doi:10.1126/science.aay8380) with regional chlorophyll algorithms, and
   ``NPP_CMEMS_2003_2018_reg.npy``, the Copernicus Marine global OC-CCI
-  product (OCEANCOLOUR_GLO_BGC_L4_MY_009_104). Plain NumPy arrays: the grid
-  axes and the units (mg C m-2 d-1) are assumptions recorded in the
-  attributes (:data:`ARCTIC_NPP_GRID`), to change with the ``lon``,
-  ``lat`` and ``units`` arguments if needed.
+  product (OCEANCOLOUR_GLO_BGC_L4_MY_009_104). Plain NumPy arrays without
+  coordinates: the reader builds the axes of :data:`ARCTIC_NPP_GRID`
+  (``lon, lat = np.meshgrid(np.arange(-179.25, 180, 0.25),
+  np.arange(-90, 90.25, 0.25))``, as used to make the files).
 
 Model side: :func:`model_npp` (vertically integrated NPP from ``INTPP``,
 ``TPP`` or the production of each phytoplankton group, in mg C m-2 d-1)
@@ -61,10 +62,11 @@ NPP_UNITS = "mg C m-2 d-1"
 NPP_SATELLITE_PERIOD = "2002–2024 (MODIS)"
 #: Conversion factor from mol C to mg C.
 MG_PER_MOL_C = 12011.0
-#: Assumed layout of the Arctic NPP NumPy arrays (no metadata in the files):
-#: latitudes -90..90 every 0.25° (rows, south to north), longitudes from
-#: -180 every 0.25° (1437 columns), daily rates in mg C m-2 d-1.
-ARCTIC_NPP_GRID = {"lat0": -90.0, "dlat": 0.25, "lon0": -180.0, "dlon": 0.25, "units": NPP_UNITS}
+#: Grid of the Arctic NPP NumPy arrays (not stored in the files): rows =
+#: latitudes -90..90 every 0.25° (721, south to north), columns = longitudes
+#: -179.25..179.75 every 0.25° (1437), i.e. ``np.meshgrid(np.arange(-179.25,
+#: 180, 0.25), np.arange(-90, 90.25, 0.25))``; daily rates in mg C m-2 d-1.
+ARCTIC_NPP_GRID = {"lat0": -90.0, "dlat": 0.25, "lon0": -179.25, "dlon": 0.25, "units": NPP_UNITS}
 
 _NPP_INFO = {
     "cbpm": ("CBPM_CLIM.mat", "npp_cbpm_clim", "Carbon-based Production Model (CbPM; Westberry et al. 2008)"),
@@ -233,10 +235,10 @@ def open_npp_arctic(product="lewis", path=None, lon=None, lat=None, units=None, 
     2020 algorithm, ``NPP_ARRIGO_2003_2018_reg.npy``) or ``"cmems"``
     (Copernicus Marine OC-CCI, ``NPP_CMEMS_2003_2018_reg.npy``).
 
-    The files are bare arrays: the axes default to
-    :data:`ARCTIC_NPP_GRID` (rows from 90°S to 90°N, columns from 180°W,
-    every 0.25°) and the units to mg C m-2 d-1. Give ``lon``, ``lat``
-    (1-D arrays) or ``units`` to override."""
+    The files are bare arrays: the axes are those of
+    :data:`ARCTIC_NPP_GRID` (rows from 90°S to 90°N, columns from 179.25°W
+    to 179.75°E, every 0.25°), the units mg C m-2 d-1. ``lon``, ``lat``
+    (1-D arrays) and ``units`` override them."""
     product = product.lower()
     filename, name, desc = _ARCTIC_INFO[product]
     path = _resolve(path, filename, name)
@@ -249,7 +251,8 @@ def open_npp_arctic(product="lewis", path=None, lon=None, lat=None, units=None, 
         raise ValueError(f"{path}: array {a.shape} does not match lat ({lat.size}) and lon ({lon.size})")
     attrs = {"long_name": f"net primary production, {desc}, mean", "units": units or g["units"],
              "time_coverage": "2003–2018", "source_file": path,
-             "grid_note": "axes not stored in the file: assumed (see pp.satellite.ARCTIC_NPP_GRID)",
+             "grid_note": "axes not stored in the file: lon -179.25..179.75, lat -90..90, every 0.25 deg "
+                          "(pp.satellite.ARCTIC_NPP_GRID)",
              "citation": ("Lewis, K. M., van Dijken, G. L. and Arrigo, K. R. (2020), Science 369, 198-202, "
                           "doi:10.1126/science.aay8380; Lewis, K. M., Mitchell, B. G., van Dijken, G. L. and Arrigo, "
                           "K. R. (2020), JGR Oceans 125, doi:10.1029/2019JC015706") if product == "lewis" else

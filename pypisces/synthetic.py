@@ -1150,11 +1150,11 @@ def make_occci_arctic_like(path, seamask=None, seed=23):
 def make_arctic_npp_like(path, product="lewis", seamask=None, seed=24):
     """``NPP_ARRIGO_2003_2018_reg.npy`` / ``NPP_CMEMS_2003_2018_reg.npy``-like
     array (721 x 1437: latitudes -90..90 every 0.25° from the south, longitudes
-    from -180 every 0.25°), NaN outside 50-90°N (CMEMS: 50-83°N, open water
+    -179.25..179.75 every 0.25°), NaN outside 50-90°N (CMEMS: 50-83°N, open water
     only), mg C m-2 d-1."""
     import os
     rng = np.random.default_rng(seed + (product == "cmems"))
-    lat, lon = -90 + 0.25 * np.arange(721), -180 + 0.25 * np.arange(1437)
+    lat, lon = np.arange(-90, 90.25, 0.25), np.arange(-179.25, 180, 0.25)
     LON, LAT = np.meshgrid(lon, lat)
     shelf = np.exp(-((LAT - 72) / 5) ** 2) * (1 + 0.8 * np.cos(np.deg2rad(LON - 190)))
     npp = 20 + 250 * shelf * np.exp(0.3 * rng.standard_normal(LAT.shape))
