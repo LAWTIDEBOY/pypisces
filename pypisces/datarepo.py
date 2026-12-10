@@ -89,8 +89,8 @@ _NAMES = {
     **{f: f"maredat_{g.lower()}" for g, f in MAREDAT_FILES.items()},
 }
 _DESCRIPTIONS = {
-    "npp_cbpm_clim": "Satellite NPP, CbPM, global monthly climatology, 1 deg (mg C m-2 d-1)",
-    "npp_vgpm_clim": "Satellite NPP, VGPM, global monthly climatology, 1 deg (mg C m-2 d-1)",
+    "npp_cbpm_clim": "Satellite NPP, CbPM, MODIS monthly climatology 2002-2024, 1 deg (mg C m-2 d-1)",
+    "npp_vgpm_clim": "Satellite NPP, VGPM, MODIS monthly climatology 2002-2024, 1 deg (mg C m-2 d-1)",
     "chl_johnson2013": "Southern Ocean chlorophyll a (Johnson et al. 2013 algorithm), mean, 1/12 deg (mg m-3)",
     "chl_johnson2013_1x1": "Southern Ocean chlorophyll a (Johnson et al. 2013 algorithm), mean, 1 deg (mg m-3)",
     "chl_johnson2013_lat": "latitudes of the 1/12 deg Johnson et al. (2013) field",

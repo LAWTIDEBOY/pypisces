@@ -819,8 +819,8 @@ local path where to put the file by hand.
 
 | catalogue name | file | content | period | grid | units |
 |---|---|---|---|---|---|
-| `npp_cbpm_clim` | `CBPM_CLIM.mat` | NPP, Carbon-based Production Model (Westberry et al. 2008), Oregon State Ocean Productivity | monthly climatology | 1° | mg C m⁻² d⁻¹ |
-| `npp_vgpm_clim` | `VGPM_CLIM.mat` | NPP, Vertically Generalized Production Model (Behrenfeld and Falkowski 1997) | monthly climatology | 1° | mg C m⁻² d⁻¹ |
+| `npp_cbpm_clim` | `CBPM_CLIM.mat` | NPP, Carbon-based Production Model (Westberry et al. 2008), Oregon State Ocean Productivity, MODIS | monthly climatology 2002–2024 | 1° | mg C m⁻² d⁻¹ |
+| `npp_vgpm_clim` | `VGPM_CLIM.mat` | NPP, Vertically Generalized Production Model (Behrenfeld and Falkowski 1997), MODIS | monthly climatology 2002–2024 | 1° | mg C m⁻² d⁻¹ |
 | `chl_johnson2013_1x1`, `chl_johnson2013` | `Johnson2013_*.npy` | SeaWiFS chlorophyll a, Southern Ocean algorithm of Johnson et al. (2013, JGR Oceans, doi:10.1002/jgrc.20270), south of 30°S | mean of 157 months, 1997-09 – 2010-09 | 1° and 1/12° | mg m⁻³ |
 | `chl_occci_arctic` | `OCCCI_CLIMATOLOGY_2000_2019_May_Sept_Mean_CHL_025deg.nc` | Arctic chlorophyll a, OC-CCI (Copernicus Marine OCEANCOLOUR_ARC_BGC_L4_MY_009_124) | May–September mean, 2000–2019 | 0.25° | mg m⁻³ |
 | `npp_arctic_lewis2020` | `NPP_ARRIGO_2003_2018_reg.npy` | Arctic NPP, Lewis et al. (2020a, JGR Oceans, doi:10.1029/2019JC015706; 2020b, Science, doi:10.1126/science.aay8380) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ (assumed) |
@@ -844,8 +844,8 @@ mu = pp.matchup(pp.climatology(ds.PHY2), grid, "lon", "lat", "depth", "time", ob
 Notes:
 
 * The CbPM/VGPM arrays are stored as (180 latitudes from 89.5°S, 360 longitudes
-  from 179.5°W, 12 months); the months averaged are not in the files (give
-  `period=` to record them). NaN = no data (land, sea ice, polar night): the
+  from 179.5°W, 12 months), MODIS 2002–2024, mg C m⁻² d⁻¹; the years are not
+  stored in the files, the reader records them (`pp.satellite.NPP_SATELLITE_PERIOD`). NaN = no data (land, sea ice, polar night): the
   notebook compares the model only where and when the products have data.
 * The Johnson et al. (2013) months are read from the pickled time stamps
   *without* unpickling (the dates are decoded from their bytes).

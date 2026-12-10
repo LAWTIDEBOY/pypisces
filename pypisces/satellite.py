@@ -6,7 +6,8 @@ Datasets
 --------
 * **CbPM and VGPM global NPP** (``CBPM_CLIM.mat``, ``VGPM_CLIM.mat``):
   monthly climatologies of the Oregon State University "Ocean Productivity"
-  standard products (https://orca.science.oregonstate.edu/carbon2.model.php,
+  standard products computed from MODIS (Aqua) over 2002-2024
+  (https://orca.science.oregonstate.edu/carbon2.model.php,
   .../vgpm.model.php), averaged by month and put on a 1° grid. Variable
   ``NPP_CLIM`` (180 latitudes from 89.5°S to 89.5°N, 360 longitudes from
   179.5°W, 12 months), mg C m-2 d-1, NaN where there is no data (land, sea
@@ -52,10 +53,12 @@ import pandas as pd
 import xarray as xr
 
 __all__ = ["open_npp_satellite", "open_chl_johnson2013", "open_chl_occci_arctic", "open_npp_arctic",
-           "model_npp", "model_surface_chl", "npp_total", "NPP_UNITS", "ARCTIC_NPP_GRID", "find_model_npp"]
+           "model_npp", "model_surface_chl", "npp_total", "NPP_UNITS", "NPP_SATELLITE_PERIOD", "ARCTIC_NPP_GRID", "find_model_npp"]
 
 #: Units of every NPP field of this module.
 NPP_UNITS = "mg C m-2 d-1"
+#: Years averaged in the CbPM and VGPM climatologies (MODIS).
+NPP_SATELLITE_PERIOD = "2002–2024 (MODIS)"
 #: Conversion factor from mol C to mg C.
 MG_PER_MOL_C = 12011.0
 #: Assumed layout of the Arctic NPP NumPy arrays (no metadata in the files):
@@ -100,12 +103,12 @@ def _regular(values, lat, lon, name, attrs, dims=("lat", "lon")):
 
 
 # ------------------------------------------------------------- global NPP
-def open_npp_satellite(algorithm="cbpm", path=None, period=None):
+def open_npp_satellite(algorithm="cbpm", path=None, period=NPP_SATELLITE_PERIOD):
     """Monthly NPP climatology of the CbPM (``algorithm="cbpm"``) or VGPM
-    (``"vgpm"``) satellite model: DataArray ``npp`` (month, lat, lon) in
-    mg C m-2 d-1 on the 1° grid (lat -89.5..89.5, lon -179.5..179.5).
-    ``period``: the years averaged, if known (stored as
-    ``attrs["time_coverage"]``; the file does not record them)."""
+    (``"vgpm"``) satellite model, MODIS 2002-2024: DataArray ``npp``
+    (month, lat, lon) in mg C m-2 d-1 on the 1° grid (lat -89.5..89.5, lon
+    -179.5..179.5). ``period``: the years averaged (not stored in the file;
+    default :data:`NPP_SATELLITE_PERIOD`), kept as ``attrs["time_coverage"]``."""
     from .mld import read_mat
     algorithm = algorithm.lower()
     filename, name, desc = _NPP_INFO[algorithm]
@@ -130,6 +133,7 @@ def open_npp_satellite(algorithm="cbpm", path=None, period=None):
                             "Behrenfeld, M. J. and Falkowski, P. G. (1997), Limnology and Oceanography 42, 1-20")}
     if period:
         attrs["time_coverage"] = str(period)
+        attrs["sensor"] = "MODIS"
     da = xr.DataArray(a.transpose(2, 0, 1), dims=("month", "lat", "lon"), name="npp",
                       coords={"month": np.arange(1, nm + 1), "lat": ("lat", lat, {"units": "degrees_north"}),
                               "lon": ("lon", lon, {"units": "degrees_east"})})

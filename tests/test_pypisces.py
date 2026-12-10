@@ -2021,6 +2021,7 @@ def test_datarepo_sources_and_readers(tmp_path):
     # January: Southern Ocean (60°S) has data, the Arctic (80°N) is dark
     assert cb.sel(month=1, lat=-59.5).notnull().sum() > 200 and cb.sel(month=1, lat=79.5).notnull().sum() == 0
     jo = pp.open_chl_johnson2013(tmp_path / "chl")
+    assert cb.attrs["time_coverage"].startswith("2002") and cb.attrs["units"] == "mg C m-2 d-1"
     assert jo.shape == (60, 360) and float(jo.lat.max()) == -30.5
     assert jo.attrs["time_coverage"].startswith("1997-09 – 2010-09")
     assert pp.open_chl_johnson2013(tmp_path / "chl", resolution="high").lat.size == 240

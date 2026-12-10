@@ -1215,8 +1215,8 @@ These atlases were pre-processed once and are downloaded from the **pypisces dat
 
 | atlas | content | period | grid | units |
 |---|---|---|---|---|
-| CbPM (`CBPM_CLIM.mat`) | Carbon-based Production Model, Oregon State Ocean Productivity | monthly climatology | 1° | mg C m⁻² d⁻¹ |
-| VGPM (`VGPM_CLIM.mat`) | Vertically Generalized Production Model, idem | monthly climatology | 1° | mg C m⁻² d⁻¹ |
+| CbPM (`CBPM_CLIM.mat`) | Carbon-based Production Model, Oregon State Ocean Productivity, MODIS | monthly climatology 2002–2024 | 1° | mg C m⁻² d⁻¹ |
+| VGPM (`VGPM_CLIM.mat`) | Vertically Generalized Production Model, idem | monthly climatology 2002–2024 | 1° | mg C m⁻² d⁻¹ |
 | Johnson et al. (2013) | SeaWiFS chlorophyll a, Southern Ocean algorithm, south of 30°S | mean of 157 months 1997–2010 | 1° and 1/12° | mg m⁻³ |
 | OC-CCI Arctic (CMEMS) | chlorophyll a | May–September mean, 2000–2019 | 0.25° | mg m⁻³ |
 | Lewis et al. (2020) | Arctic NPP with regional chlorophyll algorithms | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ (assumed) |
