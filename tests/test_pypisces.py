@@ -761,7 +761,7 @@ def test_catalog_urls():
     assert gm.url.endswith("/0162565/1.1/data/0-data/mapped/GLODAPv2.2016b_MappedClimatologies.tar.gz")
     assert gm.extra["mirrors"][0].endswith("GLODAPv2.2016b.MappedProduct.tar.gz")
     er = pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=False, mld=False, glodap_mapped=True,
-                                glodap_mapped_source="erddap")[0]
+                                glodap_mapped_source="erddap", phc=False, dfe=False)[0]
     assert "GLODAPv2_2016b_MappedClimatologies.nc?TCO2,PI_TCO2,Cant,TAlk" in er.url
     q = pp.woa23_sources(("o",), ("seasonal",), "0.25")
     assert [s.url.rsplit("/", 1)[1] for s in q] == [f"woa23_all_o{p}_04.nc" for p in (13, 14, 15, 16)]
@@ -938,7 +938,8 @@ def test_sea_ice_compare_and_plots(nsidc_dir, files, grid):
 
 
 def test_nsidc_catalog():
-    src = {s.name: s for s in pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=True, mld=False)}
+    src = {s.name: s for s in pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=True, mld=False,
+                                                     phc=False, dfe=False)}
     assert src["nsidc_north_daily"].url == \
         "https://noaadata.apps.nsidc.org/NOAA/G02135/north/daily/data/N_seaice_extent_daily_v4.0.csv"
     assert src["nsidc_south_daily"].url.endswith("/south/daily/data/S_seaice_extent_daily_v4.0.csv")
@@ -1273,7 +1274,8 @@ def test_mld_atlases_and_comparison(grid, tmp_path):
         fig, _ = f()
         plt.close(fig)
     assert [s.name for s in pp.observation_catalog(woa_variables=(), socat=(), glodap=False, nsidc=False)] == \
-        ["mld_deboyer_v2023", "mld_sallee2021", "mld_sallee2021_trends"]
+        ["mld_deboyer_v2023", "mld_sallee2021", "mld_sallee2021_trends", "phc3_annual", "phc3_seasonal",
+         "dfe_huang2022"]
 
 
 def test_density_unit_conversion(grid):
@@ -1621,7 +1623,7 @@ def test_datasets_yaml_and_status(tmp_path, monkeypatch):
         assert d["woa_variables"] == ("t", "s", "o", "n", "p", "i", "A") and d["mld"] is True
         assert d["woa_periods"] == ("annual", "seasonal", "monthly")
         st = pp.observation_status()
-        assert len(st) == 7 * 17 + 26 + 2 + 3 + 1 and (st.status == "to download").all()     # WOA annual+seasonal+monthly; MLD: 3 files
+        assert len(st) == 7 * 17 + 26 + 2 + 3 + 1 + 3 and (st.status == "to download").all()   # WOA; MLD: 3; PHC 2 + dFe 1
         assert st.set_index("name").loc["woa23_A14_01"].description == "WOA23 AOU, spring (Apr-Jun), 1.00°"
         assert o["woa_seasonal"]["n"] == [pp.obs_path(f"woa23_n{c}_01") for c in ("13", "14", "15", "16")]
         os.makedirs(os.path.dirname(pp.obs_path("woa23_p00_01")), exist_ok=True)
@@ -1965,3 +1967,35 @@ def test_sample_model_at_same_month(grid, ds, capsys):
     assert "[bottles]" in capsys.readouterr().out
     m = pp.sample_model_at(ds.NO3, grid, [-150.0], [0.0], [10.0], time=[np.datetime64("1900-01-15")], label="old")
     assert np.isnan(m.values).all() and "WARNING [old]" in capsys.readouterr().out
+
+
+def test_phc_reader(tmp_path, capsys):
+    from pypisces import synthetic as sy
+    a = pp.open_phc("annual", sy.make_phc_like(tmp_path / "a.nc", "annual"))
+    assert a.temp.dims == ("depth", "lat", "lon") and a.sizes["depth"] == 33
+    assert float(a.lon.min()) < -179 and float(a.lon.max()) > 179 and bool((np.diff(a.lon) > 0).all())
+    assert float(a.temp.min()) > -3 and float(a.salt.min()) > 30                 # -99 fill values masked
+    assert a.temp.attrs["temp_kind"] == "potential" and a.temp.attrs["standard_name"] == "sea_water_potential_temperature"
+    s = pp.open_phc("seasonal", sy.make_phc_like(tmp_path / "s.nc", "seasonal"))
+    assert list(s.season.values) == ["winter (MAM)", "summer (JAS)"] and s.temp.dims[0] == "season"
+    assert "temperature 'temp'" in capsys.readouterr().out
+    ts = pp.to_teos10(a.temp.isel(lon=slice(0, 10)), a.salt.isel(lon=slice(0, 10)))  # labelled kinds work
+    assert "CT" in ts and "SA" in ts
+
+
+def test_dfe_reader_and_units(tmp_path):
+    from pypisces import synthetic as sy
+    f = sy.make_dfe_like(tmp_path / "Monthly_dFe_V2.nc")
+    d = pp.open_dfe(f)
+    assert d.dims == ("month", "depth", "lat", "lon") and d.sizes == {"month": 12, "depth": 31, "lat": 147, "lon": 357}
+    assert list(d.month.values) == list(range(1, 13)) and d.attrs["units"] == "nmol/L"
+    ann = pp.open_dfe(f, annual=True)
+    assert ann.dims == ("depth", "lat", "lon")
+    np.testing.assert_allclose(ann.values, d.mean("month").values, rtol=1e-6, atol=1e-9)   # 13th month = mean
+    m = pp.to_model_units(ann, units="mmol/m3")
+    np.testing.assert_allclose(m.values, ann.values * 1e-3, rtol=1e-12, equal_nan=True)   # nmol/L -> mmol/m3
+    back = pp.convert_units(m, "nmol/L")
+    np.testing.assert_allclose(back.values, ann.values, rtol=1e-12, equal_nan=True)
+    cat = {s.name: s for s in pp.observation_catalog(**pp.download_settings())}
+    assert cat["dfe_huang2022"].filename.endswith("Monthly_dFe_V2.nc") and "6994318" in cat["dfe_huang2022"].url
+    assert cat["phc3_annual"].url.endswith("phc3.0_annual.nc") and cat["phc3_seasonal"].url.endswith("phc3.0_seasonal.nc")

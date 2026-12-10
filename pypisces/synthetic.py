@@ -77,6 +77,16 @@ def analytic_sp(lon, lat, z):
     return 34.7 + (surf - 34.7) * np.exp(-z / 300) + aaiw
 
 
+def analytic_dfe(lon, lat, z, month=6.5):
+    """Dissolved iron (nmol/L): depleted surface (except under the Saharan dust
+    plume and near coasts), ~0.6-0.7 nmol/L at depth."""
+    lon = wrap_lon(np.asarray(lon, float))
+    dust = 0.7 * np.exp(-((lat - 15) / 9) ** 2) * ((lon > -60) & (lon < 15))
+    surf = 0.12 + dust + 0.05 * np.cos(2 * np.pi * (month - 3) / 12) * np.exp(-(lat / 40) ** 2)
+    deep = 0.6 + 0.1 * np.exp(-((z - 1500) / 800) ** 2)
+    return deep + (surf - deep) * np.exp(-z / 250)
+
+
 def make_meshmask(nx=182, ny=149, nz=31):
     """Return an ORCA2-like mesh mask Dataset with NEMO variable names."""
     i = np.arange(nx)
@@ -132,12 +142,15 @@ def make_ptrc(mesh, nyears=2, start="2000-01-01"):
         o2[t] = analytic_o2(lon[None], lat[None], z[:, None, None]) + 5 * np.cos(2 * np.pi * (m - 3) / 12) * np.exp(-z[:, None, None] / 100)
     chl = 0.05 + 0.6 * np.clip(no3[:, :1], 0, None) / 25 * np.exp(-((z[None, :, None, None] - 40) / 50) ** 2)
     chl = np.broadcast_to(chl, no3.shape) if chl.shape[1] == 1 else chl
-    no3, o2, chl = [np.where(tmask[None], a, 0.0).astype("f4") for a in (no3, o2, chl)]  # NEMO writes 0 on land
+    fer = np.stack([1.15e-3 * analytic_dfe(lon[None], lat[None], z[:, None, None], ti.month + 0.5)
+                    for ti in times])                                   # mmol/m3 (= µmol/L), ~15 % high
+    no3, o2, chl, fer = [np.where(tmask[None], a, 0.0).astype("f4") for a in (no3, o2, chl, fer)]  # 0 on land
     d4 = ("time_counter", "deptht", "y", "x")
     ds = xr.Dataset(
         {"NO3": (d4, no3, {"long_name": "Nitrate Concentration", "units": "mmol/m3"}),
          "O2": (d4, o2, {"long_name": "Dissolved Oxygen Concentration", "units": "mmol/m3"}),
-         "CHL": (d4, chl, {"long_name": "Total chlorophyll", "units": "mg/m3"})},
+         "CHL": (d4, chl, {"long_name": "Total chlorophyll", "units": "mg/m3"}),
+         "Fer": (d4, fer, {"long_name": "Dissolved Iron Concentration", "units": "mmol/m3"})},
         coords={"time_counter": ("time_counter", times), "deptht": ("deptht", z, {"units": "m"}),
                 "nav_lon": (("y", "x"), lon.astype("f4")), "nav_lat": (("y", "x"), lat.astype("f4"))},
     )
@@ -949,6 +962,75 @@ def make_mld_sallee_trend_like(path, mat_version="7.3", resolution=0.5, seed=14)
     return _write_mat_struct(path, "MLtrend", fields, mat_version)
 
 
+#: the 33 standard depths of WOA98 / PHC3.0 (m)
+PHC_DEPTHS = np.array([0, 10, 20, 30, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000, 1100,
+                       1200, 1300, 1400, 1500, 1750, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500], float)
+
+
+def make_phc_like(path, period="annual", seamask=None):
+    """File with the layout guessed for PHC3.0 (``phc3.0_annual.nc`` /
+    ``phc3.0_seasonal.nc``): ``temp`` (potential temperature) and ``salt`` on
+    1° x 1°, longitudes 0-360, the 33 WOA levels, -99 on land, and a 2-step
+    ``time`` axis (winter MAM, summer JAS) for the seasonal file."""
+    import os
+    lon, lat = np.arange(0.5, 360, 1.0), np.arange(-89.5, 90, 1.0)
+    LON, LAT = np.meshgrid(lon, lat)
+    Z = PHC_DEPTHS[:, None, None]
+    land = _land_from_seamask(((lon + 180) % 360 - 180)[None, :], lat[:, None], seamask) if seamask is not None \
+        else np.zeros(LAT.shape, bool)
+    deep = Z > (2000 + 3000 * np.cos(np.deg2rad(LAT)) ** 2)[None]
+    months = [None] if period == "annual" else [4, 8]
+    T = np.stack([analytic_pt(LON[None], LAT[None], Z, 6.5 if m is None else m) + 0.3 for m in months])
+    S = np.stack([analytic_sp(LON[None], LAT[None], Z) + 0.02 + 0 * Z for _ in months])
+    for a in (T, S):
+        a[:, :, land] = -99.0
+        a[:, deep] = -99.0
+    dims = ("depth", "lat", "lon")
+    if period == "annual":
+        data = {"temp": (dims, T[0].astype("f4"), {"long_name": "potential temperature", "units": "deg C"}),
+                "salt": (dims, S[0].astype("f4"), {"long_name": "salinity", "units": "psu"})}
+    else:
+        data = {"temp": (("time",) + dims, T.astype("f4"), {"long_name": "potential temperature", "units": "deg C"}),
+                "salt": (("time",) + dims, S.astype("f4"), {"long_name": "salinity", "units": "psu"})}
+    ds = xr.Dataset(data, coords={"lon": ("lon", lon, {"units": "degrees_east"}),
+                                  "lat": ("lat", lat, {"units": "degrees_north"}),
+                                  "depth": ("depth", PHC_DEPTHS, {"units": "m"})})
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    ds.to_netcdf(path)
+    return path
+
+
+def make_dfe_like(path, seamask=None, seed=16):
+    """File with the layout of ``Monthly_dFe_V2.nc`` (Huang et al. 2022):
+    ``dFe_RF`` (nmol L-1) on Month (13: 12 months + annual mean), Depth (31),
+    Latitude (147), Longitude (357), with the swapped units attributes of the
+    real file and NaN as fill value."""
+    import os
+    rng = np.random.default_rng(seed)
+    lon, lat = np.arange(-178.0, 179.0), np.arange(-77.0, 70.0)
+    depth = np.array([0, 10, 20, 30, 50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000, 1250,
+                      1500, 1750, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000], float)
+    LON, LAT = np.meshgrid(lon, lat)
+    land = _land_from_seamask(lon[None, :], lat[:, None], seamask) if seamask is not None else np.zeros(LAT.shape, bool)
+    deep = depth[:, None, None] > (2000 + 3000 * np.cos(np.deg2rad(LAT)) ** 2)[None]
+    fe = np.stack([analytic_dfe(LON[None], LAT[None], depth[:, None, None], m + 0.5)
+                   * np.exp(0.05 * rng.standard_normal((depth.size,) + LAT.shape)) for m in range(12)])
+    fe[:, :, land] = np.nan
+    fe[:, deep] = np.nan
+    fe = np.concatenate([fe, np.nanmean(fe, axis=0, keepdims=True)])
+    ds = xr.Dataset({"dFe_RF": (("Month", "Depth", "Latitude", "Longitude"), fe,
+                                {"units": "nmol L-1", "long_name": "Monthly dissolved iron simulated from random "
+                                 "forest algorithm"})},
+                    coords={"Longitude": ("Longitude", lon, {"units": "degree_north", "long_name": "Longitude"}),
+                            "Latitude": ("Latitude", lat, {"units": "degree_east", "long_name": "Latitude"}),
+                            "Depth": ("Depth", depth, {"units": "meter", "long_name": "Depth"}),
+                            "Month": ("Month", np.arange(1, 14))},
+                    attrs={"Authors": "Yibin Huang & Nicolas Cassar"})
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    ds.to_netcdf(path)
+    return path
+
+
 def make_glodap_mapped_like(directory, seamask=None, layout="archive", seed=13):
     """Write GLODAPv2.2016b mapped-like files to test the readers offline.
 
@@ -1086,7 +1168,7 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
                                                                                   # writes other files in synthetic/
     os.makedirs(d, exist_ok=True)
     p = lambda *a: os.path.join(d, *a)                                       # noqa: E731
-    stamp = p(".tutorial_files_complete_v3")           # v3: Sallée et al. files with the real MLClimato/MLtrend layout
+    stamp = p(".tutorial_files_complete_v4")           # v4: PHC3.0, dFe atlas, model Fer
     if overwrite or not os.path.exists(stamp):
         f = write_demo_files(d, seamask=seamask)                             # grid, ptrc, grid_T/U/V, WOA, MLD...
         mesh = xr.open_dataset(f["mesh"])
@@ -1098,6 +1180,9 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
         make_nsidc0051_like(p("nsidc0051"), ("north", "south"), "monthly", "1995-01-01", "2004-12-31", seamask=seamask)
         make_socat_like("monthly").to_netcdf(p("SOCAT_like_monthly.nc"))
         make_glodap_like(n=30000).to_netcdf(p("GLODAP_like.nc"))
+        make_phc_like(p("phc3.0_annual_like.nc"), "annual", seamask=seamask)
+        make_phc_like(p("phc3.0_seasonal_like.nc"), "seasonal", seamask=seamask)
+        make_dfe_like(p("Monthly_dFe_V2_like.nc"), seamask=seamask)
         open(stamp, "w").write("synthetic tutorial files complete\n")
     model = {"mesh": p("mesh_mask.nc"), "ptrc": p("ORCA2_1m_ptrc_T.nc"), "diad": p("ORCA2_1m_diad_T.nc"),
              "gridT": p("ORCA2_1m_grid_T.nc"), "gridU": p("ORCA2_1m_grid_U.nc"), "gridV": p("ORCA2_1m_grid_V.nc"),
@@ -1108,5 +1193,7 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
            "mld_deboyer": p("mld_dr003_ref10m_like.nc"), "mld_sallee": p("GlobalML_Climato_like.mat"),
            "mld_sallee_trend": p("GlobalML_Trend_like.mat"),
            "nsidc": p("nsidc"), "nsidc0051": p("nsidc0051"), "chau2022": p("chau2022"),
-           "altimetry": p("cmems_like_altimetry_monthly.nc")}
+           "altimetry": p("cmems_like_altimetry_monthly.nc"),
+           "phc_annual": p("phc3.0_annual_like.nc"), "phc_seasonal": p("phc3.0_seasonal_like.nc"),
+           "dfe": p("Monthly_dFe_V2_like.nc")}
     return model, obs

@@ -40,6 +40,8 @@ md(r"""
 | 14g | Surface pCO2 and CO2 fluxes vs Chau et al. (2022) | `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
 | 14f | Mixed-layer depth vs atlases | `open_mld_deboyer`, `open_mld_sallee`, `find_model_mld`, `mixed_layer_depth`, `compare_mld`, `plot_mld_maps`, `plot_mld_zonal`, `plot_mld_seasonal` |
 | 14e | Sea-ice concentration maps (NSIDC-0051) | `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `model_on_nsidc0051`, `nsidc0051_area_extent`, `plot_nsidc0051` |
+| 14i | Temperature and salinity vs PHC3.0 (Arctic, seasons) | `open_phc`, `RegularRegridder`, `compare` |
+| 14j | Dissolved iron vs Huang et al. (2022) | `open_dfe`, `convert_units`, `compare`, `plot_comparison` |
 | 14b | Currents on U/V points vs altimetry | `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
 | 15 | Composing figures | `ax=` / `fig=` on every plot, `get_fig_ax` |
 | 16 | Large datasets | dask, reusing weights, saving masks |
@@ -1112,6 +1114,94 @@ if geo_o is not None:                                # model and altimetry over 
                       {"u": alt_g.u, "v": alt_g.v, "speed": alt_g.speed}, modes=("space", "time_local", "spacetime"),
                       metrics=("corr", "std_n", "nrmse"))
     pp.plot_benchmark(cs, ax=ax[1], title="Currents benchmark");
+""")
+
+md(r"""
+## 14i. Temperature and salinity vs PHC3.0 (Arctic)
+
+PHC3.0 (Steele et al. 2001, updated) merges WOA with Arctic Ocean data: 1° × 1°, 33 WOA levels, an annual mean and
+two seasons (winter = March–May, summer = July–September), in `phc3.0_annual.nc` and `phc3.0_seasonal.nc`
+(downloaded with `download_observations(phc=True)`). `open_phc` finds temperature and salinity in the files, masks
+the fill values, puts the seasons on a `season` axis and prints what it used (PHC temperature is potential
+temperature, like the NEMO EOS-80 output). The model climatology is regridded onto the PHC grid as for WOA.
+""")
+code(r"""
+phc = pp.open_phc("annual", obs_files["phc_annual"])
+phs = pp.open_phc("seasonal", obs_files["phc_seasonal"])
+pp.periods.climatology_note("T/S vs PHC3.0", T, phc)
+rg_phc = pp.RegularRegridder(grid, lon=phc.lon, lat=phc.lat)
+on_phc = lambda da, ref: pp.interp_depth(rg_phc(da), ref.depth.values).where(ref.notnull())
+t_phc, s_phc = on_phc(T[TEMP].mean("time"), phc.temp), on_phc(T[SAL].mean("time"), phc.salt)
+arctic_phc = phc.lat >= 65
+pd.concat({"T global": pp.compare(t_phc, phc.temp).to_dataframe(),
+           "T Arctic (>65°N)": pp.compare(t_phc, phc.temp, region=arctic_phc).to_dataframe(),
+           "S Arctic (>65°N)": pp.compare(s_phc, phc.salt, region=arctic_phc).to_dataframe()},
+          axis=1).loc[[0, 100, 300, 500, 1000]].round(3)
+""")
+code(r"""
+# Arctic: surface salinity and the Atlantic Water layer (~300 m) temperature, model vs PHC3.0
+fig, axes = plt.subplots(2, 3, figsize=(18, 11))
+for row, (v, mod, ref, z, unit, cmap, b) in zip(axes, [("SSS", s_phc, phc.salt, 0, "", "viridis", 2.0),
+                                                        ("T at 300 m", t_phc, phc.temp, 300, "°C", "RdYlBu_r", 1.5)]):
+    m, o = mod.sel(depth=z), ref.sel(depth=z)
+    both = np.concatenate([np.ravel(m.where(m.lat >= 65).values), np.ravel(o.where(o.lat >= 65).values)])
+    lims = dict(vmin=float(np.nanpercentile(both, 2)), vmax=float(np.nanpercentile(both, 98)))   # same range for both
+    pp.plot_map(m.assign_attrs(units=unit), ax=row[0], polar="north", lat_limit=65, cmap=cmap, title=f"Model {v}", **lims)
+    pp.plot_map(o.assign_attrs(units=unit), ax=row[1], polar="north", lat_limit=65, cmap=cmap, title=f"PHC3.0 {v}", **lims)
+    pp.plot_map((m - o).assign_attrs(units=unit), ax=row[2], polar="north", lat_limit=65, cmap="RdBu_r",
+                vmin=-b, vmax=b, title=f"Model − PHC3.0, {v}")
+""")
+code(r"""
+# seasons: the model mean of the same months (winter MAM, summer JAS) against each PHC season, Arctic SSS
+fig, axes = plt.subplots(1, 2, figsize=(13, 6.5))
+for ax, (season, months) in zip(axes, pp.phc.PHC_SEASON_MONTHS.items()):
+    sm = T[SAL].isel(depth=0).sel(time=T.time.dt.month.isin(months)).mean("time")
+    bias = rg_phc(sm) - phs.salt.sel(season=season, depth=0)
+    pp.plot_map(bias.assign_attrs(units=""), ax=ax, polar="north", lat_limit=60, cmap="RdBu_r", vmin=-3, vmax=3,
+                title=f"SSS model − PHC3.0, {season}")
+""")
+
+md(r"""
+## 14j. Dissolved iron vs the Huang et al. (2022) climatology
+
+Huang, Tagliabue & Cassar (2022) mapped dissolved iron with a random forest trained on ~32,000 published dFe
+measurements: monthly, surface to sea floor (31 depths), nmol/L (`Monthly_dFe_V2.nc`, Zenodo record 6994318,
+version 2). `open_dfe` returns the 12 months (`annual=True` for the annual mean stored as the 13th month). The model
+iron (`Fer`, in the units of the file) is converted to nmol/L with `pp.convert_units` (both per volume: no density
+needed) and regridded onto the atlas grid.
+""")
+code(r"""
+dfe = pp.open_dfe(obs_files["dfe"])                                   # nmol/L, (month, depth, lat, lon)
+fe = pp.convert_units(pp.climatology(ds["Fer"]), "nmol/L")            # model monthly climatology in nmol/L
+pp.periods.climatology_note("Fe vs Huang et al. (2022)", ds, dfe)
+rg_fe = pp.RegularRegridder(grid, lon=dfe.lon, lat=dfe.lat)
+fe_on = pp.interp_depth(rg_fe(fe), dfe.depth.values).where(dfe.notnull())
+fe_ann, dfe_ann = fe_on.mean("month"), dfe.mean("month")
+pp.compare(fe_ann, dfe_ann).sel(depth=[0, 100, 500, 1000, 2000]).to_dataframe().round(3)
+""")
+code(r"""
+fig, axes = plt.subplots(2, 3, figsize=(20, 9))
+pp.plot_comparison(fe_ann.sel(depth=0).assign_attrs(units="nmol/L"), dfe_ann.sel(depth=0), axes=axes[0], cmap="viridis",
+                   vmin=0, vmax=1.2, bias_max=0.6, cbar_label="dFe [nmol/L]",
+                   titles=("Model surface Fe (annual)", "Huang et al. (2022)", "Model − atlas"))
+pp.plot_comparison(fe_ann.mean("lon"), dfe_ann.mean("lon"), axes=axes[1], cmap="viridis", vmin=0, vmax=1.0,
+                   bias_max=0.4, cbar_label="dFe [nmol/L]",
+                   titles=("Model zonal mean", "Atlas zonal mean", "Model − atlas"))
+fig.tight_layout()
+""")
+code(r"""
+# seasonal cycle of surface dFe in a few regions (area means), model vs atlas
+boxes = {"Southern Ocean (60-45°S)": (-180, 180, -60, -45), "Equatorial Pacific": (-180, -80, -5, 5),
+         "Tropical North Atlantic": (-60, -15, 5, 25)}
+fig, axes = plt.subplots(1, 3, figsize=(18, 4))
+w = np.cos(np.deg2rad(dfe.lat))
+for ax, (name, (x0, x1, y0, y1)) in zip(axes, boxes.items()):
+    sel = dict(lon=slice(x0, x1), lat=slice(y0, y1))
+    for da, lab, c in ((fe_on, "model", "k"), (dfe, "atlas", "tab:orange")):
+        sub = da.sel(depth=0).sel(**sel)
+        ax.plot(sub.month, sub.weighted(w.sel(lat=sub.lat).fillna(0)).mean(("lat", "lon")), "-o", color=c, ms=3, label=lab)
+    ax.set_title(name); ax.set_xticks(range(1, 13)); ax.set_ylabel("dFe [nmol/L]"); ax.legend()
+fig.tight_layout()
 """)
 
 md(r"""

@@ -42,6 +42,9 @@ observations:
   mld_deboyer:   {name: mld_deboyer_v2023, description: "de Boyer Montégut (2023) MLD climatology"}
   mld_sallee:    {name: mld_sallee2021, description: "Sallée et al. (2021) MLD climatology"}
   mld_sallee_trend: {name: mld_sallee2021_trends, description: "Sallée et al. (2021) MLD trends 1970-2018"}
+  phc_annual:    {name: phc3_annual, description: "PHC3.0 temperature and salinity, annual"}
+  phc_seasonal:  {name: phc3_seasonal, description: "PHC3.0 temperature and salinity, winter (MAM) / summer (JAS)"}
+  dfe:           {name: dfe_huang2022, description: "Huang et al. (2022) monthly dissolved iron (Monthly_dFe_V2.nc)"}
   nsidc:         {folder: nsidc, description: "NSIDC Sea Ice Index v4 (extent, area)"}
   nsidc0051:     {folder: nsidc0051, description: "NSIDC-0051 sea-ice concentration maps (Earthdata login)"}
   chau2022:      {folder: cmems/chau2022, description: "Chau et al. (2022) pCO2 and CO2 fluxes (Copernicus Marine)"}
@@ -58,3 +61,5 @@ download:
   glodap_mapped: true
   nsidc: true
   mld: true
+  phc: true                              # PHC3.0 annual + seasonal
+  dfe: true                              # dissolved iron climatology (Zenodo 6994318, V2)

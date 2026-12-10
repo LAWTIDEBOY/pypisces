@@ -218,6 +218,21 @@ def to_mol_m3(da, units=None):
     return (da * f).assign_attrs(da.attrs, units=unit)
 
 
+def convert_units(da, to, temp=None, sal=None, density=None, density_kind="insitu", from_units=None):
+    """Convert a concentration to the units ``to`` (per volume: "nmol/L",
+    "mmol/m3", "mol/L"...; per mass: "umol/kg"...), from its ``units``
+    attribute (or ``from_units``). Between per-mass and per-volume units the
+    seawater density is used (1025 kg/m3, or from ``temp``/``sal``, or
+    ``density``), as in :func:`to_model_units` / :func:`to_obs_units`."""
+    src = from_units or da.attrs.get("units") or MODEL_UNITS
+    if parse_units(to)[0] == "volume":
+        return to_model_units(da, units=to, temp=temp, sal=sal, density=density, density_kind=density_kind,
+                              obs_units=src)
+    out = to_obs_units(da, temp=temp, sal=sal, density=density, density_kind=density_kind, model_units=src)
+    f_umolkg = parse_units(out.attrs["units"])[1]
+    return (out * (f_umolkg / parse_units(to)[1])).assign_attrs(out.attrs, units=to)
+
+
 def woa_to_model_units(da, temp=None, sal=None, density=None, density_kind="insitu", units=None):
     """Same as :func:`to_model_units` (kept for compatibility): WOA/GLODAP
     µmol/kg to the model units (default :data:`MODEL_UNITS`, mmol/m3)."""

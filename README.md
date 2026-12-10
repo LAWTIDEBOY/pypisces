@@ -130,7 +130,7 @@ It can be moved anywhere, e.g. to a scratch file system (see below).
 
 ```
 data/
-  obs/        pp.download_observations(): woa23/, socat/, glodap/ (+ mapped/), nsidc/, nsidc0051/, mld/,
+  obs/        pp.download_observations(): woa23/, socat/, glodap/ (+ mapped/), nsidc/, nsidc0051/, mld/, phc/, dfe/,
               cmems/, manifest.json
   masks/      WWF_Arctic.geojson (versioned); RECCAP2 .nc and meow_ppow/ shapefile (downloaded)
   derived/    datasets computed from the observations, kept so they are computed once
@@ -391,6 +391,7 @@ obs = pp.download_observations(                               # -> data/obs/
         glodap=True, glodap_mapped=True,                    # GLODAPv3 bottles (+ GLODAPv2.2016b mapped)
         nsidc=True,                                         # NSIDC sea-ice extent/area (Arctic, Antarctic)
         mld=True,                                           # MLD atlases (de Boyer Montégut, Sallée et al.)
+        phc=True, dfe=True,                                 # PHC3.0 T/S (annual, seasonal); dissolved iron (Huang et al. 2022)
         nsidc0051=True,                                     # NSIDC-0051 sea-ice maps (Earthdata login)
         chau2022=True,                                      # Chau et al. (2022) pCO2 and CO2 fluxes (Copernicus Marine)
         cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # Copernicus Marine (after pp.cmems_login())
@@ -407,6 +408,8 @@ woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or 
 | MLD de Boyer Montégut | SEANOE `seanoe.org/data/00806/91774` (v2023, v2022) | monthly MLD, 0.03 kg/m³ from 10 m, 1° |
 | MLD Sallée et al. (2021) | Zenodo record 5776180: `GlobalML_Climato_1970_2018.mat` and `GlobalML_Trend_1970_2018.mat` (both by default) | MLD climatology 1970–2018 (`MLClimato.ML_depth`, 0.5°) and trends (`MLtrend.ML_depth_trend`), MATLAB |
 | NSIDC Sea Ice Index v4 | `noaadata.apps.nsidc.org/NOAA/G02135/{north,south}/{daily,monthly}/data/` | daily extent, monthly extent and area (CSV) |
+| PHC3.0 | `psc.apl.washington.edu/nonwp_projects/PHC/Data3/phc3.0_{annual,seasonal}.nc` | T and S with a high-quality Arctic, 1°, 33 WOA levels; annual, winter (MAM) and summer (JAS) |
+| Dissolved iron, Huang et al. (2022) | Zenodo record 6994318, `Monthly_dFe_V2.nc` (version 2) | monthly dFe (random forest), 31 depths, nmol/L, + annual mean |
 | Copernicus Marine | `copernicusmarine` toolbox | any dataset, e.g. DUACS altimetry (`pp.cmems.ALTIMETRY_MONTHLY`) |
 
 * Files go into one directory with `manifest.json` (URL, bytes, SHA-256, date, citation).
@@ -763,6 +766,45 @@ climatology on each atlas grid (`--from-ts` to compute the MLD from T/S,
   Montégut et al. (2004), JGR 109, C12003; Sallée et al. (2021), Nature 591,
   592–598.
 
+## Temperature and salinity vs PHC3.0
+
+```python
+phc = pp.open_phc("annual")                       # Dataset temp, salt (depth, lat, lon); prints the variables used
+phs = pp.open_phc("seasonal")                     # + season: "winter (MAM)", "summer (JAS)"
+rg = pp.RegularRegridder(grid, lon=phc.lon, lat=phc.lat)
+t_on = pp.interp_depth(rg(T[tn].mean("time")), phc.depth.values).where(phc.temp.notnull())
+pp.compare(t_on, phc.temp, region=phc.lat >= 65)  # Arctic statistics per depth
+```
+
+PHC3.0 (Steele et al. 2001, updated) is WOA with a better Arctic Ocean. The
+variable names and the kind of temperature are not documented on the download
+page: `open_phc` finds temperature and salinity by name, `standard_name` or
+`long_name` (`temp=`, `salt=` to force them), masks fill values (≤ −90), wraps
+longitudes to [−180, 180) and labels the temperature as potential temperature
+unless the file says "in situ" (`temp.attrs["temp_kind"]`, used by
+`to_teos10`). Compare each season with the model mean of the same months
+(`pp.phc.PHC_SEASON_MONTHS`). Cite Steele, Morley and Ermold (2001), J. Climate
+14, 2079–2087.
+
+## Dissolved iron vs Huang et al. (2022)
+
+```python
+dfe = pp.open_dfe()                               # nmol/L, (month, depth, lat, lon), months 1-12
+dfe_ann = pp.open_dfe(annual=True)                # the annual mean stored as the 13th month
+fe = pp.convert_units(pp.climatology(ds.Fer), "nmol/L")      # model iron from its units attribute
+rg = pp.RegularRegridder(grid, lon=dfe.lon, lat=dfe.lat)
+fe_on = pp.interp_depth(rg(fe), dfe.depth.values).where(dfe.notnull())
+pp.compare(fe_on.mean("month"), dfe.mean("month"))
+```
+
+The climatology (Huang, Tagliabue and Cassar 2022, Front. Mar. Sci. 9:837183,
+doi:10.3389/fmars.2022.837183; Zenodo record 6994318, version 2) is a random
+forest trained on ~32,000 dFe measurements: `dFe_RF` in nmol/L on 357 × 147
+points, 31 depths, 12 months plus the annual mean. The longitude and latitude
+units attributes are swapped in the file; `open_dfe` goes by the dimension names.
+`pp.convert_units(da, "nmol/L")` converts any concentration (per volume, or per
+mass with the seawater density).
+
 ## TEOS-10 Θ–S_A diagrams
 
 Following TEOS-10 (https://www.teos-10.org), properties are expressed as
@@ -1073,6 +1115,8 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `obs.py` | `open_woa`, `to_model_units`, `to_obs_units`, `to_mol_m3`, `parse_units`, `woa_in_model_units`, `seawater_density`, `compare` |
 | `glodap_mapped.py` | GLODAPv2.2016b mapped climatology: `open_glodap_mapped`, `glodap_mapped_in_model_units` |
 | `mld.py` | MLD atlases, `mixed_layer_depth`, `compare_mld`, MLD plots |
+| `phc.py` | PHC3.0 temperature and salinity: `open_phc` (annual, seasonal) |
+| `dfe.py` | Huang et al. (2022) dissolved iron climatology: `open_dfe` |
 | `chau2022.py` | Chau et al. (2022) pCO2/CO2 flux product: `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
 | `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup`, `points_from_grid` |
 | `periods.py` | model/observation periods: `check_overlap`, `align_months`, `month_index`, `climatology_note` |

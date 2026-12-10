@@ -31,8 +31,11 @@ from .regrid import (
     WOA_DEPTHS, PointInterpolator, RegularRegridder, regrid_to_regular, regrid_like, interp_depth, regular_axes,
 )
 from . import periods
+from . import phc, dfe
+from .phc import open_phc
+from .dfe import open_dfe
 from .periods import describe_period, check_overlap
-from .obs import (open_woa, to_obs_units, to_model_units, to_mol_m3, woa_to_model_units, parse_units, woa_in_model_units, seawater_density, compare,
+from .obs import (open_woa, to_obs_units, to_model_units, convert_units, to_mol_m3, woa_to_model_units, parse_units, woa_in_model_units, seawater_density, compare,
                   PISCES_TO_WOA)
 from .plotting import (
     plot_map, plot_depth_section, plot_section, plot_zonal_mean, plot_meridional_mean, plot_hovmoller,
@@ -82,4 +85,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.25.1"
+__version__ = "0.26.0"

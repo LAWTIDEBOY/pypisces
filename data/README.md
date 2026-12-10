@@ -13,6 +13,8 @@ data/
     nsidc/      NSIDC Sea Ice Index v4 (CSV)
     nsidc0051/  NSIDC-0051 v2 sea-ice concentration maps: <hemisphere>/<frequency>/
     mld/        MLD climatologies: de Boyer Montégut (netCDF), Sallée et al. 2021 (MATLAB)
+    phc/        PHC3.0 temperature and salinity (phc3.0_annual.nc, phc3.0_seasonal.nc)
+    dfe/        Huang et al. (2022) monthly dissolved iron (Monthly_dFe_V2.nc)
     cmems/      Copernicus Marine subsets (pp.cmems_subset); chau2022/: Chau et al. (2022) pCO2 and CO2 fluxes
     manifest.json
   masks/      region masks (see masks/README.md)

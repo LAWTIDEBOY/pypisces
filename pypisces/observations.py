@@ -115,13 +115,17 @@ def woa23_sources(variables=("t", "s", "o", "n", "p", "i"), periods=("annual", "
 def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_periods=("annual", "monthly"),
                         woa_resolution="1.00", socat=("yearly",), glodap=True, glodap_mapped=False, nsidc=True,
                         mld=True, mld_deboyer=("v2023",), mld_sallee_trends=True,
-                        glodap_mapped_variables=None, glodap_mapped_source="archive"):
+                        glodap_mapped_variables=None, glodap_mapped_source="archive",
+                        phc=True, phc_periods=("annual", "seasonal"), dfe=True):
     """List of :class:`ObsSource` to download (nothing is downloaded).
 
     ``mld``: mixed-layer depth atlases (de Boyer Montégut ``mld_deboyer``
     versions, Sallée et al. 2021 climatology and its 1970-2018 trends; both
     files by default, ``mld_sallee_trends=False`` for the climatology only),
-    see :mod:`pypisces.mld`."""
+    see :mod:`pypisces.mld`. ``phc``: PHC3.0 temperature and salinity
+    (``phc_periods``: annual and seasonal files), see :mod:`pypisces.phc`.
+    ``dfe``: Huang et al. (2022) monthly dissolved iron climatology
+    (``Monthly_dFe_V2.nc``), see :mod:`pypisces.dfe`."""
     src = woa23_sources(woa_variables, woa_periods, woa_resolution) if woa_variables else []
     for kind in (socat or ()):
         src.append(ObsSource(
@@ -139,6 +143,12 @@ def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_period
     if mld:
         from .mld import mld_sources
         src += mld_sources(deboyer=mld_deboyer, sallee=True, sallee_trends=mld_sallee_trends)
+    if phc:
+        from .phc import phc_sources
+        src += phc_sources(phc_periods)
+    if dfe:
+        from .dfe import dfe_sources
+        src += dfe_sources()
     if glodap_mapped:
         cit = "Lauvset et al. (2016) ESSD 8, 325-340, doi:10.5194/essd-8-325-2016"
         if glodap_mapped_source == "erddap":
