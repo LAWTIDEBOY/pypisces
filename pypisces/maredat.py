@@ -31,7 +31,7 @@ import xarray as xr
 from .datarepo import MAREDAT_FILES
 
 __all__ = ["open_maredat", "maredat_to_model_units", "maredat_points", "maredat_inventory", "MAREDAT_GROUPS",
-           "available_maredat", "C_MOLAR_MASS"]
+           "available_maredat", "C_MOLAR_MASS", "MAREDAT_LAYERS", "maredat_layer_stats", "plot_maredat_layers"]
 
 #: Molar mass of carbon (g/mol): µg C L-1 / 12.011 = mmol C m-3.
 C_MOLAR_MASS = 12.011
@@ -179,3 +179,128 @@ def maredat_inventory(groups=None, directory=None, depth_max=None):
                      "p90 [µg C/L]": float(np.percentile(v, 90)) if v.size else np.nan,
                      "PISCES": MAREDAT_GROUPS[g]["pisces"] or "-", "relation": MAREDAT_GROUPS[g]["relation"]})
     return pd.DataFrame(rows).set_index("group") if rows else pd.DataFrame()
+
+
+# ------------------------------------------------- biomass by depth layer
+#: Default depth layers (m) of :func:`maredat_layer_stats`: (top, bottom),
+#: bottom None = sea floor. A sample at depth z is in [top, bottom).
+MAREDAT_LAYERS = ((0, 5), (5, 25), (25, 100), (100, None))
+
+
+def _layer_label(top, bot):
+    return f"{top:g}–{bot:g} m" if bot is not None else f"{top:g} m–bottom"
+
+
+def _model_tracer(model, group):
+    """Model biomass (mmol C m-3) of a MAREDAT group from a Dataset or a
+    DataArray."""
+    from .obs import convert_units
+    info = MAREDAT_GROUPS[group]
+    if isinstance(model, xr.Dataset):
+        tracer = info["pisces"]
+        if tracer is None:
+            raise ValueError(f"MAREDAT {group} has no PISCES counterpart: give the model field as a DataArray")
+        if tracer not in model:
+            raise KeyError(f"{tracer} (PISCES counterpart of {group}) is not in the model dataset")
+        model = model[tracer]
+    if "units" in model.attrs:
+        model = convert_units(model, "mmol/m3")
+    return model
+
+
+def maredat_layer_stats(model, grid, group, path=None, layers=MAREDAT_LAYERS, label=None, verbose=True):
+    """Biomass of one plankton group, model vs MAREDAT, by depth layer.
+
+    The model monthly climatology is matched with every non-empty MAREDAT
+    cell (same calendar month, nearest wet model cell, model interpolated to
+    the cell depth, see :func:`pypisces.matchup`), so both sides are averaged
+    over the **same** places, months and depths. The pairs are then grouped
+    by layer (default 0–5, 5–25, 25–100 m and 100 m to the bottom, top
+    included, bottom excluded).
+
+    ``model``: Dataset holding the PISCES counterpart of ``group``
+    (:data:`MAREDAT_GROUPS`: Diatoms -> ``PHY2``, Coccolithophores and
+    *Phaeocystis* -> ``PHY``, Microzooplankton -> ``ZOO``, Mesozooplankton
+    -> ``ZOO2``), or a DataArray (any model field, e.g. a sum of tracers),
+    with ``time`` (a climatology is computed) or ``month``. Converted to
+    mmol C m-3 from its ``units``. ``path``: the MAREDAT file or folder.
+
+    Returns a DataFrame indexed by layer with, for observations (``obs_``)
+    and model (``model_``): mean, median, 25th and 75th percentiles; ``n``
+    (pairs) and ``n_cells`` (distinct grid cells). Units mmol C m-3. The
+    group, tracer and relation ("equivalent", "part of") are in
+    ``df.attrs``."""
+    from .diagnostics import climatology
+    from .matchup import matchup
+    g = _group(group)
+    m = _model_tracer(model, g)
+    if "month" not in m.dims:
+        m = climatology(m)
+    obs = maredat_to_model_units(open_maredat(g, path))
+    pts = maredat_points(obs)
+    tracer = MAREDAT_GROUPS[g]["pisces"] if isinstance(model, xr.Dataset) else (m.name or "model")
+    mu = matchup(m, grid, "lon", "lat", "depth", "time", obs="obs", data=pts,
+                 label=label or f"MAREDAT {g} vs {tracer}, climatological months", verbose=verbose)
+    mu = mu[(mu["reason"] == "") & np.isfinite(mu["model"]) & np.isfinite(mu["obs"])] if "reason" in mu else mu
+    rows = []
+    for top, bot in layers:
+        sel = mu[(mu["depth"] >= top) & ((mu["depth"] < bot) if bot is not None else True)]
+        r = {"layer": _layer_label(top, bot), "top": top, "bottom": bot, "n": len(sel),
+             "n_cells": len(sel.groupby(["lon", "lat"])) if len(sel) else 0}
+        for side in ("obs", "model"):
+            v = sel[side].to_numpy(float)
+            r.update({f"{side}_mean": v.mean() if v.size else np.nan,
+                      f"{side}_median": np.median(v) if v.size else np.nan,
+                      f"{side}_q25": np.percentile(v, 25) if v.size else np.nan,
+                      f"{side}_q75": np.percentile(v, 75) if v.size else np.nan})
+        rows.append(r)
+    df = pd.DataFrame(rows).set_index("layer")
+    df.attrs.update(group=g, tracer=str(tracer), units="mmol C m-3",
+                    relation=MAREDAT_GROUPS[g]["relation"] if isinstance(model, xr.Dataset) else "user field")
+    return df
+
+
+def plot_maredat_layers(df, stat="median", ax=None, log=False, title=None, colors=("0.35", "tab:green")):
+    """Bar plot of :func:`maredat_layer_stats`: observed and model biomass
+    side by side for each layer, with the number of pairs above the bars.
+
+    ``stat="median"`` (default; error bars = 25th–75th percentiles) or
+    ``"mean"`` (no error bars: plankton biomass is very skewed, so the mean
+    follows a few high values). ``log=True`` for a logarithmic axis.
+    Returns ``(fig, ax)``."""
+    from .plotting import get_fig_ax
+    fig, ax = get_fig_ax(ax, figsize=(6.5, 4.5))
+    x = np.arange(len(df))
+    w = 0.38
+    g, tracer, rel = df.attrs.get("group", ""), df.attrs.get("tracer", "model"), df.attrs.get("relation", "")
+    for k, (side, lab, col) in enumerate((("obs", f"MAREDAT {g}", colors[0]),
+                                          ("model", f"model {tracer}", colors[1]))):
+        val = df[f"{side}_{stat}"].to_numpy(float)
+        err = None
+        if stat == "median":
+            err = np.vstack([val - df[f"{side}_q25"].to_numpy(float), df[f"{side}_q75"].to_numpy(float) - val])
+            err = np.where(np.isfinite(err), np.clip(err, 0, None), 0)
+        ax.bar(x + (k - 0.5) * w, np.nan_to_num(val), w, yerr=err, capsize=3, color=col, label=lab,
+               error_kw={"elinewidth": 0.8})
+    top = np.nanmax(np.r_[df["obs_q75" if stat == "median" else "obs_mean"].to_numpy(float),
+                          df["model_q75" if stat == "median" else "model_mean"].to_numpy(float), 1e-9])
+    import matplotlib.transforms as mtransforms
+    trans = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
+    for xi, n in zip(x, df["n"]):
+        ax.text(xi, 0.97, f"n={n}", ha="center", va="top", fontsize=8, transform=trans)
+    ax.set_xticks(x)
+    ax.set_xticklabels(df.index)
+    ax.set_ylabel(f"{stat} biomass [{df.attrs.get('units', 'mmol C m-3')}]")
+    if log:
+        ax.set_yscale("log")
+        cols = [f"{sd}_{c}" for sd in ("obs", "model") for c in ((stat, "q25") if stat == "median" else (stat,))]
+        vals = df[cols].to_numpy(float).ravel()
+        lo = np.nanmin(vals[vals > 0]) if (vals > 0).any() else top * 1e-3
+        ax.set_ylim(max(lo, top * 1e-4) / 2, top * 5)
+    else:
+        ax.set_ylim(0, top * 1.12)
+    note = f"\n({tracer} holds all nanophytoplankton: upper bound)" if rel == "part of" else ""
+    ax.set_title(title or f"{g}: model vs MAREDAT{note}", fontsize=10)
+    ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=2, frameon=False)
+    ax.grid(axis="y", alpha=0.3)
+    return fig, ax

@@ -2065,3 +2065,23 @@ def test_plot_map_nodata_white_land_grey():
     assert ax.get_facecolor()[:3] == (1.0, 1.0, 1.0)          # "no data" background white
     assert len(ax.collections) >= 2                             # data + land layer
     plt.close(fig)
+
+
+def test_maredat_layer_stats(tmp_path, grid):
+    import matplotlib
+    matplotlib.use("Agg")
+    from pypisces import synthetic as sy
+    lon, lat, z = grid.lon.values, grid.lat.values, grid.depth.values
+    months = np.arange(1, 13)
+    phy2 = np.stack([sy.analytic_plankton(lon[None], lat[None], z[:, None, None], m + 0.5)["PHY2"] for m in months])
+    model = xr.DataArray(phy2, dims=("month", "depth", "y", "x"), coords={"month": months, "depth": z},
+                         attrs={"units": "mmol/m3"}).where(grid.mask.values[None])
+    sy.make_maredat_like(str(tmp_path / "MarEDat20120716Diatoms.nc"), "Diatoms", n=600, bias=1.0)
+    df = pp.maredat_layer_stats(model, grid, "Diatoms", tmp_path, verbose=False)
+    assert list(df.index) == ["0–5 m", "5–25 m", "25–100 m", "100 m–bottom"]
+    assert df["n"].sum() > 300 and (df["obs_q25"] <= df["obs_median"]).all()
+    # obs drawn from the same analytic field (lognormal noise): medians within a factor 2 above 100 m
+    ok = df[(df.n > 30) & df.bottom.notnull()]
+    assert (np.abs(np.log(ok.model_median / ok.obs_median)) < np.log(2)).all()
+    fig, ax = pp.plot_maredat_layers(df, log=True)
+    assert len(ax.patches) == 8

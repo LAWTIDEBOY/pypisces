@@ -43,7 +43,7 @@ md(r"""
 | 14i | Temperature and salinity vs PHC3.0 (Arctic, seasons) | `open_phc`, `RegularRegridder`, `compare` |
 | 14j | Dissolved iron vs Huang et al. (2022) | `open_dfe`, `convert_units`, `compare`, `plot_comparison` |
 | 14k | Satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Southern Ocean, Arctic) | `open_npp_satellite`, `open_npp_arctic`, `open_chl_johnson2013`, `open_chl_occci_arctic`, `model_npp`, `model_surface_chl`, `npp_total` |
-| 14l | Plankton biomass vs MAREDAT | `open_maredat`, `maredat_inventory`, `maredat_to_model_units`, `maredat_points`, `matchup` |
+| 14l | Plankton biomass vs MAREDAT (match-ups, bars by depth layer) | `open_maredat`, `maredat_inventory`, `maredat_to_model_units`, `maredat_points`, `matchup`, `maredat_layer_stats`, `plot_maredat_layers` |
 | 14b | Currents on U/V points vs altimetry | `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
 | 15 | Composing figures | `ax=` / `fig=` on every plot, `get_fig_ax` |
 | 16 | Large datasets | dask, reusing weights, saving masks |
@@ -1363,6 +1363,30 @@ if pairs:
     fig.tight_layout()
     display(pd.DataFrame({g: pp.matchup_stats(mu, log=True) for g, mu in pairs.items()}).T[
         ["n", "pearson_r", "spearman_rho", "ratio_geomean", "within_factor_2"]].round(3))
+""")
+md(r"""
+**Biomass by depth layer.** `pp.maredat_layer_stats(ds, grid, group)` matches the model monthly climatology with
+every MAREDAT cell of the group (same calendar month, nearest wet cell, model interpolated to the sample depth), so
+model and observations are averaged over the same places, months and depths; the pairs are then grouped into layers
+(default 0–5, 5–25, 25–100 m and 100 m–bottom; `layers=` to change them). `pp.plot_maredat_layers` draws the bars:
+medians with the 25th–75th percentiles (`stat="mean"` for means, `log=True` for a log axis), and the number of pairs.
+For coccolithophores and *Phaeocystis*, the PISCES counterpart `PHY` holds all nanophytoplankton: the model bar is an
+upper bound.
+""")
+code(r"""
+SPECIES = ["Diatoms", "Coccolithophores"]          # any MAREDAT group with a PISCES counterpart and a file present
+species = [g for g in SPECIES if g in groups and pp.maredat.MAREDAT_GROUPS[g]["pisces"] in ds]
+if species:
+    fig, axes = plt.subplots(1, len(species), figsize=(6.8 * len(species), 4.8), squeeze=False)
+    layer_tables = {}
+    for ax, g in zip(axes[0], species):
+        layer_tables[g] = pp.maredat_layer_stats(ds, grid, g, obs_files["maredat"])
+        pp.plot_maredat_layers(layer_tables[g], ax=ax, log=True)
+    fig.tight_layout()
+    display(pd.concat({g: t[["n", "obs_median", "model_median", "obs_mean", "model_mean"]] for g, t in
+                       layer_tables.items()}).round(3))
+else:
+    print("no MAREDAT file for", SPECIES, "(add them to maredat: in datasets.yaml)")
 """)
 code(r"""
 # where the measurements are: upper-100 m annual-mean model biomass with the MAREDAT cells on top

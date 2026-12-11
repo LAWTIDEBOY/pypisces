@@ -839,6 +839,8 @@ arc_npp = pp.open_npp_arctic("lewis")             # or "cmems"
 dia = pp.maredat_to_model_units(pp.open_maredat("Diatoms", depth_max=200))   # mmol C m-3
 mu = pp.matchup(pp.climatology(ds.PHY2), grid, "lon", "lat", "depth", "time", obs="obs",
                 data=pp.maredat_points(dia))       # same calendar month
+lay = pp.maredat_layer_stats(ds, grid, "Diatoms")  # model vs MAREDAT by layer: 0-5, 5-25, 25-100 m, 100 m-bottom
+pp.plot_maredat_layers(lay, log=True)              # bars: medians and 25-75th percentiles, n pairs per layer
 ```
 
 Notes:
@@ -859,6 +861,15 @@ Notes:
   (both part of the PISCES nanophytoplankton `PHY`), `Foraminifers`,
   `Macrozooplankton` (no counterpart) to `maredat:` in `datasets.yaml`, or
   `maredat=True` for all. Most cells are empty: compare by match-ups.
+* Biomass by depth layer (`maredat_layer_stats`): the model monthly climatology
+  is matched with every MAREDAT cell (same calendar month, nearest wet cell,
+  model interpolated to the sample depth), so both sides are averaged over the
+  same places, months and depths, then grouped by layer (`layers=`, default
+  0–5, 5–25, 25–100 m and 100 m–bottom; top included, bottom excluded). It
+  returns mean, median and quartiles of each side, `n` pairs and `n_cells`.
+  `model` is the dataset (the PISCES counterpart of the group is taken) or any
+  DataArray (e.g. a sum of tracers). For coccolithophores and *Phaeocystis*
+  the model `PHY` holds all nanophytoplankton: an upper bound.
 
 ## TEOS-10 Θ–S_A diagrams
 
@@ -1174,7 +1185,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `dfe.py` | Huang et al. (2022) dissolved iron climatology: `open_dfe` |
 | `datarepo.py` | pre-processed atlases of the pypisces data repository: `repo_sources`, file list and links |
 | `satellite.py` | satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Johnson 2013, OC-CCI Arctic); `model_npp`, `model_surface_chl`, `npp_total` |
-| `maredat.py` | MAREDAT plankton biomass: `open_maredat`, `maredat_to_model_units`, `maredat_points`, `maredat_inventory` |
+| `maredat.py` | MAREDAT plankton biomass: `open_maredat`, `maredat_to_model_units`, `maredat_points`, `maredat_inventory`, `maredat_layer_stats`, `plot_maredat_layers` |
 | `chau2022.py` | Chau et al. (2022) pCO2/CO2 flux product: `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
 | `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup`, `points_from_grid` |
 | `periods.py` | model/observation periods: `check_overlap`, `align_months`, `month_index`, `climatology_note` |
