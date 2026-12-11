@@ -9,6 +9,8 @@ Fields are analytic, so results can be checked.
 """
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import xarray as xr
@@ -1215,6 +1217,114 @@ def make_maredat_like(path, group="Diatoms", n=2500, seed=25, bias=1.4):
     return path
 
 
+def overturning_velocity(grid, times, psi0=17.0, seed=31, trend=-0.3):
+    """Meridional velocity (time, depth, y, x) on the aligned ``grid`` (V
+    points) of a synthetic AMOC: in the Atlantic (:func:`pypisces.amoc.atlantic_mask`),
+    on every column deeper than 1500 m, uniform northward flow above 1000 m
+    and a compensating southward flow below (zero net transport per column),
+    scaled so that the stream function at 1000 m equals
+    ``psi(t) * exp(-((lat - 35) / 28)**2)`` (Sv), tapered to 0 at 34°S.
+    ``psi(t) = psi0 + 1.5 sin(seasonal) + trend (Sv/yr) + noise``.
+    Returns (v, psi_t) with psi_t the prescribed series (Sv) at 1000 m."""
+    from .amoc import _e3v, _vpoint_basin, atlantic_mask
+    rng = np.random.default_rng(seed)
+    bV = _vpoint_basin(atlantic_mask(grid).values)
+    vm = grid.vmask.values.astype(bool) & bV[None]
+    e3 = _e3v(grid).values
+    e1v = grid.ds["e1v"].values
+    zc = grid.depth.values
+    upper = (zc < 1000)[:, None, None]
+    h_up = (e3 * vm * upper).sum(0)
+    h_lo = (e3 * vm * ~upper).sum(0)
+    ok = vm[0] & (h_up + h_lo > 1500) & (h_lo > 0)
+    f = np.where(upper, 1.0, -h_up / np.where(h_lo > 0, h_lo, 1)) * np.ones_like(e3)
+    f = np.where(vm & ok[None], f, 0.0)
+    latv = grid.ds["lat_v"].values
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        row_lat = np.nanmean(np.where(ok, latv, np.nan), axis=1)
+    shape = np.exp(-((row_lat - 35) / 28) ** 2) * np.clip((row_lat + 34) / 10, 0, 1)
+    width = (e1v * h_up * ok).sum(1)                                   # m2 of upper-layer section per row
+    amp = np.where(width > 0, shape * 1e6 / np.where(width > 0, width, 1), 0.0)
+    amp = np.nan_to_num(amp)
+    years = np.array([(t - times[0]).days / 365.25 for t in times])
+    psi_t = psi0 + 1.5 * np.sin(2 * np.pi * (np.array([t.month for t in times]) - 4) / 12) + trend * years \
+        + 0.8 * rng.standard_normal(len(times))
+    v = psi_t[:, None, None, None] * amp[None, None, :, None] * f[None]
+    return v.astype("f4"), psi_t
+
+
+def add_amoc_to_gridV(gridV_path, mesh_path, diaptr_path=None, psi0=17.0):
+    """Add the synthetic AMOC of :func:`overturning_velocity` to the
+    ``vomecrty`` of a grid_V file (in place), and write a NEMO ``diaptr``-like
+    file (``zomsfatl``, dims time_counter/depthw/y/x=1, ``nav_lat``) computed
+    from the same velocities. Returns the prescribed series (Sv)."""
+    import os
+    from .amoc import moc_offline
+    from .grid import ORCAGrid
+    from .io import open_nemo
+    grid = ORCAGrid.from_meshmask(mesh_path)
+    gv = xr.load_dataset(gridV_path)
+    times = pd.DatetimeIndex(gv.time_counter.values)
+    v, psi_t = overturning_velocity(grid, times, psi0=psi0)
+    from .amoc import _e3v, _vpoint_basin, atlantic_mask
+    full = gv["vomecrty"].values.copy()
+    xs = grid.xslice
+    core = full[..., xs]
+    # remove the zonal-mean (overturning) part of the background flow in the Atlantic, level by level,
+    # so that the stream function is the prescribed one
+    bV = _vpoint_basin(atlantic_mask(grid).values)
+    w = (grid.vmask.values.astype(bool) & bV[None]) * _e3v(grid).values * grid.ds["e1v"].values[None]
+    num = (np.nan_to_num(core) * w[None]).sum(-1, keepdims=True)
+    den = w.sum(-1, keepdims=True)[None]
+    core -= np.where(w[None] > 0, num / np.where(den > 0, den, 1), 0.0)
+    core += v
+    full[..., xs] = core
+    if xs.start == 1 and full.shape[-1] == core.shape[-1] + 2:           # periodic halo columns
+        full[..., 0], full[..., -1] = full[..., -2], full[..., 1]
+    gv["vomecrty"] = gv["vomecrty"].copy(data=full)
+    tmp = gridV_path + ".tmp"
+    gv.to_netcdf(tmp)
+    os.replace(tmp, gridV_path)
+    if diaptr_path:
+        V = open_nemo(gridV_path, grid=grid)
+        psi = moc_offline(V, grid).load()
+        ny = grid.ds.sizes["y"]
+        out = np.zeros((psi.sizes["time"], psi.sizes["depth"], ny, 1), "f4")
+        rows = [int(np.flatnonzero(grid.ds.y.values == y)[0]) if "y" in grid.ds.coords else int(y)
+                for y in psi.y.values]
+        out[:, :, rows, 0] = psi.transpose("time", "depth", "y").values
+        lat = np.zeros((ny, 1), "f4")
+        lat[rows, 0] = psi.lat.values
+        xr.Dataset({"zomsfatl": (("time_counter", "depthw", "y", "x"), out,
+                                 {"long_name": "Meridional Stream-Function: Atlantic", "units": "Sv"}),
+                    "nav_lat": (("y", "x"), lat)},
+                   coords={"time_counter": gv.time_counter.values, "depthw": psi.depth.values}).to_netcdf(diaptr_path)
+    return psi_t
+
+
+def make_rapid_like(path, amoc, seed=33, bias=1.0):
+    """RAPID ``moc_transports.nc``-like file (12-hourly ``moc_mar_hc10``,
+    ``t_gs10``, ``t_ek10``, ``t_umo10``, Sv) following the monthly series
+    ``amoc`` (DataArray with time), plus ``bias`` and noise. Synthetic: the
+    real record starts in April 2004."""
+    import os
+    rng = np.random.default_rng(seed)
+    t0, t1 = pd.Timestamp(amoc.time.values[0]).replace(day=1), pd.Timestamp(amoc.time.values[-1])
+    t = pd.date_range(t0, t1 + pd.offsets.MonthEnd(0), freq="12h")
+    base = np.interp(t.values.astype("datetime64[s]").astype(float),
+                     pd.DatetimeIndex(amoc.time.values).values.astype("datetime64[s]").astype(float), amoc.values)
+    moc = base + bias + 3.0 * rng.standard_normal(t.size)
+    ek = 3.5 + 2 * np.sin(2 * np.pi * (t.dayofyear / 365.25)) + rng.standard_normal(t.size)
+    gs = 31 + 2.5 * rng.standard_normal(t.size)
+    umo = moc - gs - ek
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    xr.Dataset({"moc_mar_hc10": ("time", moc.astype("f4"), {"units": "Sv"}), "t_gs10": ("time", gs.astype("f4")),
+                "t_ek10": ("time", ek.astype("f4")), "t_umo10": ("time", umo.astype("f4"))},
+               coords={"time": t}, attrs={"title": "synthetic RAPID-like transports"}).to_netcdf(path)
+    return path
+
+
 def make_datarepo_like(directory, seamask=None, maredat=("Diatoms", "Microzooplankton", "Mesozooplankton",
                                                          "Coccolithophores")):
     """Look-alikes of the files of the pypisces data repository
@@ -1377,7 +1487,7 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
                                                                                   # writes other files in synthetic/
     os.makedirs(d, exist_ok=True)
     p = lambda *a: os.path.join(d, *a)                                       # noqa: E731
-    stamp = p(".tutorial_files_complete_v5")           # v5: data-repository atlases, model plankton and INTPP
+    stamp = p(".tutorial_files_complete_v6")           # v6: synthetic AMOC (grid_V, diaptr, RAPID-like)
     if overwrite or not os.path.exists(stamp):
         f = write_demo_files(d, seamask=seamask)                             # grid, ptrc, grid_T/U/V, WOA, MLD...
         mesh = xr.open_dataset(f["mesh"])
@@ -1393,10 +1503,13 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
         make_phc_like(p("phc3.0_seasonal_like.nc"), "seasonal", seamask=seamask)
         make_dfe_like(p("Monthly_dFe_V2_like.nc"), seamask=seamask)
         make_datarepo_like(p("pypisces_data"), seamask=seamask)
+        psi_t = add_amoc_to_gridV(p("ORCA2_1m_grid_V.nc"), f["mesh"], p("ORCA2_1m_diaptr.nc"))
+        gv_t = xr.open_dataset(p("ORCA2_1m_grid_V.nc")).time_counter.values
+        make_rapid_like(p("rapid", "moc_transports_like.nc"), xr.DataArray(psi_t, dims="time", coords={"time": gv_t}))
         open(stamp, "w").write("synthetic tutorial files complete\n")
     model = {"mesh": p("mesh_mask.nc"), "ptrc": p("ORCA2_1m_ptrc_T.nc"), "diad": p("ORCA2_1m_diad_T.nc"),
              "gridT": p("ORCA2_1m_grid_T.nc"), "gridU": p("ORCA2_1m_grid_U.nc"), "gridV": p("ORCA2_1m_grid_V.nc"),
-             "icemod": p("ORCA2_1m_icemod.nc"), "ssh": p("ORCA2_1m_SSH.nc")}
+             "icemod": p("ORCA2_1m_icemod.nc"), "ssh": p("ORCA2_1m_SSH.nc"), "diaptr": p("ORCA2_1m_diaptr.nc")}
     obs = {"woa_t": p("woa_t00.nc"), "woa_s": p("woa_s00.nc"), "woa_o": p("woa_o00.nc"), "woa_n": p("woa_n00.nc"),
            "woa_monthly": {v: p(f"woa_{v}_monthly.nc") for v in "nots"},
            "socat": p("SOCAT_like_monthly.nc"), "glodap": p("GLODAP_like.nc"), "glodap_mapped": p("glodap_mapped"),
@@ -1411,5 +1524,5 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
            "chl_occci_arctic": p("pypisces_data", "chl", "OCCCI_CLIMATOLOGY_2000_2019_May_Sept_Mean_CHL_025deg.nc"),
            "npp_arctic_lewis": p("pypisces_data", "npp", "NPP_ARRIGO_2003_2018_reg.npy"),
            "npp_arctic_cmems": p("pypisces_data", "npp", "NPP_CMEMS_2003_2018_reg.npy"),
-           "maredat": p("pypisces_data", "maredat")}
+           "maredat": p("pypisces_data", "maredat"), "rapid": p("rapid")}
     return model, obs

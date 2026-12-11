@@ -1,3 +1,4 @@
+import os
 import matplotlib
 matplotlib.use("Agg")
 import numpy as np
@@ -2085,3 +2086,46 @@ def test_maredat_layer_stats(tmp_path, grid):
     assert (np.abs(np.log(ok.model_median / ok.obs_median)) < np.log(2)).all()
     fig, ax = pp.plot_maredat_layers(df, log=True)
     assert len(ax.patches) == 8
+
+
+# --------------------------------------------------------------------- AMOC
+def test_amoc_offline_online_rapid(tmp_path, files):
+    import shutil
+    from pypisces import synthetic as sy
+    gv = str(tmp_path / "grid_V.nc")
+    shutil.copy(files["gridV"], gv)
+    psi_t = sy.add_amoc_to_gridV(gv, files["mesh"], str(tmp_path / "diaptr.nc"))
+    grid = pp.ORCAGrid.from_meshmask(files["mesh"])
+    atl = pp.atlantic_mask(grid)
+    lon, lat = (grid.lon.values + 180) % 360 - 180, grid.lat.values
+    assert atl.values[(np.abs(lat - 25) < 3) & (np.abs(lon + 40) < 3)].all()          # mid North Atlantic
+    assert not atl.values[(lat < -35)].any()        # (the idealised demo coasts do not separate the basins)
+    off = pp.moc_offline(pp.open_nemo(gv, grid=grid), grid).load()
+    assert off.dims == ("time", "depth", "y") and float(off.isel(depth=0).max()) == 0      # psi = 0 at the surface
+    st = pp.amoc_strength(off, lat=26.5)
+    sh = np.exp(-((st.attrs["row_lat"] - 35) / 28) ** 2)
+    np.testing.assert_allclose(st["max"].values, psi_t * sh, rtol=1e-4)                   # prescribed AMOC
+    assert abs(float(pp.moc_at(off).isel(depth=-1).mean())) < 0.5    # top of the last level: ~0 (closed at the bottom)
+    on = pp.open_moc(str(tmp_path / "diaptr.nc"), grid=grid)
+    np.testing.assert_allclose(pp.amoc_strength(on)["max"].values, st["max"].values, rtol=1e-4)
+    sy.make_rapid_like(str(tmp_path / "rapid" / "moc_transports.nc"), st["max"], bias=1.0)
+    rp = pp.open_rapid(tmp_path / "rapid")
+    assert rp.sizes["time"] == st.sizes["time"] and {"moc", "ekman", "gulf_stream"} <= set(rp.data_vars)
+    assert abs(float((rp["moc"].values - st["max"].values).mean()) - 1.0) < 0.5
+
+
+def test_atlantic_mask_real_coasts(tmp_path):
+    from pypisces import synthetic as sy
+    from pypisces.paths import mask_path
+    if not os.path.exists(mask_path("reccap2")):
+        pytest.skip("RECCAP2 sea mask not downloaded")
+    seamask = xr.open_dataset(mask_path("reccap2")).seamask
+    sy.make_tripolar_meshmask(seamask=seamask).to_netcdf(tmp_path / "mesh.nc")
+    grid = pp.ORCAGrid.from_meshmask(str(tmp_path / "mesh.nc"))
+    atl = pp.atlantic_mask(grid).values
+    lon, lat = (grid.lon.values + 180) % 360 - 180, grid.lat.values
+    assert atl[(np.abs(lat - 25) < 3) & (np.abs(lon + 40) < 3)].all()
+    assert not atl[(np.abs(lat) < 3) & (np.abs(lon + 140) < 5)].any()           # Pacific
+    assert not atl[(np.abs(lat + 20) < 3) & (np.abs(lon - 80) < 5)].any()       # Indian
+    assert not atl[(np.abs(lat - 35) < 2) & (np.abs(lon - 18) < 3)].any()       # Mediterranean
+    assert atl[(lat > 80)].any()                                                 # Arctic included

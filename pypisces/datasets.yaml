@@ -17,6 +17,7 @@ model:
   gridV:  "{run}/{config}_{freq}_*_grid_V.nc"      # meridional velocity (V points)
   gridW:  "{run}/{config}_{freq}_*_grid_W.nc"      # vertical velocity, vertical diffusivity
   icemod: "{run}/{config}_{freq}_*_icemod.nc"      # sea ice (SI3)
+  diaptr: "{run}/{config}_{freq}_*_diaptr.nc"      # online meridional stream functions (zomsfatl...), NEMO diaptr
   ssh:    "{run}/{config}_{freq}_*_grid_T.nc"      # sea-surface height (sossheig / zos), usually in grid_T
 
 # Downloaded observations, inside <data>/obs (see pp.data_dir). Each entry is one of
@@ -54,6 +55,7 @@ observations:
   npp_arctic_cmems: {name: npp_arctic_cmems, description: "Arctic NPP, CMEMS OC-CCI, mean 2003-2018, 0.25°"}
   maredat:       {folder: pypisces_data/maredat, description: "MAREDAT plankton biomass, one file per group"}
   poc:           {name: poc_database, description: "Global POC database (CSV)"}
+  rapid:         {folder: rapid, description: "RAPID 26.5°N moc_transports.nc (manual download, rapid.ac.uk)"}
   nsidc:         {folder: nsidc, description: "NSIDC Sea Ice Index v4 (extent, area)"}
   nsidc0051:     {folder: nsidc0051, description: "NSIDC-0051 sea-ice concentration maps (Earthdata login)"}
   chau2022:      {folder: cmems/chau2022, description: "Chau et al. (2022) pCO2 and CO2 fluxes (Copernicus Marine)"}

@@ -34,7 +34,9 @@ from . import periods
 from . import phc, dfe
 from .phc import open_phc
 from .dfe import open_dfe
-from . import datarepo, satellite, maredat
+from . import datarepo, satellite, maredat, amoc
+from .amoc import (atlantic_mask, moc_offline, open_moc, moc_at, amoc_strength, open_rapid, plot_moc,
+                   plot_moc_profile, plot_amoc_timeseries)
 from .satellite import (open_npp_satellite, open_chl_johnson2013, open_chl_occci_arctic, open_npp_arctic, model_npp,
                         model_surface_chl, npp_total)
 from .maredat import (open_maredat, maredat_to_model_units, maredat_points, maredat_inventory, available_maredat,
@@ -90,4 +92,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.28.0"
+__version__ = "0.29.0"

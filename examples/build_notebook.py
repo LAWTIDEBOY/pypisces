@@ -44,6 +44,7 @@ md(r"""
 | 14j | Dissolved iron vs Huang et al. (2022) | `open_dfe`, `convert_units`, `compare`, `plot_comparison` |
 | 14k | Satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Southern Ocean, Arctic) | `open_npp_satellite`, `open_npp_arctic`, `open_chl_johnson2013`, `open_chl_occci_arctic`, `model_npp`, `model_surface_chl`, `npp_total` |
 | 14l | Plankton biomass vs MAREDAT (match-ups, bars by depth layer) | `open_maredat`, `maredat_inventory`, `maredat_to_model_units`, `maredat_points`, `matchup`, `maredat_layer_stats`, `plot_maredat_layers` |
+| 14m | AMOC: stream function (online `zomsfatl` / offline from v), profile and maximum at 26.5°N vs RAPID | `atlantic_mask`, `moc_offline`, `open_moc`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |
 | 14b | Currents on U/V points vs altimetry | `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
 | 15 | Composing figures | `ax=` / `fig=` on every plot, `get_fig_ax` |
 | 16 | Large datasets | dask, reusing weights, saving masks |
@@ -1403,6 +1404,68 @@ if pairs:
         ax.scatter(ok.lon, ok.lat, c=np.log10(ok.obs.clip(lower=1e-3)), s=6, vmin=-1.5, vmax=0.7, cmap="viridis",
                    edgecolors="k", linewidths=0.2, transform=ccrs.PlateCarree())
     fig.tight_layout()
+""")
+
+md(r"""
+## 14m. Atlantic meridional overturning circulation (AMOC)
+
+The overturning stream function ψ(z, y) (Sv) comes from two sources:
+
+* **online**: the NEMO `diaptr` diagnostic (`zomsfatl` for the Atlantic), computed at every time step with the
+  model's own basin mask (`pp.open_moc(model_files["diaptr"])`);
+* **offline**, from the monthly meridional velocity at V points (`pp.moc_offline(V, grid)`), as in NEMO `diaptr`
+  and the NEMO cookbook: along each grid row the transport `v e1v e3v` is summed over the basin and accumulated
+  from the surface downward (ψ = 0 at the surface, positive for the clockwise AMOC cell). The Atlantic basin comes
+  from `pp.atlantic_mask(grid)` (flood fill from the North Atlantic, south of 34°S, Bering Strait and Mediterranean
+  closed), or from a sub-basin file (`grid.load_basins("subbasins.nc")`, `basin=grid.basins["atlmsk"]`).
+  `extra=V["voce_eiv"]` adds an eddy-induced velocity, `e3v=` time-varying thicknesses (vvl).
+
+With fixed levels and no eddy-induced velocity the two agree (here the synthetic `diaptr` file is computed from the
+same velocities); monthly means of v miss nothing for ψ in depth space, since ψ is linear in v. The AMOC strength is
+the maximum of ψ over depth on the row nearest 26.5°N, the latitude of the RAPID array (`pp.amoc_strength`). As in
+METRIC (Danabasoglu et al. 2021), compare it with RAPID over the same months; RAPID data need a free registration
+at https://rapid.ac.uk: put `moc_transports.nc` in `<data>/obs/rapid` (here a synthetic RAPID-like file).
+""")
+code(r"""
+import glob
+V = pp.open_nemo(model_files["gridV"], grid=grid)
+atl = pp.atlantic_mask(grid)
+psis = {"offline (velocities)": pp.moc_offline(V, grid, basin=atl).load()}
+if glob.glob(model_files["diaptr"]):
+    psis["online (zomsfatl)"] = pp.open_moc(model_files["diaptr"], grid=grid).load()
+else:
+    print("no diaptr file: offline stream function only")
+fig, axes = plt.subplots(1, 1 + len(psis), figsize=(7 + 8 * len(psis), 4.5))
+pp.plot_map(atl.astype(float).where(atl), ax=axes[0], cmap="Blues", vmin=0, vmax=1.5, colorbar=False,
+            title="Atlantic basin (atlantic_mask)")
+for ax, (k, psi) in zip(axes[1:], psis.items()):
+    pp.plot_moc(psi, ax=ax, title=f"AMOC stream function, {k}, time mean")
+fig.tight_layout()
+""")
+code(r"""
+strength = {k: pp.amoc_strength(psi, lat=26.5) for k, psi in psis.items()}
+try:
+    rapid = pp.open_rapid(obs_files["rapid"])                     # monthly means of the 12-hourly RAPID series
+except FileNotFoundError as err:
+    rapid = None
+    print(err)
+fig = plt.figure(figsize=(18, 4.8))
+ax1 = fig.add_axes([0.04, 0.12, 0.2, 0.78])
+ax2 = fig.add_axes([0.32, 0.12, 0.66, 0.78])
+pp.plot_moc_profile(psis, lat=26.5, ax=ax1)
+pp.plot_amoc_timeseries({k: s["max"] for k, s in strength.items()}, obs=None if rapid is None else rapid["moc"], ax=ax2)
+rows = {}
+for k, s in strength.items():
+    m = s["max"]
+    tr = float(m.polyfit("time", 1).polyfit_coefficients[0]) * 365.25 * 86400e9    # Sv per year
+    rows[k] = {"row latitude": s.attrs["row_lat"], "mean [Sv]": float(m.mean()), "std monthly [Sv]": float(m.std()),
+               "depth of max [m]": float(s["depth_of_max"].median()), "trend [Sv/yr]": tr}
+if rapid is not None:
+    common = rapid["moc"].sel(time=slice(*[str(t) for t in next(iter(strength.values()))["max"].time.values[[0, -1]]]))
+    if common.size:
+        rows["RAPID (common months)"] = {"row latitude": 26.5, "mean [Sv]": float(common.mean()),
+                                         "std monthly [Sv]": float(common.std())}
+pd.DataFrame(rows).T.round(2)
 """)
 
 md(r"""

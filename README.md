@@ -871,6 +871,49 @@ Notes:
   DataArray (e.g. a sum of tracers). For coccolithophores and *Phaeocystis*
   the model `PHY` holds all nanophytoplankton: an upper bound.
 
+## Atlantic meridional overturning circulation (AMOC)
+
+```python
+V = pp.open_nemo(model_files["gridV"], grid=grid)          # meridional velocity at V points
+psi = pp.moc_offline(V, grid)                             # Sv, (time, depth, y) with the row latitude "lat"
+psi = pp.moc_offline(V, grid, basin=grid.basins["atlmsk"])    # after grid.load_basins("subbasins.nc")
+psi_on = pp.open_moc(model_files["diaptr"], grid=grid)    # online NEMO diaptr: zomsfatl (var="zomsfglo"...)
+amoc = pp.amoc_strength(psi, lat=26.5)                    # max over depth (and its depth) at 26.5°N, per month
+rapid = pp.open_rapid()                                   # RAPID moc_transports.nc in <data>/obs/rapid, monthly
+pp.plot_moc(psi)                                          # latitude-depth section, 26.5°N dashed
+pp.plot_moc_profile({"offline": psi, "online": psi_on})   # ψ(z) at 26.5°N, ± monthly std
+pp.plot_amoc_timeseries({"offline": amoc["max"]}, obs=rapid["moc"])   # monthly + annual, common period printed
+```
+
+* **Offline** (as NEMO `diaptr` and the NEMO cookbook depth-space recipe):
+  along each grid row, the transport `v e1v e3v` is summed over the basin and
+  accumulated from the surface down, ψ(z_w[k]) = Σ_{k'<k} Σ_i v e1v e3v, at
+  the W levels (top of each cell; ψ = 0 at the surface). It equals NEMO's
+  bottom-up sum when the net transport across the row is zero. Positive =
+  clockwise (northward above, southward below). `e3v` defaults to the min of
+  the two T cells (partial steps); with vvl give the `e3v` output (taken
+  automatically from the grid_V Dataset). `extra=` adds an eddy-induced
+  velocity. ψ is linear in v, so monthly-mean velocities give the monthly-mean
+  ψ in depth space.
+* **Basin.** `pp.atlantic_mask(grid)` floods the ocean from the North Atlantic
+  with barriers at 34°S (the southern AMOC limit), the Bering Strait and the
+  Mediterranean (`mediterranean=True` to keep it, `arctic=False` to stop at
+  66°N); any (y, x) mask can be given instead (e.g. `atlmsk`).
+* **Latitude.** Each row is labelled with the mean latitude of its basin V
+  points; `moc_at(psi, 26.5)` takes the nearest row (its latitude is in
+  `attrs["row_lat"]`). ORCA rows follow latitude circles south of ~20°N and
+  stay close to them in the North Atlantic.
+* **Online.** `open_moc` reads `zomsfatl`, `zomsfglo`, `zomsfpac`... (dims
+  time_counter, depthw, y, x = 1, latitude from `nav_lat`); rows outside the
+  basin (all zero) are dropped.
+* **RAPID.** The 26.5°N transports (`moc_transports.nc`: `moc_mar_hc10`,
+  Florida Current `t_gs10`, Ekman `t_ek10`, upper mid-ocean `t_umo10`) are free
+  but need a registration at https://rapid.ac.uk: put the file in
+  `<data>/obs/rapid`. Compare over the same months (printed); as in METRIC
+  (Danabasoglu et al. 2021), the model stream function from the velocities is
+  the "model truth"; RAPID-style geostrophic estimates from the model are
+  not computed here.
+
 ## TEOS-10 Θ–S_A diagrams
 
 Following TEOS-10 (https://www.teos-10.org), properties are expressed as
@@ -1186,6 +1229,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `datarepo.py` | pre-processed atlases of the pypisces data repository: `repo_sources`, file list and links |
 | `satellite.py` | satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Johnson 2013, OC-CCI Arctic); `model_npp`, `model_surface_chl`, `npp_total` |
 | `maredat.py` | MAREDAT plankton biomass: `open_maredat`, `maredat_to_model_units`, `maredat_points`, `maredat_inventory`, `maredat_layer_stats`, `plot_maredat_layers` |
+| `amoc.py` | AMOC: `atlantic_mask`, `moc_offline`, `open_moc` (NEMO diaptr), `moc_at`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |
 | `chau2022.py` | Chau et al. (2022) pCO2/CO2 flux product: `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
 | `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup`, `points_from_grid` |
 | `periods.py` | model/observation periods: `check_overlap`, `align_months`, `month_index`, `climatology_note` |
