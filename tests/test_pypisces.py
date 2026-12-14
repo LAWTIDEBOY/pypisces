@@ -2216,3 +2216,17 @@ def test_model_files_without_config_and_freq():
     assert pp.model_files("/r", None, None)["gridT"] == "/r/*grid_T.nc"
     assert pp.model_files("/r/", "ORCA2", "1m")["ptrc"] == "/r/ORCA2_1m_*_ptrc_T.nc"
     assert pp.model_files("/r", "ORCA1", "")["ptrc"] == "/r/ORCA1_*_ptrc_T.nc"
+
+
+def test_machine_config(monkeypatch):
+    monkeypatch.delenv("PYPISCES_MACHINE", raising=False)
+    from pypisces.datasets import machine_config
+    m = machine_config(host="sxest.cnrm.meteo.fr")
+    assert m["name"] == "cnrm_ioga" and m["mesh"].endswith("mesh_mask_eORCA1.nc")
+    assert machine_config(host="sxioga3") is not None and machine_config(host="mylaptop") is None
+    monkeypatch.setenv("PYPISCES_MACHINE", "cnrm_ioga")
+    f = pp.model_files()
+    assert f["ptrc"] == "/cnrm/ioga/Users/oziell/model_outputs/Arctic_seaice_v1/*ptrc_T.nc"
+    assert f["mesh"] == "/cnrm/ioga/Users/oziell/mesh_mask_eORCA1.nc"
+    monkeypatch.setenv("PYPISCES_MACHINE", "none")
+    assert machine_config(host="sxest") is None

@@ -108,9 +108,14 @@ The observation paths never change; to adapt a pattern or a location, copy only 
 dictionaries pointing to synthetic files in `data/synthetic/tutorial`, so the rest of the notebook is identical.
 """)
 code(r"""
-USE_SYNTHETIC = True                              # True: synthetic test case; False: your own run
-RUN, CONFIG, FREQ = "/path/to/my_run/", "ORCA2", "1m"   # CONFIG = FREQ = "": any file, RUN/*ptrc_T.nc
-MESH = "/path/to/mesh_mask.nc"                    # often shared by several runs (None: in RUN)
+MACHINE = pp.machine_config()                     # known machine (sxioga, sxest): its run and mesh mask
+USE_SYNTHETIC = MACHINE is None                   # True: synthetic test case; False: your own run
+if MACHINE is not None:                           # datasets.yaml "machines": e.g. .../Arctic_seaice_v1/*ptrc_T.nc
+    RUN, CONFIG, FREQ, MESH = MACHINE["run"], MACHINE["config"], MACHINE["freq"], MACHINE["mesh"]
+    print("machine", MACHINE["name"], "->", RUN, "| mesh", MESH)
+else:
+    RUN, CONFIG, FREQ = "/path/to/my_run/", "ORCA2", "1m"   # CONFIG = FREQ = "": any file, RUN/*ptrc_T.nc
+    MESH = "/path/to/mesh_mask.nc"                # often shared by several runs (None: in RUN)
 
 print("data folder:", pp.data_dir())              # checked first: everything below is read from / written to it
 display(pp.mask_status())                         # region masks already there (nothing downloaded yet)

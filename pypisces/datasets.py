@@ -70,10 +70,44 @@ def _fill_pattern(template, run, config, freq):
     return os.path.join(folder, name) if folder else name
 
 
-def model_files(run, config="ORCA2", freq="1m", mesh=None, path=None, **override):
+def hostname():
+    """Name of this machine (``socket.gethostname()``, lower case)."""
+    import socket
+    return (os.environ.get("HOSTNAME") or socket.gethostname() or "").lower()
+
+
+def machine_config(path=None, host=None):
+    """The ``machines`` entry of ``datasets.yaml`` for this machine, or None.
+
+    An entry is used when the host name contains one of its ``hosts`` (e.g.
+    ``sxest``, ``sxioga``). ``$PYPISCES_MACHINE`` forces an entry by name, or
+    disables the detection with ``none``. Returns a dict with ``name``,
+    ``run``, ``mesh``, ``config``, ``freq``."""
+    machines = datasets_config(path).get("machines") or {}
+    forced = os.environ.get("PYPISCES_MACHINE", "").strip()
+    if forced.lower() in ("none", "off", "0", "false"):
+        return None
+    if forced:
+        if forced not in machines:
+            raise KeyError(f"PYPISCES_MACHINE={forced!r}: no such entry in datasets.yaml machines "
+                           f"({', '.join(machines) or 'none defined'})")
+        return dict(machines[forced], name=forced)
+    h = (host or hostname()).lower()
+    for name, m in machines.items():
+        if any(str(k).lower() in h for k in m.get("hosts", [])):
+            return dict(m, name=name)
+    return None
+
+
+def model_files(run=None, config="ORCA2", freq="1m", mesh=None, path=None, **override):
     """Paths / glob patterns of the NEMO output files of a run, from the
     ``model`` section of ``datasets.yaml``: ``mesh``, ``ptrc``, ``diad``,
     ``gridT``, ``gridU``, ``gridV``, ``gridW``, ``icemod``, ``ssh``.
+
+    ``run=None``: the run folder, mesh mask, config and freq of this machine
+    (:func:`machine_config`, ``machines`` in ``datasets.yaml``: on
+    sxioga / sxest, ``/cnrm/ioga/Users/oziell/model_outputs/Arctic_seaice_v1/*``
+    and ``mesh_mask_eORCA1.nc``).
 
     ``config`` / ``freq``: "" (or None) when your file names do not start with
     them: ``model_files("/path/to/my_run/", "", "")["ptrc"]`` is
@@ -82,6 +116,12 @@ def model_files(run, config="ORCA2", freq="1m", mesh=None, path=None, **override
     ``mesh``: path of the mesh mask when it is not in the run folder (it is
     often shared by several runs). Other keyword arguments replace single
     entries (``ptrc="/other/*_ptrc_T.nc"``)."""
+    if run is None:
+        m = machine_config(path)
+        if m is None:
+            raise ValueError("model_files: give the run folder (no known machine detected, see pp.machine_config)")
+        run, config, freq = m["run"], m.get("config", config), m.get("freq", freq)
+        mesh = mesh if mesh is not None else m.get("mesh")
     run = os.path.expanduser(os.fspath(run))
     out = {k: _fill_pattern(v, run, config, freq) for k, v in datasets_config(path)["model"].items()}
     if mesh is not None:

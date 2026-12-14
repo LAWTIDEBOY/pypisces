@@ -186,6 +186,13 @@ pp.download_observations(**pp.download_settings())   # fetch the missing ones: W
                                                      # (annual 00, seasonal 13-16, monthly 01-12), SOCAT, GLODAP...
 ```
 
+**Known machines.** On `sxioga` and `sxest` (host name detected), `pp.model_files()` without a
+run folder uses `/cnrm/ioga/Users/oziell/model_outputs/Arctic_seaice_v1/*` (any file name: `*ptrc_T.nc`,
+`*grid_T.nc`...) and the mesh mask `/cnrm/ioga/Users/oziell/mesh_mask_eORCA1.nc`, and the tutorial
+notebook switches to this run instead of the synthetic case. `pp.machine_config()` shows the entry used;
+the `machines` section of `datasets.yaml` holds them (add your own machines in the user file);
+`PYPISCES_MACHINE=<name>` forces an entry and `PYPISCES_MACHINE=none` turns the detection off.
+
 To change a pattern (another file layout), an observation file or the download
 list, put only the entries to change in `~/.config/pypisces/datasets.yaml`, or
 in the file named by `$PYPISCES_DATASETS`; it is merged over the packaged file.
@@ -1268,7 +1275,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | module | content |
 |---|---|
 | `grid.py` | `ORCAGrid` (mesh mask, halo, masks, areas, volumes, regions, nearest point) |
-| `datasets.py` | `model_files`, `obs_files`, `observation_status`, `download_settings` (from `datasets.yaml`) |
+| `datasets.py` | `model_files`, `machine_config`, `obs_files`, `observation_status`, `download_settings` (from `datasets.yaml`) |
 | `paths.py` | data folder and file locations: `data_dir`, `set_data_dir`, `move_data_dir`, `data_dir_info`, `pypisces-data` command, `obs_path`, `mask_path`, `MASK_FILES` |
 | `io.py` | `open_nemo` (XIOS files → standard dims `time, depth, y, x`, land masked; lazy multi-file loading with dask) |
 | `stats.py` | weighted statistics kernels (mean, integral, std, quantiles…) used by every reduction |

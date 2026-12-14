@@ -4,6 +4,18 @@
 # To change something, put only the entries to change in ~/.config/pypisces/datasets.yaml
 # (or in the file named by $PYPISCES_DATASETS); it is merged over this file.
 
+# Known machines: on a host whose name contains one of `hosts`, pp.model_files() with no run uses
+# this run folder and mesh mask (pp.machine_config() shows which entry is used; $PYPISCES_MACHINE=<name>
+# forces one, $PYPISCES_MACHINE=none disables the detection). config: "" and freq: "" match any file
+# name: <run>/*ptrc_T.nc.
+machines:
+  cnrm_ioga:
+    hosts: [sxioga, sxest]
+    run: /cnrm/ioga/Users/oziell/model_outputs/Arctic_seaice_v1
+    mesh: /cnrm/ioga/Users/oziell/mesh_mask_eORCA1.nc
+    config: ""
+    freq: ""
+
 # NEMO / XIOS output files of one run. {run}: folder of the run, {config}: configuration (ORCA2, ORCA1,
 # ORCA025...), {freq}: output frequency (1m monthly, 1d daily, 5d, 1y). File names are
 # <config>_<freq>_<start>_<end>_<type>.nc: the * matches the dates, so a pattern covers every year.
