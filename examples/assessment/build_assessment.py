@@ -46,10 +46,12 @@ All the figures of one variable follow the same pattern:
 | Taylor diagram | `pp.plot_taylor` | global ocean and the five RECCAP2 basins (all levels, volume-weighted for 3-D fields) |
 | profiles | `pp.plot_basin_profiles` | mean profile in the Atlantic, Pacific, Indian, Arctic and Southern oceans (RECCAP2 `open_ocean` mask) |
 | time series | `pp.area_series` + `pp.plot_series_comparison` | interannual (monthly and annual means) and seasonal cycle, when the observations have a time axis or monthly climatology |
-| latitudinal distribution | `pp.plot_zonal_comparison` | zonal means over the common points |
+| sections (3-D fields) | `pp.transect_comparison` + `pp.plot_transect_taylor` | model, atlas and model − atlas along meridional sections (Atlantic 25°W, Pacific 150°W, Indian 60°E) and the Atlantic and Pacific zonal means, upper 1000 m stretched; one Taylor diagram of all the sections |
+| latitudinal distribution (surface fields) | `pp.plot_zonal_comparison` | zonal means over the common points (chlorophyll, NPP, MLD, sea ice, pCO2, CO2 flux) |
 
-`pp.assess_field(model, obs, grid, name, depths=MAP_DEPTHS)` draws the maps, the Taylor diagram, the profiles and the
-zonal mean of one variable in one call and returns its statistics; `pp.summary_table` gathers them at the end. The model
+`pp.assess_field(model, obs, grid, name, depths=MAP_DEPTHS, transects=SECTIONS, transects=SECTIONS)` draws all the figures of one
+variable in one call (maps, Taylor diagram, profiles and sections for 3-D fields; maps, Taylor diagram and
+latitudinal distribution for surface fields) and returns its statistics; `pp.summary_table` gathers them at the end. The model
 is regridded once onto each observation grid (`pp.on_obs_grid`, weights reused) and interpolated to the observed levels.
 The observations are converted to the model units (mmol/m³ for PISCES tracers, with the in-situ density from TEOS-10).
 """
@@ -79,6 +81,8 @@ else:
 YEARS = None                    # e.g. (2010, 2019): model years averaged; None = all years
 CACHE = True                    # time means computed once and saved in data/derived
 MAP_DEPTHS = (0, 200, 1000)     # depths of the maps of 3-D fields (m)
+SECTIONS = None                 # sections of 3-D fields: None = pp.assessment.TRANSECTS (Atlantic 25°W,
+                                # Pacific 150°W, Indian 60°E), or e.g. {"Drake Passage": [(-65, -65), (-65, -55)]}
 MODEL_LABEL = "Model"
 
 model_files = pp.model_files(RUN, CONFIG, FREQ, mesh=MESH)
@@ -111,8 +115,8 @@ b = Book()
 b.md(r"""
 # General assessment 1: physics
 
-Temperature and salinity (World Ocean Atlas 2023), mixed-layer depth (de Boyer Montégut 2023, Sallée et al. 2021)
-and sea ice (NSIDC Sea Ice Index and NSIDC-0051 concentration maps).
+Temperature and salinity (World Ocean Atlas 2023; PHC3.0 in the Arctic), mixed-layer depth (de Boyer Montégut 2023,
+Sallée et al. 2021), sea ice (NSIDC Sea Ice Index and NSIDC-0051 concentration maps) and the AMOC at 26.5°N (RAPID).
 """ + INTRO)
 b.code(SETUP)
 b.md(r"""
@@ -136,7 +140,7 @@ sal_woa = s_an.assign_attrs(units="")
 b.md("## 1. Potential temperature vs WOA23")
 b.code(r"""
 results["Temperature"] = pp.assess_field(theta_mod, theta_woa, grid, "Potential temperature", units="°C",
-                                         depths=MAP_DEPTHS, cmap="RdYlBu_r", obs_label="WOA23",
+                                         depths=MAP_DEPTHS, transects=SECTIONS, cmap="RdYlBu_r", obs_label="WOA23",
                                          model_label=MODEL_LABEL)
 """)
 b.md(r"""
@@ -166,7 +170,7 @@ else:
 b.md("## 2. Salinity vs WOA23")
 b.code(r"""
 results["Salinity"] = pp.assess_field(sal_mod, sal_woa, grid, "Practical salinity", units="",
-                                      depths=MAP_DEPTHS, cmap="viridis", obs_label="WOA23", model_label=MODEL_LABEL)
+                                      depths=MAP_DEPTHS, transects=SECTIONS, cmap="viridis", obs_label="WOA23", model_label=MODEL_LABEL)
 """)
 b.code(r"""
 if have(woa_monthly["s"]):
@@ -178,7 +182,49 @@ if have(woa_monthly["s"]):
 """)
 
 b.md(r"""
-## 3. Mixed-layer depth vs the observed climatologies
+## 3. Arctic temperature and salinity vs PHC3.0
+
+PHC3.0 (Steele et al. 2001) is WOA with a better Arctic Ocean (1°, potential temperature, practical salinity). The
+comparison is restricted to the Arctic (north of 65°N) and drawn on north-polar maps: the surface, the Atlantic Water
+layer (300 m) and 1000 m, the Arctic Taylor diagram and mean profile, and two sections across the Arctic Ocean
+through the North Pole. Then the winter (MAM) and summer (JAS) PHC3.0 surface fields against the model mean of the
+same months.
+""")
+b.code(r"""
+ARCTIC_LAT = 65
+ARCTIC_DEPTHS = (0, 300, 1000)
+ARCTIC_SECTIONS = {"Barents Sea 30°E → North Pole → 150°W": [(30, 66), (30, 89.5), (-150, 89.5), (-150, 66)],
+                   "Fram Strait 0°E → North Pole → Bering 170°W": [(0, 70), (0, 89.5), (-170, 89.5), (-170, 66)]}
+HAVE_PHC = have(obs_files["phc_annual"])
+if HAVE_PHC:
+    phc = pp.open_phc("annual", obs_files["phc_annual"])
+    arctic = phc.lat >= ARCTIC_LAT
+    for key, mod, ref, label, cmap, units in (
+            ("temp", theta_mod, phc.temp, "Potential temperature", "RdYlBu_r", "°C"),
+            ("salt", sal_mod, phc.salt, "Practical salinity", "viridis", "")):
+        results[f"{label}, Arctic (PHC3.0)"] = pp.assess_field(
+            mod, ref.where(arctic).assign_attrs(units=units), grid, f"{label}, Arctic", units=units,
+            depths=ARCTIC_DEPTHS, polar="north", lat_limit=ARCTIC_LAT, cmap=cmap, basins=["Arctic"],
+            transects=ARCTIC_SECTIONS, basin_sections=None, depth_max=4000, obs_label="PHC3.0",
+            model_label=MODEL_LABEL)
+else:
+    print("skipped: PHC3.0 not downloaded (download_observations(phc=True))")
+""")
+b.code(r"""
+if HAVE_PHC and have(obs_files["phc_seasonal"]):
+    phs = pp.open_phc("seasonal", obs_files["phc_seasonal"])
+    for season, months in pp.phc.PHC_SEASON_MONTHS.items():
+        sel = T.time.dt.month.isin(months)
+        for var, ref, label, cmap, units in ((TEMP, phs.temp, "SST", "RdYlBu_r", "°C"),
+                                             (SAL, phs.salt, "SSS", "viridis", "")):
+            mod = T[var].isel(depth=0).sel(time=sel).mean("time").assign_attrs(units=units)
+            obs = ref.sel(season=season, depth=0).where(phs.lat >= ARCTIC_LAT).assign_attrs(units=units)
+            pp.map_comparison(mod, obs, grid, name=f"{label}, {season}", units=units, polar="north",
+                              lat_limit=ARCTIC_LAT, cmap=cmap, obs_label="PHC3.0", model_label=MODEL_LABEL)
+            plt.show()
+""")
+b.md(r"""
+## 4. Mixed-layer depth vs the observed climatologies
 
 The model MLD (`mldr10_3`: σ0 + 0.03 kg/m³ from 10 m, the atlas criterion; or computed from T/S with
 `pp.mixed_layer_depth`) is compared with the de Boyer Montégut (2023) and Sallée et al. (2021) monthly
@@ -214,7 +260,7 @@ for k, atl in atlases.items():
 """)
 
 b.md(r"""
-## 4. Sea ice
+## 5. Sea ice
 
 **Extent and area vs the NSIDC Sea Ice Index** (interannual and seasonal, 10⁶ km²; extent = area of the cells with
 at least 15 % ice). **Concentration maps vs NSIDC-0051** (25 km polar stereographic grids, monthly climatology of the
@@ -260,6 +306,50 @@ if HAVE_NSIDC0051:
             zonal_months={"March": 3, "September": 9}, obs_label="NSIDC-0051", model_label=MODEL_LABEL)
 else:
     print("skipped: NSIDC-0051 maps not downloaded (USE_EARTHDATA = True in the tutorial, section 1b)")
+""")
+b.md(r"""
+## 6. Atlantic meridional overturning circulation vs RAPID (26.5°N)
+
+The stream function is computed offline from the monthly meridional velocity (`pp.moc_offline`, Atlantic basin from
+`pp.atlantic_mask`) and read from the online NEMO `diaptr` output (`zomsfatl`) when it exists. The AMOC strength is the
+maximum over depth on the row nearest 26.5°N (`pp.amoc_strength`), compared with the RAPID-MOCHA monthly
+`amoc_depth_1m` (`pp.open_rapid`): interannual series over the common months and seasonal cycle.
+""")
+b.code(r"""
+psis = {}
+if glob.glob(model_files["gridV"]):
+    V = pp.open_nemo(model_files["gridV"], grid=grid)
+    if YEARS:
+        V = V.sel(time=slice(str(YEARS[0]), str(YEARS[1])))
+    psis["offline"] = pp.moc_offline(V, grid, basin=pp.atlantic_mask(grid)).load()
+if glob.glob(model_files["diaptr"]):
+    psis["online (zomsfatl)"] = pp.open_moc(model_files["diaptr"], grid=grid).load()
+try:
+    rapid = pp.open_rapid(obs_files["rapid"])["moc"]
+except FileNotFoundError as err:
+    rapid = None
+    print(err)
+if psis:
+    fig = plt.figure(figsize=(18, 4.8))
+    ax1 = fig.add_axes([0.04, 0.12, 0.18, 0.78])
+    ax2 = fig.add_axes([0.30, 0.12, 0.68, 0.78])
+    pp.plot_moc_profile(psis, lat=26.5, ax=ax1)
+    pp.plot_moc(next(iter(psis.values())), ax=ax2, title=f"AMOC stream function, {next(iter(psis))}, time mean")
+    plt.show()
+    for k, psi in psis.items():
+        amoc = pp.amoc_strength(psi, lat=26.5)["max"].assign_attrs(units="Sv")
+        if rapid is not None:
+            fig, axes, st = pp.plot_series_comparison(amoc, rapid, name=f"AMOC at 26.5°N ({k})", units="Sv",
+                                                      obs_label="RAPID", model_label=MODEL_LABEL)
+            plt.show()
+            results[f"AMOC 26.5°N ({k})"] = {"stats": {"variable": f"AMOC 26.5°N ({k})", "units": "Sv",
+                                                       "observations": "RAPID (common months)", **st}}
+        else:
+            pp.plot_series_comparison(amoc, amoc.groupby("time.month").mean(), name=f"AMOC at 26.5°N ({k})",
+                                      units="Sv", obs_label="(no RAPID: model climatology)")
+            plt.show()
+else:
+    print("skipped: no grid_V or diaptr file for this run")
 """)
 b.md("## Summary")
 b.code(SUMMARY)
@@ -328,7 +418,7 @@ for var, w, name, cmap, extra in (
     b.md(f"## {name} ({var}) vs WOA23")
     b.code(rf"""
 if "{var}" in ptrc_mean and (obs := woa("{w}")) is not None:
-    results["{name}"] = pp.assess_field(ptrc_mean["{var}"], obs, grid, "{name}", units="mmol/m3", depths=MAP_DEPTHS,
+    results["{name}"] = pp.assess_field(ptrc_mean["{var}"], obs, grid, "{name}", units="mmol/m3", depths=MAP_DEPTHS, transects=SECTIONS,
                                         cmap="{cmap}", obs_label="WOA23", model_label=MODEL_LABEL)
     surface_series("{name}", "{var}", "{w}")
 else:
@@ -343,7 +433,7 @@ AOU = O2 solubility − O2 (positive where respiration has consumed oxygen since
         b.code(r"""
 if "O2" in ptrc_mean and (obs := woa("A")) is not None:
     aou_mod = pp.aou(ptrc_mean["O2"], T_mean[TEMP], T_mean[SAL])
-    results["AOU"] = pp.assess_field(aou_mod, obs, grid, "AOU", units="mmol/m3", depths=MAP_DEPTHS, cmap="magma_r",
+    results["AOU"] = pp.assess_field(aou_mod, obs, grid, "AOU", units="mmol/m3", depths=MAP_DEPTHS, transects=SECTIONS, cmap="magma_r",
                                      obs_label="WOA23", model_label=MODEL_LABEL)
 """)
 b.md(r"""
@@ -385,7 +475,7 @@ if "Fer" in ds and have(obs_files["dfe"]):
     fe_clim = pp.cached_model(ds[["Fer"]], "climatology", years=YEARS, cache=CACHE)["Fer"]
     fe_mod = pp.convert_units(fe_clim, "nmol/L")
     results["Dissolved iron"] = pp.assess_field(fe_mod, dfe.assign_attrs(units="nmol/L"), grid, "Dissolved iron",
-                                                units="nmol/L", depths=MAP_DEPTHS, cmap="viridis", vmin=0, vmax=1.2,
+                                                units="nmol/L", depths=MAP_DEPTHS, transects=SECTIONS, cmap="viridis", vmin=0, vmax=1.2,
                                                 obs_label="Huang et al. (2022)", model_label=MODEL_LABEL)
     fe_t = pp.convert_units(ds["Fer"].isel(depth=0), "nmol/L")
     if YEARS:
@@ -430,7 +520,7 @@ for var, gv, name, units in (("DIC", "TCO2", "Dissolved inorganic carbon", "mmol
     b.code(rf"""
 if carb_mean is not None and "{var}" in carb_mean and gl is not None and "{gv}" in gl:
     results["{name}"] = pp.assess_field(carb_mean["{var}"].assign_attrs(units="{units}"), gl["{gv}"], grid, "{name}",
-                                        units="{units}", depths=MAP_DEPTHS, cmap="viridis", obs_label="GLODAPv2.2016b",
+                                        units="{units}", depths=MAP_DEPTHS, transects=SECTIONS, cmap="viridis", obs_label="GLODAPv2.2016b",
                                         model_label=MODEL_LABEL)
     print("GLODAP mapped is a climatology (nominal year 2002): no time series")
 else:
@@ -569,65 +659,27 @@ b.md(r"""
 ## 3. Plankton carbon biomass vs MAREDAT
 
 MAREDAT (Buitenhuis et al. 2013) gridded measurements are mostly empty: each non-empty cell is matched with the model
-monthly climatology (same calendar month, nearest wet cell, model interpolated to the sample depth). For each group with
-a PISCES counterpart: the match-up scatter, a Taylor diagram of the log10 biomass, the median by depth layer (the
-"profile"), the latitudinal distribution (medians in 10° bands) and the seasonal cycle (medians per month, northern
-and southern hemispheres).
+monthly climatology (same calendar month, nearest wet cell, model interpolated to the sample depth), so model and
+observations are averaged over the same places, months and depths. The pairs are grouped by depth layer (0–5, 5–25,
+25–100 m and 100 m–bottom): medians with the 25th–75th percentiles (log axis) and the number of pairs per layer, for
+each group with a PISCES counterpart (diatoms `PHY2`, microzooplankton `ZOO`, mesozooplankton `ZOO2`; coccolithophores
+and *Phaeocystis* against `PHY`, an upper bound).
 """)
 b.code(r"""
 groups = pp.available_maredat(obs_files["maredat"]) if have(obs_files["maredat"]) else []
 groups = [g for g in groups if pp.maredat.MAREDAT_GROUPS[g]["pisces"] in ds]
 print("MAREDAT groups with a model counterpart:", groups)
-pairs = {}
-for g in groups:
-    tracer = pp.maredat.MAREDAT_GROUPS[g]["pisces"]
-    obs_g = pp.maredat_to_model_units(pp.open_maredat(g, obs_files["maredat"], depth_max=200))
-    model_clim = pp.climatology(pp.convert_units(ds[tracer], "mmol/m3"))
-    mu = pp.matchup(model_clim, grid, "lon", "lat", "depth", "time", obs="obs", data=pp.maredat_points(obs_g),
-                    label=f"MAREDAT {g} vs {tracer}", verbose=False)
-    mu = mu[np.isfinite(mu["model"]) & np.isfinite(mu["obs"]) & (mu["model"] > 0) & (mu["obs"] > 0)]
-    pairs[g] = mu
-    results[f"{g} (MAREDAT)"] = {"stats": {"variable": f"{g} (MAREDAT)", "units": "log10 mmol C m-3",
-                                            "observations": "MAREDAT", **{k: v for k, v in zip(
-        ("mean_model", "mean_obs"), (np.log10(mu["model"]).mean(), np.log10(mu["obs"]).mean()))},
-        "bias": float((np.log10(mu["model"]) - np.log10(mu["obs"])).mean()),
-        "rmse": float(np.sqrt(((np.log10(mu["model"]) - np.log10(mu["obs"])) ** 2).mean())),
-        "corr": float(np.corrcoef(np.log10(mu["model"]), np.log10(mu["obs"]))[0, 1]) if len(mu) > 2 else np.nan,
-        "std_ratio": float(np.log10(mu["model"]).std() / np.log10(mu["obs"]).std()) if len(mu) > 2 else np.nan,
-        "n": len(mu)}}
-""")
-b.code(r"""
-for g, mu in pairs.items():
-    tracer = pp.maredat.MAREDAT_GROUPS[g]["pisces"]
-    fig, axes = plt.subplots(1, 2, figsize=(14, 5.5))
-    pp.plot_matchup(mu, log=True, ax=axes[0], color_by="depth", units="mmol C m-3", title=f"{g} vs {tracer} (0–200 m)",
-                    label_obs=f"MAREDAT {g}", label_model=f"model {tracer}")
-    pp.plot_maredat_layers(pp.maredat_layer_stats(ds, grid, g, obs_files["maredat"], verbose=False), ax=axes[1], log=True)
+if groups:
+    fig, axes = plt.subplots(1, len(groups), figsize=(6.8 * len(groups), 4.8), squeeze=False)
+    layer_tables = {}
+    for ax, g in zip(axes[0], groups):
+        layer_tables[g] = pp.maredat_layer_stats(ds, grid, g, obs_files["maredat"])
+        pp.plot_maredat_layers(layer_tables[g], ax=ax, log=True)
     fig.tight_layout(); plt.show()
-    # Taylor diagram of the match-ups (log10), all and per depth layer
-    lm, lo = (xr.DataArray(np.log10(mu[k].to_numpy(float)), dims="point") for k in ("model", "obs"))
-    lay = {"all": np.ones(len(mu), bool), "0-25 m": mu["depth"].to_numpy() < 25,
-           "25-200 m": mu["depth"].to_numpy() >= 25}
-    pp.taylor_diagram({k: lm.where(xr.DataArray(v, dims="point")) for k, v in lay.items()}, lo, weights=None,
-                      title=f"{g}: Taylor diagram of the match-ups (log10)", ref_label="MAREDAT")
-    plt.show()
-    # latitudinal distribution and seasonal cycle (medians)
-    fig, axes = plt.subplots(1, 2, figsize=(15, 4.2))
-    band = (mu["lat"] // 10) * 10 + 5
-    med = mu.groupby(band)[["model", "obs"]].median()
-    axes[0].plot(med.index, med["model"], "-o", color="tab:red", label=MODEL_LABEL)
-    axes[0].plot(med.index, med["obs"], "--o", color="k", label="MAREDAT")
-    axes[0].set_yscale("log"); axes[0].set_xlabel("latitude (10° bands)"); axes[0].set_ylabel("mmol C m-3")
-    axes[0].set_title(f"{g}: latitudinal distribution (medians of the match-ups)"); axes[0].legend(); axes[0].grid(alpha=0.3)
-    month = pd.DatetimeIndex(mu["time"]).month
-    for hemi, sel, ls in (("north", mu["lat"] >= 0, "-"), ("south", mu["lat"] < 0, ":")):
-        mm = mu[sel.to_numpy()].groupby(month[sel.to_numpy()])[["model", "obs"]].median().reindex(range(1, 13))
-        axes[1].plot(mm.index, mm["model"], ls, marker="o", color="tab:red", label=f"{MODEL_LABEL} ({hemi})")
-        axes[1].plot(mm.index, mm["obs"], ls, marker="s", color="k", label=f"MAREDAT ({hemi})")
-    axes[1].set_yscale("log"); axes[1].set_xticks(range(1, 13)); axes[1].set_xticklabels(list("JFMAMJJASOND"))
-    axes[1].set_title(f"{g}: seasonal cycle (medians per calendar month)"); axes[1].legend(fontsize=8, ncol=2)
-    axes[1].grid(alpha=0.3)
-    fig.tight_layout(); plt.show()
+    display(pd.concat({g: t[["n", "obs_median", "model_median", "obs_mean", "model_mean"]]
+                       for g, t in layer_tables.items()}).round(3))
+else:
+    print("no MAREDAT file with a model counterpart (download_observations, section 1b of the tutorial)")
 """)
 b.md("## Summary")
 b.code(SUMMARY)

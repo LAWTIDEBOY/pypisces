@@ -2434,9 +2434,29 @@ def test_on_obs_grid_area_series_and_series_plot(grid, ds, files):
 def test_assess_field_and_summary(grid, ds, files):
     woa = pp.to_model_units(pp.open_woa(files["woa_n"], "n"), density=1025.0)
     res = pp.assess_field(ds.NO3.mean("time"), woa, grid, "Nitrate", depths=(0,), show=False)
-    assert {"on_obs", "taylor", "profiles", "zonal", "stats"} <= set(res)
+    assert {"on_obs", "taylor", "profiles", "transects", "transect_taylor", "stats"} <= set(res)
+    assert "zonal" not in res                                        # 3-D field: sections instead
+    assert len(res["transects"]) == len(pp.assessment.TRANSECTS) + 2   # + Atlantic and Pacific zonal means
     assert set(res["profiles"].region.values) >= {"Atlantic", "Pacific"} or res["profiles"].sizes["region"] == 5
     tab = pp.summary_table({"NO3": res})
     assert list(tab.index) == ["Nitrate"] and abs(tab.loc["Nitrate", "bias"]) < 5
+    import matplotlib.pyplot as plt
+    plt.close("all")
+
+
+def test_section_on_obs_and_transect_comparison():
+    lat, lon, z = np.arange(-89.5, 90, 1.0), np.arange(-179.5, 180, 1.0), np.array([0.0, 100.0, 500.0, 2000.0])
+    f = np.cos(np.deg2rad(lat))[None, :, None] * np.exp(-z / 1000)[:, None, None] * np.ones(lon.size)
+    o = xr.DataArray(10 * f, dims=("depth", "lat", "lon"), coords={"depth": z, "lat": lat, "lon": lon},
+                     attrs={"units": "u"})
+    m = o * 1.1
+    sec = pp.section_on_obs(o, [(-25, -60), (-25, 60)])
+    assert sec.dims == ("depth", "point") and np.isclose(float(sec.lat[0]), -60) and float(sec.distance[-1]) > 13000
+    fig, axes, st, (ms, os_) = pp.transect_comparison(m, o, [(-25, -60), (-25, 60)], upper=300)
+    assert len(axes) == 3 and len(axes[0]) == 2 and np.isclose(st["corr"], 1.0) and np.isclose(st["std_ratio"], 1.1)
+    zm = pp.section_on_obs(o, xr.DataArray(np.ones((lat.size, lon.size), bool), dims=("lat", "lon")))
+    assert zm.dims == ("depth", "lat")
+    fig, dia, df = pp.plot_transect_taylor({"a": (ms, os_), "zm": (zm * 1.1, zm)})
+    assert list(df.index) == ["a", "zm"] and np.allclose(df["corr"].astype(float), 1.0)
     import matplotlib.pyplot as plt
     plt.close("all")

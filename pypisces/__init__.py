@@ -56,7 +56,8 @@ from .regions import (
 from . import assessment
 from .assessment import (map_comparison, on_obs_grid, assess_field, plot_basin_profiles, basin_profiles,
                          plot_zonal_comparison, zonal_comparison, plot_series_comparison, plot_taylor, summary_table,
-                         area_mean_series, area_series)
+                         area_mean_series, area_series, transect_comparison, plot_transect_taylor,
+                         section_on_obs)
 from .teos10 import to_teos10, sigma, pressure, freezing_temperature, plot_ts, find_model_ts, oxygen_solubility, aou, potential_temperature
 from .taylor import taylor_stats, taylor_diagram, TaylorDiagram
 from .currents import (
@@ -98,4 +99,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.34.0"
+__version__ = "0.34.1"

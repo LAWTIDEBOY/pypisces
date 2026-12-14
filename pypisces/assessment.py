@@ -26,7 +26,8 @@ import xarray as xr
 
 __all__ = ["on_obs_grid", "time_mean", "map_comparison", "basin_masks", "basin_profiles", "plot_basin_profiles",
            "zonal_comparison", "plot_zonal_comparison", "plot_series_comparison", "plot_taylor", "assess_field",
-           "summary_table", "area_mean_series", "area_series"]
+           "summary_table", "area_mean_series", "area_series",
+           "TRANSECTS", "section_on_obs", "transect_comparison", "plot_transect_taylor"]
 
 _RG = {}
 _BASINS = {}
@@ -232,7 +233,7 @@ def basin_masks(target):
     return _BASINS[key]
 
 
-def basin_profiles(model, obs, regions=None):
+def basin_profiles(model, obs, regions=None, basins=None):
     """Mean profiles per ocean basin: Dataset ``model``, ``obs``
     (region, depth), area-weighted over the points where both have data.
     ``model`` and ``obs`` on the same regular grid (see :func:`on_obs_grid`);
@@ -241,19 +242,20 @@ def basin_profiles(model, obs, regions=None):
     m, o = xr.align(m, o, join="inner")
     ok = m.notnull() & o.notnull()
     regions = basin_masks(o) if regions is None else regions
-    pm = regions.stat(m.where(ok), None, "mean")
-    po = regions.stat(o.where(ok), None, "mean")
+    pm = regions.stat(m.where(ok), None, "mean", regions=basins)
+    po = regions.stat(o.where(ok), None, "mean", regions=basins)
     return xr.Dataset({"model": pm, "obs": po})
 
 
 def plot_basin_profiles(model, obs, regions=None, depth_max=None, name=None, units=None, log_depth=False,
-                        xlog=False, model_label="Model", obs_label="Observations", figsize=None, title=None):
+                        xlog=False, model_label="Model", obs_label="Observations", figsize=None, title=None,
+                        basins=None):
     """One panel per ocean basin: mean profile of the model and the
     observations (same points). Returns ``(fig, axes, profiles)``."""
     import matplotlib.pyplot as plt
-    pr = basin_profiles(model, obs, regions).compute()
+    pr = basin_profiles(model, obs, regions, basins).compute()
     regs = list(pr.region.values)
-    fig, axes = plt.subplots(1, len(regs), figsize=figsize or (3.4 * len(regs), 4.6), sharey=True)
+    fig, axes = plt.subplots(1, len(regs), figsize=figsize or (max(3.4 * len(regs), 4.5), 4.6), sharey=True)
     axes = np.atleast_1d(axes)
     units = units if units is not None else model.attrs.get("units", "")
     for ax, r in zip(axes, regs):
@@ -505,7 +507,9 @@ def plot_taylor(model, obs, regions=None, weights="area", name=None, title=None,
     """Taylor diagram of ``model`` (on the observation grid) against ``obs``:
     one point for the global ocean and, with ``basins``, one per RECCAP2
     basin (statistics over all levels and months present, area- or
-    volume-weighted). Returns ``(fig, diagram, stats)``."""
+    volume-weighted). ``basins``: True (the five RECCAP2 basins), a list of
+    basin names (e.g. ``["Arctic"]``) or False (global only). Returns
+    ``(fig, diagram, stats)``."""
     from .taylor import taylor_diagram
     m, o = xr.align(model, obs, join="inner")
     if isinstance(weights, str) and ("area" in o.coords or np.ndim(o["lat"]) == 2):
@@ -514,11 +518,11 @@ def plot_taylor(model, obs, regions=None, weights="area", name=None, title=None,
             from .diagnostics import volume_weights
             w = volume_weights(o, None)
         weights = xr.broadcast(w, o)[0]
-        basins = basins and "lat" in o.dims
+        basins = basins if "lat" in o.dims else False
     models = {"Global": m}
     if basins:
         regions = basin_masks(o) if regions is None else regions
-        for r in regions.regions:
+        for r in (regions.regions if basins is True else basins):
             models[str(r).split("/")[-1]] = regions.where(m, r)
     out = taylor_diagram(models, o, weights=weights,
                          title=title or f"{name or model.attrs.get('long_name') or model.name}: Taylor diagram",
@@ -526,25 +530,227 @@ def plot_taylor(model, obs, regions=None, weights="area", name=None, title=None,
     return out
 
 
+# ---------------------------------------------------------------- sections (3-D fields)
+#: Default sections of :func:`transect_comparison` for 3-D fields: meridional
+#: lines through the three ocean basins (close to the GO-SHIP A16, P16 and
+#: I07 lines), as way-points (lon, lat).
+TRANSECTS = {"Atlantic 25°W": [(-25.0, -60.0), (-25.0, 65.0)],
+             "Pacific 150°W": [(-150.0, -67.0), (-150.0, 58.0)],
+             "Indian 60°E": [(60.0, -65.0), (60.0, 24.0)]}
+
+
+def section_on_obs(da, path, step=None):
+    """Values of a regular-grid field (``lat``, ``lon``, optional ``depth``)
+    along a path, nearest grid point every ``step`` degrees (default the grid
+    spacing) between the way-points ``[(lon, lat), ...]`` (straight lines in
+    lon/lat), or the zonal mean over a basin when ``path`` is a boolean mask
+    on the grid (e.g. ``basin_masks(obs).mask("Atlantic")``). Returns a
+    DataArray (``[depth,] point``) with the coordinates ``lon``, ``lat`` and
+    ``distance`` (km) along ``point``; a zonal mean has dims (``[depth,] lat``)."""
+    da = time_mean(da)
+    if isinstance(path, xr.DataArray):
+        return da.where(path.values if path.dims == ("lat", "lon") else path).mean("lon")
+    pts = [tuple(map(float, p)) for p in path]
+    if step is None:
+        step = float(abs(np.median(np.diff(da["lat"].values))))
+    lons, lats = [], []
+    for (x0, y0), (x1, y1) in zip(pts[:-1], pts[1:]):
+        n = max(int(np.ceil(max(abs(x1 - x0), abs(y1 - y0)) / step)), 1)
+        f = np.linspace(0, 1, n, endpoint=False)
+        lons.append(x0 + f * (x1 - x0))
+        lats.append(y0 + f * (y1 - y0))
+    lons.append([pts[-1][0]])
+    lats.append([pts[-1][1]])
+    lon, lat = np.concatenate(lons), np.concatenate(lats)
+    lon_w = (lon + 180) % 360 - 180 if float(da["lon"].min()) < 0 else lon % 360
+    out = da.sel(lon=xr.DataArray(lon_w, dims="point"), lat=xr.DataArray(lat, dims="point"), method="nearest")
+    rad = np.deg2rad
+    dist = np.concatenate([[0.0], np.cumsum(6371.0 * np.arccos(np.clip(
+        np.sin(rad(lat[:-1])) * np.sin(rad(lat[1:])) + np.cos(rad(lat[:-1])) * np.cos(rad(lat[1:]))
+        * np.cos(rad(lon[1:] - lon[:-1])), -1, 1)))])
+    return out.drop_vars(["lon", "lat"]).assign_coords(lon=("point", lon), lat=("point", lat),
+                                                       distance=("point", dist)).assign_attrs(da.attrs)
+
+
+def _section_x(sec):
+    if "point" not in sec.dims:
+        return "lat", sec["lat"].values, "latitude"
+    lon = sec["lon"].values
+    if np.ptp(lon) < 1e-6:
+        return "lat", sec["lat"].values, "latitude"
+    if np.ptp(sec["lat"].values) < 1e-6:
+        return "lon", lon, "longitude"
+    return "distance", sec["distance"].values, "distance along the section [km]"
+
+
+def _taylor_section_stats(m, o):
+    """Thickness-weighted statistics of two sections (depth x point)."""
+    m, o = xr.align(m, o, join="inner")
+    ok = np.isfinite(m) & np.isfinite(o)
+    if "depth" in o.dims and o.sizes["depth"] > 1:
+        z = o["depth"].values
+        edges = np.concatenate([[z[0]], 0.5 * (z[1:] + z[:-1]), [z[-1] + 0.5 * (z[-1] - z[-2])]])
+        w = xr.DataArray(np.diff(edges), dims="depth", coords={"depth": o["depth"]}) * xr.ones_like(o)
+    else:
+        w = xr.ones_like(o)
+    if "lat" in o.dims:                                         # zonal mean: cos(lat) too
+        w = w * np.cos(np.deg2rad(o["lat"]))
+    w = w.where(ok, 0.0)
+    sw = float(w.sum())
+    if sw == 0:
+        return dict(n=0, bias=np.nan, rmse=np.nan, corr=np.nan, std_ratio=np.nan, mean_model=np.nan,
+                    mean_obs=np.nan)
+    mm, om = float((m.fillna(0) * w).sum()) / sw, float((o.fillna(0) * w).sum()) / sw
+    dm, do = (m - mm).where(ok, 0), (o - om).where(ok, 0)
+    sm, so = np.sqrt(float((w * dm ** 2).sum()) / sw), np.sqrt(float((w * do ** 2).sum()) / sw)
+    cov = float((w * dm * do).sum()) / sw
+    return dict(n=int(ok.sum()), mean_model=mm, mean_obs=om, bias=mm - om,
+                rmse=float(np.sqrt(float((w * (m - o).where(ok, 0) ** 2).sum()) / sw)),
+                corr=float(cov / (sm * so)) if sm > 0 and so > 0 else np.nan,
+                std_ratio=float(sm / so) if so > 0 else np.nan, crmse_n=float(np.sqrt(max(
+                    sm ** 2 + so ** 2 - 2 * cov, 0.0)) / so) if so > 0 else np.nan)
+
+
+def transect_comparison(model, obs, path=None, name=None, units=None, grid=None, cmap="viridis",
+                        diff_cmap="RdBu_r", vmin=None, vmax=None, dmax=None, depth_max=None, log=False,
+                        model_label="Model", obs_label="Observations", title=None, figsize=None,
+                        section_name=None, upper=1000.0):
+    """Three depth sections in one figure: model, observations, model -
+    observations, along ``path`` (way-points ``[(lon, lat), ...]``, or a
+    boolean basin mask on the observation grid for a basin zonal mean; see
+    :func:`section_on_obs`). ``model`` on the observation grid (or native ORCA
+    with ``grid``; time-like dims are averaged). Common points only, shared
+    colour scale, symmetric difference scale; thickness-weighted bias, RMSE,
+    r and std ratio in the title. ``upper`` (m): each panel is split in two,
+    0-``upper`` (stretched) above ``upper``-bottom (``None``: one linear
+    depth axis). Returns ``(fig, axes, stats, sections)``
+    with ``sections = (model_section, obs_section)``."""
+    import matplotlib.pyplot as plt
+    from .plotting import _robust_limits
+    path = TRANSECTS["Atlantic 25°W"] if path is None else path
+    m = model
+    if _is_native(m) and not _same_grid(m, obs):
+        if grid is None:
+            raise ValueError("transect_comparison: a native ORCA model field needs grid=")
+        m = on_obs_grid(time_mean(m), grid, obs)
+    ms, os_ = section_on_obs(m, path).compute(), section_on_obs(obs, path).compute()
+    ms, os_ = xr.align(ms, os_, join="inner")
+    ok = np.isfinite(ms) & np.isfinite(os_)
+    ms, os_ = ms.where(ok), os_.where(ok)
+    if log:
+        ms, os_ = np.log10(ms.where(ms > 0)), np.log10(os_.where(os_ > 0))
+    d = ms - os_
+    st = _taylor_section_stats(ms, os_)
+    if vmin is None or vmax is None:
+        lo, hi = _robust_limits(np.concatenate([np.ravel(ms.values), np.ravel(os_.values)]), vmin, vmax, True)
+        vmin, vmax = (lo if vmin is None else vmin), (hi if vmax is None else vmax)
+    if dmax is None:
+        a = np.abs(d.values[np.isfinite(d.values)])
+        dmax = float(np.percentile(a, 98)) if a.size else 1.0
+        dmax = dmax if dmax > 0 else 1.0
+    xname, x, xlabel = _section_x(os_)
+    units = units if units is not None else model.attrs.get("units", obs.attrs.get("units", ""))
+    lab = f"log10({units})" if log else units
+    z = os_["depth"].values
+    zmax = depth_max if depth_max is not None else float(z.max())
+    split = upper is not None and zmax > upper * 1.2
+    fig = plt.figure(figsize=figsize or (21, 5.6 if split else 4.4))
+    gs = fig.add_gridspec(2 if split else 1, 3, height_ratios=[1, 1] if split else [1], hspace=0.04, wspace=0.12)
+    axes = []
+    for k, (fld, t, cm, lim) in enumerate((
+            (ms, model_label, cmap, (vmin, vmax)), (os_, obs_label, cmap, (vmin, vmax)),
+            (d, f"{model_label} - {obs_label}" if not log else f"log10({model_label} / {obs_label})", diff_cmap,
+             (-dmax, dmax)))):
+        dimx = "point" if "point" in fld.dims else "lat"
+        vals = fld.transpose("depth", dimx).values
+        rows = [(0, upper), (upper, zmax)] if split else [(0, zmax)]
+        col = []
+        for r, (z0, z1) in enumerate(rows):
+            ax = fig.add_subplot(gs[r, k], sharey=axes[0][r] if axes else None)
+            pm = ax.pcolormesh(x, z, vals, cmap=cm, vmin=lim[0], vmax=lim[1], shading="nearest")
+            ax.set_facecolor("0.6")                               # below the sea floor / no data
+            ax.set_ylim(z1, z0)
+            if r < len(rows) - 1:
+                ax.tick_params(labelbottom=False)
+            else:
+                ax.set_xlabel(xlabel)
+            if k > 0:
+                ax.tick_params(labelleft=False)
+            else:
+                ax.set_ylabel("depth [m]")
+            col.append(ax)
+        col[0].set_title(t)
+        good = np.isfinite(vals).any(axis=0)
+        if good.any():
+            for ax in col:
+                pad = 0.02 * (np.nanmax(x[good]) - np.nanmin(x[good]) + 1e-9)
+                ax.set_xlim(np.nanmin(x[good]) - pad, np.nanmax(x[good]) + pad)
+        fig.colorbar(pm, ax=col, label=lab, extend="both", pad=0.02, fraction=0.05)
+        axes.append(col)
+    sname = section_name or ("basin zonal mean" if isinstance(path, xr.DataArray) else
+                             " → ".join(f"({p[0]:g}, {p[1]:g})" for p in (path[0], path[-1])))
+    lg = "log10 " if log else ""
+    fig.suptitle(title or f"{name or model.attrs.get('long_name') or model.name}, {sname} [{units}]: "
+                          f"{lg}bias {_fmt(st['bias'])}, {lg}RMSE {_fmt(st['rmse'])}, r = {_fmt(st['corr'])}, "
+                          f"std ratio {_fmt(st['std_ratio'])}")
+    return fig, axes, st, (ms, os_)
+
+
+def plot_transect_taylor(sections, name=None, title=None, obs_label="Observations", **kw):
+    """Taylor diagram of the sections of :func:`transect_comparison`: one
+    point per section (``{section name: (model_section, obs_section)}``),
+    each normalised by the observed std of its own section, thickness-weighted.
+    Returns ``(fig, diagram, stats)`` (DataFrame, one row per section)."""
+    from .taylor import TaylorDiagram
+    import matplotlib.pyplot as plt
+    rows = {k: _taylor_section_stats(m, o) for k, (m, o) in sections.items()}
+    df = pd.DataFrame(rows).T
+    neg = bool((df["corr"] < 0).any())
+    dia = TaylorDiagram(std_ref=1.0, negative=neg, ref_label=obs_label,
+                        title=title or f"{name or ''}: Taylor diagram of the sections (thickness-weighted)")
+    fig = dia.fig
+    markers = "osD^vP*Xh"
+    colors = plt.get_cmap("tab10").colors
+    for i, (k, r) in enumerate(df.iterrows()):
+        if np.isfinite(r["std_ratio"]) and np.isfinite(r["corr"]):
+            dia.add_sample(r["std_ratio"], r["corr"], label=k, marker=markers[i % len(markers)],
+                           color=colors[i % 10])
+    dia.legend()
+    return fig, dia, df
+
+
 # ---------------------------------------------------------------- one variable
 def assess_field(model, obs, grid, name, units=None, depths=(0,), months=None, regions=None, cmap="viridis",
                  diff_cmap="RdBu_r", vmin=None, vmax=None, dmax=None, depth_max=None, log=False, taylor=True,
-                 profiles=True, zonal=True, zonal_depth=None, zonal_months=None, polar=None, lat_limit=None,
-                 extent=None, model_label="Model", obs_label="Observations", show=True):
-    """All the climatological figures of one variable: :func:`map_comparison`
-    at each of ``depths`` (and each calendar month of ``months``),
-    :func:`plot_taylor`, :func:`plot_basin_profiles` (3-D fields) and
-    :func:`plot_zonal_comparison` (at ``zonal_depth``, default the first
-    depth). ``model``: native ORCA field; ``obs``: regular field, in the same
-    units. Returns a dict with the model on the observation grid (``on_obs``)
-    and the global statistics (``stats``, for :func:`summary_table`)."""
+                 profiles=True, zonal=None, zonal_depth=None, zonal_months=None, polar=None, lat_limit=None,
+                 extent=None, transects=None, basin_sections=("Atlantic", "Pacific"), basins=None, model_label="Model",
+                 obs_label="Observations", show=True):
+    """All the climatological figures of one variable.
+
+    * :func:`map_comparison` at each of ``depths`` (3-D fields) and each
+      calendar month of ``months``;
+    * :func:`plot_taylor` (global and RECCAP2 basins; ``basins``: a list of
+      basin names, e.g. ``["Arctic"]``, also for the profiles);
+    * 3-D fields: :func:`plot_basin_profiles`, then :func:`transect_comparison`
+      along each section of ``transects`` (default :data:`TRANSECTS`:
+      Atlantic 25°W, Pacific 150°W, Indian 60°E) and the zonal mean of each
+      basin of ``basin_sections``, and :func:`plot_transect_taylor` of all
+      these sections;
+    * 2-D (surface) fields: :func:`plot_zonal_comparison` (latitudinal
+      distribution; ``zonal_months`` for one curve per period). ``zonal=True``
+      draws it for 3-D fields too (at ``zonal_depth``).
+
+    ``model``: native ORCA field; ``obs``: observation field in the same
+    units. Returns a dict with the model on the observation grid
+    (``on_obs``) and the global statistics (``stats``, for
+    :func:`summary_table`)."""
     import matplotlib.pyplot as plt
     from IPython.display import display
     on = on_obs_grid(model, grid, obs).compute()
     obs = obs.compute()
     units = units if units is not None else model.attrs.get("units", "")
     three_d = "depth" in on.dims and "depth" in obs.dims and obs.sizes.get("depth", 1) > 1
-    basins = taylor and "lat" in obs.dims                     # RECCAP2 basins: regular lon/lat grids only
+    tbasins = (True if basins is None else list(basins)) if "lat" in obs.dims else False   # RECCAP2: regular grids
     res = {"on_obs": on, "figures": []}
     for dz in (depths if three_d else [None]):
         for mo in (months or [None]):
@@ -560,18 +766,43 @@ def assess_field(model, obs, grid, name, units=None, depths=(0,), months=None, r
         if log:
             ot, oo = np.log10(ot.where(ot > 0)), np.log10(oo.where(oo > 0))
         fig, dia, tst = plot_taylor(ot, oo, regions=regions, weights="volume" if three_d else "area",
-                                    name=name + (" (log10)" if log else ""), basins=basins)
+                                    name=name + (" (log10)" if log else ""), basins=tbasins)
         res["taylor"] = tst
         res["figures"].append(fig)
         if show:
             plt.show()
     if profiles and three_d and "lat" in obs.dims:
         f, _, pr = plot_basin_profiles(on, obs, regions=regions, depth_max=depth_max, name=name, units=units,
-                                       model_label=model_label, obs_label=obs_label)
+                                       model_label=model_label, obs_label=obs_label, basins=basins)
         res["profiles"] = pr
         res["figures"].append(f)
         if show:
             plt.show()
+    if three_d and "lat" in obs.dims and (transects is None or transects):
+        secs = {}
+        paths = dict(TRANSECTS if transects is None else transects)
+        if basin_sections:
+            bm = basin_masks(obs) if regions is None else regions
+            for b in basin_sections:
+                paths[f"{b} zonal mean"] = bm.mask(b)
+        for k, path in paths.items():
+            f, _, sst, sec = transect_comparison(on, obs, path, name=name, units=units, cmap=cmap,
+                                                 diff_cmap=diff_cmap, vmin=vmin, vmax=vmax, dmax=dmax,
+                                                 depth_max=depth_max, log=log, model_label=model_label,
+                                                 obs_label=obs_label, section_name=k)
+            secs[k] = sec
+            res["figures"].append(f)
+            if show:
+                plt.show()
+        if taylor and secs:
+            f, _, tst = plot_transect_taylor(secs, name=name, obs_label=obs_label)
+            res["transect_taylor"] = tst
+            res["figures"].append(f)
+            if show:
+                plt.show()
+        res["transects"] = secs
+    if zonal is None:
+        zonal = not three_d
     if zonal:
         zd = zonal_depth if zonal_depth is not None else (depths[0] if three_d else None)
         f, _, z = plot_zonal_comparison(on, obs, depth=zd, months=zonal_months, name=name, units=units,

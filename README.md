@@ -62,7 +62,7 @@ synthetic case):
 
 | notebook | variables | observations |
 |---|---|---|
-| `1_physics.ipynb` | potential temperature, salinity, mixed-layer depth, sea ice | WOA23, de Boyer Montégut (2023), Sallée et al. (2021), NSIDC Sea Ice Index, NSIDC-0051 |
+| `1_physics.ipynb` | potential temperature, salinity (global; Arctic on north-polar maps), mixed-layer depth, sea ice, AMOC at 26.5°N | WOA23, PHC3.0 (Arctic), de Boyer Montégut (2023), Sallée et al. (2021), NSIDC Sea Ice Index, NSIDC-0051, RAPID |
 | `2_nutrients_oxygen.ipynb` | O2, AOU, NO3, PO4, Si, NH4 (model only), dFe | WOA23, Huang et al. (2022) |
 | `3_carbonate.ipynb` | DIC, alkalinity, surface pCO2, air–sea CO2 fluxes | GLODAPv2.2016b mapped, Chau et al. (2022) |
 | `4_ecosystem.ipynb` | surface chlorophyll a, NPP, plankton biomass | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT |
@@ -78,10 +78,17 @@ For every variable (module `assessment.py`):
 * `pp.area_series` + `pp.plot_series_comparison`: area-mean series over the common points, interannual (monthly
   values and annual means, common months shaded) and seasonal cycle (± 1 std); a monthly climatology is drawn
   repeated over the model years;
-* `pp.plot_zonal_comparison`: latitudinal distribution (zonal means, per month with `months={"March": 3, ...}`;
-  latitude bands on 2-D grids such as NSIDC-0051);
-* `pp.assess_field(model, obs, grid, name, depths=(0, 200, 1000))` runs maps, Taylor diagram, profiles and zonal mean
-  of one variable and returns its statistics; `pp.summary_table(results)` gathers them.
+* 3-D fields: `pp.transect_comparison(model, atlas, path)`: the same three panels (model, atlas, model − atlas)
+  as depth sections along way-points `[(lon, lat), ...]` or as the zonal mean of a basin (a basin mask), upper
+  1000 m stretched (`upper=`), thickness-weighted statistics in the title; `pp.plot_transect_taylor` draws one Taylor
+  diagram of all the sections (default `pp.assessment.TRANSECTS`: Atlantic 25°W, Pacific 150°W, Indian 60°E, plus
+  the Atlantic and Pacific zonal means);
+* surface fields (chlorophyll, NPP, MLD, sea ice, pCO2, CO2 flux): `pp.plot_zonal_comparison`, the latitudinal
+  distribution (zonal means, per month with `months={"March": 3, ...}`; latitude bands on 2-D grids such as
+  NSIDC-0051);
+* MAREDAT: model vs observed biomass by depth layer (`pp.maredat_layer_stats`, `pp.plot_maredat_layers`);
+* `pp.assess_field(model, obs, grid, name, depths=(0, 200, 1000), transects=None)` runs all the figures of one
+  variable and returns its statistics; `pp.summary_table(results)` gathers them.
 
 `pp.on_obs_grid` puts a native field on the observation grid (regridding weights built once and reused, vertical
 interpolation to the observed levels, observation mask). New TEOS-10 helpers: `pp.oxygen_solubility` (Garcia and
@@ -1343,7 +1350,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `regions.py` | `RegionMask`, RECCAP2 and MEOW/PPOW loaders, per-region diagnostics |
 | `teos10.py` | TEOS-10 conversions (`to_teos10`, `sigma`, `freezing_temperature`, `potential_temperature`, `oxygen_solubility`, `aou`), `find_model_ts`, `plot_ts` |
 | `taylor.py` | `taylor_stats`, `taylor_diagram`, `TaylorDiagram` |
-| `assessment.py` | general assessment: `map_comparison`, `on_obs_grid`, `plot_taylor`, `basin_profiles`, `plot_basin_profiles`, `zonal_comparison`, `plot_zonal_comparison`, `area_series`, `plot_series_comparison`, `assess_field`, `summary_table` |
+| `assessment.py` | general assessment: `map_comparison`, `on_obs_grid`, `plot_taylor`, `basin_profiles`, `plot_basin_profiles`, `zonal_comparison`, `plot_zonal_comparison`, `area_series`, `plot_series_comparison`, `transect_comparison`, `plot_transect_taylor`, `section_on_obs`, `assess_field`, `summary_table` |
 | `currents.py` | C-grid currents: `uv_to_t`, `rotate_to_geo`, `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
 | `benchmark.py` | `benchmark`, `plot_benchmark`, `benchmark_table`, `relative_error`, `rank_models` |
 | `observations.py` | `download_observations`, catalogue (WOA23, SOCAT, GLODAP), `open_socat`, `open_glodap`, `glodap_to_grid`, `sample_model_at` |
