@@ -83,7 +83,7 @@ _WARNED_NO_LAND = []
 
 
 def add_land_and_coastlines(ax, land=None, coastlines=None, extent_deg=None, land_color=None, scale=None,
-                            coast_kwargs=None, land_mask_drawn=False, background=None):
+                            coast_kwargs=None, land_mask_drawn=False, background=None, land_zorder=1):
     """Land and coastlines of a map, following :data:`MAP_DEFAULTS` (see
     there). The axes background (cells without value that are not land:
     "no data") is ``background`` (white by default); the land is drawn in
@@ -103,12 +103,12 @@ def add_land_and_coastlines(ax, land=None, coastlines=None, extent_deg=None, lan
     ax.set_facecolor(background)              # "no data" cells
     land_scale = coast_scale = None
     if land is True:
-        land_scale = ne.add_land(ax, color, scale, extent_deg=extent_deg)
+        land_scale = ne.add_land(ax, color, scale, extent_deg=extent_deg, zorder=land_zorder)
         if land_scale is None:                # not on disk: let cartopy download it
-            ax.add_feature(cfeature.LAND, facecolor=color, zorder=1)
+            ax.add_feature(cfeature.LAND, facecolor=color, zorder=land_zorder)
             land_scale = "110m"
     elif land == "auto":
-        land_scale = ne.add_land(ax, color, scale, extent_deg=extent_deg)
+        land_scale = ne.add_land(ax, color, scale, extent_deg=extent_deg, zorder=land_zorder)
     if land is not False and land_scale is None and not land_mask_drawn:
         ax.set_facecolor(color)               # no land source: cells without values drawn as land
         if not _WARNED_NO_LAND:
@@ -233,7 +233,7 @@ def _far_cells(lon, lat, factor=10.0, dilate=True):
 def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap="viridis", vmin=None, vmax=None,
              levels=None, extend="both", robust=True, coastlines=None, land=None, gridlines=True,
              extent=None, colorbar=True, cbar_label=None, title=None, figsize=(10, 5), polar=None, lat_limit=None,
-             circular=None, land_mask=None, background=None, seam=None, **kwargs):
+             circular=None, land_mask=None, background=None, seam=None, scale=None, **kwargs):
     """Map of a 2-D field on the native ORCA grid (2-D lon/lat) or on a
     regular grid (1-D lon/lat).
 
@@ -266,6 +266,15 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     blank, which is several times faster; ``"exact"`` lets cartopy split
     those cells at the edge (slow: every such cell is reprojected as a
     polygon, ~1.5 s per ORCA1 map).
+
+    Land: by default the model land cells (``land_mask``, e.g. the grid) are
+    drawn in grey over Natural Earth, at the model resolution. ``land="natural"``
+    draws only the Natural Earth land, on top of the data, with its precise
+    coastline (model land cells under real sea, e.g. a lake or bay closed in
+    the model, then show as white "no data"); ``land_mask=False`` uses
+    Natural Earth too, under the data; ``scale`` = "110m", "50m" or "10m" its resolution
+    (default "auto" from the map extent; "10m" needs
+    ``pp.download_natural_earth(scales=("110m", "50m", "10m"))``).
     """
     seam = MAP_DEFAULTS.get("seam", "fast") if seam is None else seam
     if ccrs is None:
@@ -357,7 +366,7 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     drawn = False
     if land_mask is None:
         land_mask = MAP_DEFAULTS.get("land_mask")
-    if land_mask is not None and land_opt is not False:
+    if land_mask is not None and land_mask is not False and land_opt is not False and land_opt != "natural":
         if True:
             lm = _land_mask_values(land_mask, da)
             if lm is not None:
@@ -372,8 +381,10 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
                                   transform=transform, cmap=mcolors.ListedColormap([color]), shading="auto",
                                   rasterized=True, zorder=pm.get_zorder() + 0.1)
                     drawn = True
-    add_land_and_coastlines(ax, land, coastlines, extent_deg=_extent_deg(extent, lat_limit if polar else None),
-                            land_mask_drawn=drawn, background=background)
+    add_land_and_coastlines(ax, "auto" if land_opt == "natural" else land, coastlines,
+                            extent_deg=_extent_deg(extent, lat_limit if polar else None), scale=scale,
+                            land_mask_drawn=drawn, background=background,
+                            land_zorder=pm.get_zorder() + 0.2 if land_opt == "natural" else 1)
     if gridlines:
         gkw = dict(xlocs=np.arange(-180, 180, 30 if polar else 60)) if (polar or azimuthal) else {}
         ax.gridlines(linewidth=0.3, color="0.5", alpha=0.6, draw_labels=False, **gkw)

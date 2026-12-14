@@ -2264,3 +2264,14 @@ def test_eliminated_land_coordinates(tmp_path):
     from pypisces.plotting import _far_cells
     assert not _far_cells(g.lon.values, g.lat.values, dilate=False).any()
     assert _far_cells(mesh.glamt.values[0], mesh.gphit.values[0], dilate=False).any()
+
+
+def test_plot_map_natural_land(grid, ds):
+    import matplotlib.pyplot as plt
+    f = ds.NO3.isel(time=0, depth=0)
+    fig, ax, pm = pp.plot_map(f, land="natural", scale="110m", land_mask=grid)
+    z = [c.get_zorder() for c in ax.collections if type(c).__name__ == "FeatureArtist"]
+    n_mesh = sum(type(c).__name__ in ("QuadMesh", "GeoQuadMesh") for c in ax.collections)
+    assert n_mesh == 1                                  # no model-land layer
+    assert not z or min(z) > pm.get_zorder()            # Natural Earth land over the data (when on disk)
+    plt.close(fig)

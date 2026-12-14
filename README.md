@@ -1341,6 +1341,10 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 * **Maps on the native grid** draw each cell with `pcolormesh`; very distorted
   cells near the north fold may show small artefacts at high latitude: plot the
   regridded field (`regrid_to_regular`) for publication maps of the Arctic.
+* **Precise land on maps.** `pp.plot_map(da, land="natural", scale="50m")`, or for every map
+  `pp.plotting.MAP_DEFAULTS.update(land="natural", scale="50m")`; for regional
+  maps `scale="10m"` after `pp.download_natural_earth(scales=("110m", "50m", "10m"))`;
+  `coastlines=True` adds the coastline line.
 * **Land and "no data" on maps.** The map background is white (`background`):
   cells without a value that are not land (sea ice, polar night, regions an
   atlas does not cover...) stay white, while land is drawn in grey
@@ -1357,8 +1361,10 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
   then the GitHub copy; shapefiles that cartopy downloaded itself are used too.
   The resolution follows the map size (110m global, 50m regional, 10m below
   ~5°) among those on disk. `pp.plotting.MAP_DEFAULTS` changes the behaviour:
-  `land` = `"auto"` (default), `True` (always, cartopy downloads if needed),
-  `"mask"` (model land only) or `False`; `coastlines` = `False` (default),
+  `land` = `"auto"` (default), `"natural"` (Natural Earth land only, drawn
+  over the data with its precise coastline instead of the blocky model land
+  cells; model land under real sea then shows as white), `True` (always,
+  cartopy downloads if needed), `"mask"` (model land only) or `False`; `coastlines` = `False` (default),
   `"auto"` (Natural Earth if on disk) or `True`; `land_color` (`"0.6"`);
   `background` (`"white"`, "no data"); `land_mask` (e.g. the grid);
   `scale` = `"auto"`, `"110m"`, `"50m"`, `"10m"`.
