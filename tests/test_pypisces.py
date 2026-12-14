@@ -2317,3 +2317,17 @@ def test_plot_map_auto_land_is_natural_110m(grid, ds):
     else:
         assert len(meshes) == 2                                                  # model land as fallback
     plt.close(fig)
+
+
+def test_plot_map_land_at_depth_without_settings(grid, ds, monkeypatch):
+    """Land is drawn at depth even with no land_mask and Natural Earth missing or not at 110m."""
+    import matplotlib.pyplot as plt
+    from pypisces import naturalearth as ne
+    monkeypatch.setitem(pp.plotting.MAP_DEFAULTS, "land_mask", None)
+    f = ds.NO3.isel(time=0, depth=5)
+    for avail in ([], ["50m"]):
+        monkeypatch.setattr(ne, "natural_earth_available", lambda name="land", scales=None, a=avail: list(a))
+        fig, ax, pm = pp.plot_map(f, extent=[-80, 10, 20, 70])
+        drawn = [c for c in ax.collections if c is not pm]
+        assert drawn, f"no land drawn with Natural Earth {avail}"
+        plt.close(fig)

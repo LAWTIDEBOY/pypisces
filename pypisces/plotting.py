@@ -112,6 +112,12 @@ def add_land_and_coastlines(ax, land=None, coastlines=None, extent_deg=None, lan
             land_scale = "110m"
     elif land == "auto":
         land_scale = ne.add_land(ax, color, scale, extent_deg=extent_deg, zorder=land_zorder)
+    if land is not False and land_scale is None and not land_mask_drawn and below_surface:
+        if not _WARNED_NO_LAND:
+            _WARNED_NO_LAND.append(True)
+            import warnings
+            warnings.warn("plot_map: no land to draw (no Natural Earth on disk and no grid of the field's shape): "
+                          "run pp.download_natural_earth() once, or pass land_mask=grid.", stacklevel=3)
     if land is not False and land_scale is None and not land_mask_drawn and not below_surface:
         ax.set_facecolor(color)               # no land source: cells without values drawn as land
         if not _WARNED_NO_LAND:
@@ -374,10 +380,16 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     drawn = False
     if land_mask is None:
         land_mask = MAP_DEFAULTS.get("land_mask")
+    if land_mask is None:                       # no mask given: a grid of this session with the field's shape
+        from .grid import known_grids
+        grids = known_grids()
+        same = [g for g in grids if g.mask2d.shape == da.shape]
+        land_mask = same[0] if same else (grids[0] if grids and np.ndim(da["lon"]) == 1 else None)
     if land_opt == "auto":                      # Natural Earth only, crude (110m); the model land if it is missing
         from . import naturalearth as ne
         if scale is None and MAP_DEFAULTS.get("scale", "auto") == "auto":
-            scale = "110m"
+            have = ne.natural_earth_available("land")             # the crudest scale on disk (110m first)
+            scale = next((s_ for s_ in ("110m", "50m", "10m") if s_ in have), "110m")
         if ne.choose_scale("land", None, scale or MAP_DEFAULTS.get("scale", "auto")) is not None:
             land_mask = False
     if land_mask is not None and land_mask is not False and land_opt is not False and land_opt != "natural":

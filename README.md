@@ -1370,8 +1370,10 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
   then the GitHub copy; shapefiles that cartopy downloaded itself are used too.
   The resolution follows the map size (110m global, 50m regional, 10m below
   ~5°) among those on disk. `pp.plotting.MAP_DEFAULTS` changes the behaviour:
-  `land` = `"auto"` (default: Natural Earth land only, at 110m; the model
-  land only when Natural Earth is not on disk), `"natural"` (Natural Earth
+  `land` = `"auto"` (default: Natural Earth land only, at 110m or the
+  crudest scale on disk; the model land only when Natural Earth is not on
+  disk — with no `land_mask`, the grid of this session with the field's shape
+  is used), `"natural"` (Natural Earth
   land only, at the resolution suited to the map extent or `scale`; model land
   under real sea then shows as white), `True` (always,
   cartopy downloads if needed), `"mask"` (model land only) or `False`; `coastlines` = `False` (default),

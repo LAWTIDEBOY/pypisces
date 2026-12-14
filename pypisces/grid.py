@@ -18,6 +18,7 @@ All arrays use the standard dimension names ``("depth", "y", "x")``.
 from __future__ import annotations
 
 import warnings
+import weakref
 
 import numpy as np
 import xarray as xr
@@ -69,6 +70,15 @@ def _first(ds, *names):
         if n in ds.variables:
             return ds[n]
     return None
+
+
+_GRIDS = []
+
+
+def known_grids():
+    """ORCAGrid objects created in this session (most recent first)."""
+    out = [r() for r in reversed(_GRIDS)]
+    return [g for g in out if g is not None]
 
 
 def invalid_lonlat(lon, lat, land=None):
@@ -293,6 +303,8 @@ class ORCAGrid:
         self._tree = None
         self._tree_all = None
         self.basins = {}
+        _GRIDS.append(weakref.ref(self))         # known grids: maps find the land of a field by its shape
+        del _GRIDS[:-8]
 
     # ------------------------------------------------------------------ I/O
     @classmethod
