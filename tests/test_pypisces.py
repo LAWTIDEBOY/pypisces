@@ -2230,3 +2230,37 @@ def test_machine_config(monkeypatch):
     assert f["mesh"] == "/cnrm/ioga/Users/oziell/mesh_mask_eORCA1.nc"
     monkeypatch.setenv("PYPISCES_MACHINE", "none")
     assert machine_config(host="sxest") is None
+
+
+def test_eliminated_land_coordinates(tmp_path):
+    """Land-processor elimination leaves lon = lat = 0 on land: rebuilt, and maps stay clean."""
+    import warnings
+    from pypisces.grid import invalid_lonlat, repair_lonlat
+    mesh = synthetic.make_tripolar_meshmask(dlon=2.0, nz=5)
+    t = mesh.tmask.values[0, 0].astype(bool)
+    true_lon, true_lat = mesh.glamt.values[0].copy(), mesh.gphit.values[0].copy()
+    bad = np.zeros_like(t)
+    for j0 in range(0, t.shape[0], 6):
+        for i0 in range(0, t.shape[1], 6):
+            if not t[j0:j0 + 6, i0:i0 + 6].any():
+                bad[j0:j0 + 6, i0:i0 + 6] = True
+    assert bad.sum() > 100
+    for v in [k for k in mesh.data_vars if k[:4] in ("glam", "gphi")]:
+        a = mesh[v].values.copy(); a[0][bad] = 0; mesh[v].values = a
+    assert (invalid_lonlat(mesh.glamt.values[0], mesh.gphit.values[0], ~t) == bad).all()
+    lo, la = repair_lonlat(mesh.glamt.values[0], mesh.gphit.values[0], bad)
+    south = bad & (true_lat < 0)
+    part = south & ~bad.all(axis=1)[:, None]                                # rows with a valid cell: exact
+    np.testing.assert_allclose(la[part], true_lat[part], atol=1e-6)
+    np.testing.assert_allclose(pp.wrap_lon(lo[south]), pp.wrap_lon(true_lon[south]), atol=1e-6)
+    np.testing.assert_allclose(la[south], true_lat[south], atol=0.5)       # empty rows: Mercator extrapolation
+    path = tmp_path / "mesh_elim.nc"
+    mesh.to_netcdf(path)
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        g = pp.ORCAGrid.from_meshmask(str(path))
+    assert any("land-processor" in str(x.message) for x in w)
+    assert np.isfinite(g.lon.values).all() and not ((g.lon.values == 0) & (g.lat.values == 0)).any()
+    from pypisces.plotting import _far_cells
+    assert not _far_cells(g.lon.values, g.lat.values, dilate=False).any()
+    assert _far_cells(mesh.glamt.values[0], mesh.gphit.values[0], dilate=False).any()

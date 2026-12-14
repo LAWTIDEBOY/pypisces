@@ -1331,6 +1331,13 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 * **Vertical interpolation** uses the nominal 1-D level depths (partial bottom
   cells are not re-located). Model values are copied to WOA levels shallower than
   the first T level (e.g. 0 m).
+* **Mesh masks with land-processor elimination** (e.g. eORCA1 runs where land-only
+  subdomains were removed) have lon = lat = 0 on those land cells.
+  `ORCAGrid.from_meshmask` detects them (with a warning) and rebuilds their
+  coordinates: exactly in the regular part of the grid (row latitude, column
+  longitude), by harmonic interpolation in the tripolar part. Maps also leave
+  out any cell whose neighbours are implausibly far away, so wrong coordinates
+  in a file never stretch a cell across the map.
 * **Maps on the native grid** draw each cell with `pcolormesh`; very distorted
   cells near the north fold may show small artefacts at high latitude: plot the
   regridded field (`regrid_to_regular`) for publication maps of the Arctic.

@@ -207,6 +207,29 @@ _AZIMUTHAL = ("NorthPolarStereo", "SouthPolarStereo", "Stereographic", "Orthogra
               "AzimuthalEquidistant", "NearsidePerspective", "Gnomonic")
 
 
+def _far_cells(lon, lat, factor=10.0, dilate=True):
+    """Cells with a neighbour (along x or y) more than ``factor`` times the
+    median grid step away on the sphere, or with no coordinates: wrong
+    positions in the file (e.g. lon = lat = 0 left by land-processor
+    elimination). Drawing them would stretch cells across the map."""
+    from .grid import lonlat_to_xyz
+    P = lonlat_to_xyz(lon, lat)
+    out = ~np.isfinite(P).all(axis=-1)
+    for axis in (0, 1):
+        far = np.linalg.norm(np.diff(P, axis=axis), axis=-1)
+        step = np.nanmedian(far)
+        d = ~np.isfinite(far) | (far > factor * step)
+        lo = [slice(None)] * 2
+        hi = [slice(None)] * 2
+        lo[axis], hi[axis] = slice(None, -1), slice(1, None)
+        out[tuple(lo)] |= d
+        out[tuple(hi)] |= d
+    if dilate and out.any():
+        from scipy.ndimage import binary_dilation
+        out = binary_dilation(out, structure=np.ones((3, 3), bool))
+    return out
+
+
 def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap="viridis", vmin=None, vmax=None,
              levels=None, extend="both", robust=True, coastlines=None, land=None, gridlines=True,
              extent=None, colorbar=True, cbar_label=None, title=None, figsize=(10, 5), polar=None, lat_limit=None,
@@ -292,6 +315,8 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
         transform = ax.projection
     elif seam == "exact":  # unwrap longitudes along rows, cartopy splits the cells crossing the map edge (slow)
         X, Y = np.rad2deg(np.unwrap(np.deg2rad(lon), axis=-1)), lat
+        drop = _far_cells(lon, lat)
+        data = np.ma.masked_where(drop | np.ma.getmaskarray(data), data)
         transform = ccrs.PlateCarree()
     else:  # fast: projected coordinates, the cells touching the map edge (seam) are left out
         xyz = ax.projection.transform_points(ccrs.PlateCarree(), lon, lat)
@@ -300,6 +325,7 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
         X, Y = np.where(bad, 0.0, X), np.where(bad, 0.0, Y)
         width = float(np.diff(ax.projection.x_limits)[0])
         jump = np.zeros(X.shape, bool)
+        jump |= _far_cells(lon, lat, dilate=False)                    # wrong coordinates (cells far apart)
         for axis in (0, 1):
             d = np.abs(np.diff(X, axis=axis)) > 0.25 * width          # neighbours on opposite sides of the seam
             lo = [slice(None)] * 2
@@ -314,10 +340,13 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
         data = np.ma.masked_where(drop | np.ma.getmaskarray(data), data)
         transform = None          # already projected: plain matplotlib, no cartopy wrapping
     def _mesh(*a, transform=None, **k):
-        if transform is None:     # bypass GeoAxes.pcolormesh (its seam test reprojects cells as polygons)
-            import matplotlib.axes as maxes
-            return maxes.Axes.pcolormesh(ax, *a, **k)
-        return ax.pcolormesh(*a, transform=transform, **k)
+        import warnings
+        with warnings.catch_warnings():     # curvilinear coordinates are never monotonic: expected
+            warnings.filterwarnings("ignore", message=".*not monotonically increasing or decreasing.*")
+            if transform is None:     # bypass GeoAxes.pcolormesh (its seam test reprojects cells as polygons)
+                import matplotlib.axes as maxes
+                return maxes.Axes.pcolormesh(ax, *a, **k)
+            return ax.pcolormesh(*a, transform=transform, **k)
     vmin, vmax = _robust_limits(values, vmin, vmax, robust)
     cmap, norm = _norm(cmap, levels, vmin, vmax, extend)
     kw = dict(transform=transform, cmap=cmap, shading="auto", rasterized=True)

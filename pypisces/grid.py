@@ -17,6 +17,8 @@ All arrays use the standard dimension names ``("depth", "y", "x")``.
 """
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import xarray as xr
 from scipy.spatial import cKDTree
@@ -67,6 +69,129 @@ def _first(ds, *names):
         if n in ds.variables:
             return ds[n]
     return None
+
+
+def invalid_lonlat(lon, lat, land=None):
+    """Cells whose coordinates are not real positions: NaN, or lon = lat = 0
+    exactly on land (land-processor elimination in NEMO leaves 0 in the
+    mesh mask on the land subdomains removed from the run, e.g. in eORCA1)."""
+    lon, lat = np.asarray(lon, float), np.asarray(lat, float)
+    bad = ~np.isfinite(lon) | ~np.isfinite(lat)
+    zero = (lon == 0) & (lat == 0)
+    if land is not None:
+        zero &= np.asarray(land, bool)
+    return bad | zero
+
+
+def _xyz_to_lonlat(p):
+    p = p / np.linalg.norm(p, axis=-1, keepdims=True)
+    return np.rad2deg(np.arctan2(p[..., 1], p[..., 0])), np.rad2deg(np.arcsin(np.clip(p[..., 2], -1, 1)))
+
+
+def _row_period(lon, lat, bad):
+    """Period of the grid rows in cells: nx - 2 when the first and last two
+    columns repeat (ORCA halo), else nx (assumed periodic)."""
+    nx = lon.shape[1]
+    r = ~(bad[:, 0] | bad[:, -2])
+    if nx > 3 and r.any() and np.allclose(wrap_lon(lon[r, 0]), wrap_lon(lon[r, -2]), atol=1e-3) \
+            and np.allclose(lat[r, 0], lat[r, -2], atol=1e-3):
+        return nx - 2
+    return nx
+
+
+def repair_lonlat(lon, lat, bad, periodic=True):
+    """Fill the coordinates of ``bad`` cells from the valid cells around them.
+
+    In the regular part of the grid (rows along latitude circles, columns
+    along meridians, south of ~20°N on ORCA) the coordinates are exact: the
+    latitude of the row and the longitude of the column. Elsewhere the cell positions, as unit vectors on the sphere, are filled by harmonic
+    (Laplace) interpolation over each hole: every missing position is the
+    mean of its four neighbours, the valid cells around the hole being fixed.
+    This is exact for coordinates linear in the grid indices and follows the
+    curvature of the ORCA grid in the tripolar region; the dateline and the
+    north fold need no care. Rows are periodic in ``x`` (ORCA halo columns
+    included). Returns new (lon, lat) arrays."""
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import spsolve
+    lon, lat, bad = np.array(lon, float), np.array(lat, float), np.asarray(bad, bool).copy()
+    if not bad.any():
+        return lon, lat
+    # 1. regular part of ORCA (south of ~20°N): every row a latitude circle and every
+    #    column a meridian -> exact: lat of the row, lon of the column
+    ok = ~bad
+    latv = np.where(ok, lat, np.nan)
+    with np.errstate(invalid="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        circle = (np.nanmax(latv, axis=1) - np.nanmin(latv, axis=1)) < 1e-4
+        lonw = np.where(ok & circle[:, None], wrap_lon(lon), np.nan)
+        col = np.nanmedian(lonw, axis=0)
+        dev = np.abs(((lonw - col[None, :]) + 180) % 360 - 180)
+        meridian = np.nanmax(np.where(np.isfinite(dev), dev, 0), axis=0) < 1e-4
+        row_lat = np.nanmedian(latv, axis=1)
+    # rows with no valid cell at all (e.g. the southern rows of eORCA under Antarctica), next to
+    # the regular part: latitude from the neighbouring circle rows (linear in j, extrapolated)
+    empty = ~ok.any(axis=1)
+    jc = np.flatnonzero(circle)
+    if empty.any() and jc.size >= 2:
+        first_irregular = np.flatnonzero(~circle & ~empty)
+        limit = first_irregular[0] if first_irregular.size else lat.shape[0]
+        je = np.flatnonzero(empty & (np.arange(lat.shape[0]) < limit))
+        if je.size:
+            jr = jc[jc < limit] if (jc < limit).sum() >= 2 else jc
+            # ORCA is a Mercator grid there: linear in j in the Mercator coordinate
+            ym = np.log(np.tan(np.pi / 4 + np.deg2rad(np.clip(row_lat[jr], -89.9, 89.9)) / 2))
+            y_e = np.interp(je, jr, ym)
+            lo_s = (ym[1] - ym[0]) / (jr[1] - jr[0])
+            hi_s = (ym[-1] - ym[-2]) / (jr[-1] - jr[-2])
+            y_e = np.where(je < jr[0], ym[0] + (je - jr[0]) * lo_s, y_e)
+            y_e = np.where(je > jr[-1], ym[-1] + (je - jr[-1]) * hi_s, y_e)
+            row_lat[je] = np.rad2deg(2 * np.arctan(np.exp(y_e)) - np.pi / 2)
+            circle[je] = True
+    reg = bad & circle[:, None] & (meridian & np.isfinite(col))[None, :]
+    lat[reg] = np.broadcast_to(row_lat[:, None], lat.shape)[reg]
+    lon[reg] = np.broadcast_to(col[None, :], lon.shape)[reg]
+    bad &= ~reg
+    if not bad.any():
+        return lon, lat
+    # 2. elsewhere (tripolar part): harmonic fill of the positions
+    ny, nx = lon.shape
+    P = _row_period(lon, lat, bad) if periodic else nx
+    core = slice(0, P)
+    b = bad[:, core].copy()
+    if P < nx:                                   # a halo cell is valid if its twin is
+        b[:, :nx - P] &= bad[:, P:]
+    xyz = lonlat_to_xyz(lon[:, core], lat[:, core])
+    if P < nx:
+        twin = ~bad[:, P:] & bad[:, :nx - P]
+        xyz[:, :nx - P][twin] = lonlat_to_xyz(lon[:, P:][twin], lat[:, P:][twin])
+    xyz[b] = 0.0
+    unk = -np.ones((ny, P), int)
+    unk[b] = np.arange(b.sum())
+    rows, cols, vals = [], [], []
+    rhs = np.zeros((b.sum(), 3))
+    jj, ii = np.nonzero(b)
+    for dj, di in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        nj = jj + dj
+        ni = (ii + di) % P if periodic else ii + di
+        inside = (nj >= 0) & (nj < ny) & (ni >= 0) & (ni < P)
+        k = unk[jj[inside], ii[inside]]
+        nk = unk[nj[inside], ni[inside]]
+        rows.append(k); cols.append(k); vals.append(np.ones(k.size))       # diagonal: number of neighbours
+        free = nk >= 0
+        rows.append(k[free]); cols.append(nk[free]); vals.append(-np.ones(free.sum()))
+        np.add.at(rhs, k[~free], xyz[nj[inside][~free], ni[inside][~free]])
+    A = sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                      shape=(b.sum(), b.sum()))
+    sol = np.column_stack([spsolve(A.tocsc(), rhs[:, c]) for c in range(3)])
+    sol = np.where(np.isfinite(sol), sol, 0.0)
+    xyz[b] = sol
+    lo, la = _xyz_to_lonlat(xyz)
+    lon[:, core] = np.where(bad[:, core], lo, lon[:, core])
+    lat[:, core] = np.where(bad[:, core], la, lat[:, core])
+    if P < nx:
+        h = bad[:, P:]
+        lon[:, P:][h], lat[:, P:][h] = lo[:, :nx - P][h], la[:, :nx - P][h]
+    return lon, lat
 
 
 def _sphere_mid(lon1, lat1, lon2, lat2):
@@ -228,6 +353,23 @@ class ORCAGrid:
         if gdepw is None or gdepw.ndim == 1:
             gdepw = e3t.cumsum("depth") - e3t
 
+        # land-processor elimination: lon = lat = 0 on removed land subdomains -> rebuild them
+        land = ~tmask.isel(depth=0).values.astype(bool) if "depth" in tmask.dims else ~tmask.values.astype(bool)
+        bad = invalid_lonlat(lon.values, lat.values, land)
+        if bad.any():
+            lo, la = repair_lonlat(lon.values, lat.values, bad)
+            lon, lat = lon.copy(data=lo), lat.copy(data=la)
+            for p in ("u", "v", "f"):          # same subdomains at U, V, F points
+                gl, gp = f"glam{p}", f"gphi{p}"
+                if gl in m and gp in m and m[gl].shape == lon.shape:
+                    b = invalid_lonlat(m[gl].values, m[gp].values, land)
+                    if b.any():
+                        lo, la = repair_lonlat(m[gl].values, m[gp].values, b)
+                        m[gl], m[gp] = m[gl].copy(data=lo), m[gp].copy(data=la)
+            import warnings
+            warnings.warn(f"mesh mask: {int(bad.sum())} land cells had no coordinates (lon = lat = 0, "
+                          "land-processor elimination); rebuilt from their neighbours", stacklevel=2)
+
         ds = xr.Dataset(
             {
                 "e1t": e1t.astype(float),
@@ -248,8 +390,9 @@ class ORCAGrid:
         nx_full, ny_full = ds.sizes["x"], ds.sizes["y"]
         if drop_halo == "auto":
             lo = ds["lon"].values
-            drop_halo = nx_full > 3 and np.allclose(wrap_lon(lo[:, 0]), wrap_lon(lo[:, -2]), atol=1e-3) \
-                and np.allclose(wrap_lon(lo[:, -1]), wrap_lon(lo[:, 1]), atol=1e-3)
+            r = ~(bad[:, 0] | bad[:, 1] | bad[:, -2] | bad[:, -1])   # rows with real coordinates at both edges
+            drop_halo = nx_full > 3 and r.any() and np.allclose(wrap_lon(lo[r, 0]), wrap_lon(lo[r, -2]), atol=1e-3) \
+                and np.allclose(wrap_lon(lo[r, -1]), wrap_lon(lo[r, 1]), atol=1e-3)
         xslice = slice(1, -1) if drop_halo else slice(None)
         yslice = slice(None, -1) if drop_fold_row else slice(None)
         ds = ds.isel(x=xslice, y=yslice)
