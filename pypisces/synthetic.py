@@ -1325,6 +1325,23 @@ def make_rapid_like(path, amoc, seed=33, bias=1.0):
     return path
 
 
+def make_rapid_transports_like(path, amoc, seed=34, bias=1.0):
+    """Look-alike of ``RAPID_transports_v2024-2.nc`` of the pypisces data
+    repository: monthly ``amoc_depth_1m`` (Sv, AMOC in depth space at
+    26.5°N) following ``amoc`` (monthly DataArray with time) plus ``bias``
+    and noise. Synthetic values."""
+    import os
+    rng = np.random.default_rng(seed)
+    t = pd.DatetimeIndex(amoc.time.values)
+    t = t.to_period("M").to_timestamp() + pd.Timedelta(days=14)
+    v = np.asarray(amoc.values, float) + bias + 1.5 * rng.standard_normal(t.size)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    xr.Dataset({"amoc_depth_1m": ("time", v.astype("f4"), {"units": "Sv",
+                                                           "long_name": "AMOC in depth space, monthly"})},
+               coords={"time": t}, attrs={"title": "synthetic RAPID_transports-like file"}).to_netcdf(path)
+    return path
+
+
 def make_datarepo_like(directory, seamask=None, maredat=("Diatoms", "Microzooplankton", "Mesozooplankton",
                                                          "Coccolithophores")):
     """Look-alikes of the files of the pypisces data repository
@@ -1487,7 +1504,7 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
                                                                                   # writes other files in synthetic/
     os.makedirs(d, exist_ok=True)
     p = lambda *a: os.path.join(d, *a)                                       # noqa: E731
-    stamp = p(".tutorial_files_complete_v6")           # v6: synthetic AMOC (grid_V, diaptr, RAPID-like)
+    stamp = p(".tutorial_files_complete_v7")           # v7: RAPID_transports-like file (amoc_depth_1m)
     if overwrite or not os.path.exists(stamp):
         f = write_demo_files(d, seamask=seamask)                             # grid, ptrc, grid_T/U/V, WOA, MLD...
         mesh = xr.open_dataset(f["mesh"])
@@ -1506,6 +1523,8 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
         psi_t = add_amoc_to_gridV(p("ORCA2_1m_grid_V.nc"), f["mesh"], p("ORCA2_1m_diaptr.nc"))
         gv_t = xr.open_dataset(p("ORCA2_1m_grid_V.nc")).time_counter.values
         make_rapid_like(p("rapid", "moc_transports_like.nc"), xr.DataArray(psi_t, dims="time", coords={"time": gv_t}))
+        make_rapid_transports_like(p("pypisces_data", "amoc", "RAPID_transports_v2024-2.nc"),
+                                   xr.DataArray(psi_t, dims="time", coords={"time": gv_t}))
         open(stamp, "w").write("synthetic tutorial files complete\n")
     model = {"mesh": p("mesh_mask.nc"), "ptrc": p("ORCA2_1m_ptrc_T.nc"), "diad": p("ORCA2_1m_diad_T.nc"),
              "gridT": p("ORCA2_1m_grid_T.nc"), "gridU": p("ORCA2_1m_grid_U.nc"), "gridV": p("ORCA2_1m_grid_V.nc"),
@@ -1524,5 +1543,6 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
            "chl_occci_arctic": p("pypisces_data", "chl", "OCCCI_CLIMATOLOGY_2000_2019_May_Sept_Mean_CHL_025deg.nc"),
            "npp_arctic_lewis": p("pypisces_data", "npp", "NPP_ARRIGO_2003_2018_reg.npy"),
            "npp_arctic_cmems": p("pypisces_data", "npp", "NPP_CMEMS_2003_2018_reg.npy"),
-           "maredat": p("pypisces_data", "maredat"), "rapid": p("rapid")}
+           "maredat": p("pypisces_data", "maredat"),
+           "rapid": p("pypisces_data", "amoc", "RAPID_transports_v2024-2.nc")}
     return model, obs

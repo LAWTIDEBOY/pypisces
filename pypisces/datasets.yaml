@@ -67,7 +67,7 @@ observations:
   npp_arctic_cmems: {name: npp_arctic_cmems, description: "Arctic NPP, CMEMS OC-CCI, mean 2003-2018, 0.25°"}
   maredat:       {folder: pypisces_data/maredat, description: "MAREDAT plankton biomass, one file per group"}
   poc:           {name: poc_database, description: "Global POC database (CSV)"}
-  rapid:         {folder: rapid, description: "RAPID 26.5°N moc_transports.nc (manual download, rapid.ac.uk)"}
+  rapid:         {name: rapid_transports, description: "RAPID 26.5°N transports v2024.2 (pypisces data repository), monthly AMOC amoc_depth_1m"}
   nsidc:         {folder: nsidc, description: "NSIDC Sea Ice Index v4 (extent, area)"}
   nsidc0051:     {folder: nsidc0051, description: "NSIDC-0051 sea-ice concentration maps (Earthdata login)"}
   chau2022:      {folder: cmems/chau2022, description: "Chau et al. (2022) pCO2 and CO2 fluxes (Copernicus Marine)"}
@@ -87,7 +87,7 @@ download:
   phc: true                              # PHC3.0 annual + seasonal
   dfe: true                              # dissolved iron climatology (Zenodo 6994318, V2)
   # pre-processed atlases of the pypisces data repository (pp.datarepo)
-  pypisces_data: [npp, chl, arctic_npp]  # CbPM/VGPM NPP, Johnson 2013 + OC-CCI chlorophyll, Arctic NPP (~30 MB)
+  pypisces_data: [npp, chl, arctic_npp, amoc]  # CbPM/VGPM NPP, Johnson 2013 + OC-CCI chlorophyll, Arctic NPP, RAPID
   maredat: [Diatoms, Microzooplankton, Mesozooplankton]   # 0.8 GB each; add Coccolithophores, Phaeocystis,
                                          # Foraminifers, Macrozooplankton (1.4-2 GB each) if needed
   poc: false                             # Global_POC_Database (CSV, point data; no reader yet)

@@ -1444,8 +1444,10 @@ The overturning stream function ψ(z, y) (Sv) comes from two sources:
 With fixed levels and no eddy-induced velocity the two agree (here the synthetic `diaptr` file is computed from the
 same velocities); monthly means of v miss nothing for ψ in depth space, since ψ is linear in v. The AMOC strength is
 the maximum of ψ over depth on the row nearest 26.5°N, the latitude of the RAPID array (`pp.amoc_strength`). As in
-METRIC (Danabasoglu et al. 2021), compare it with RAPID over the same months; RAPID data need a free registration
-at https://rapid.ac.uk: put `moc_transports.nc` in `<data>/obs/rapid` (here a synthetic RAPID-like file).
+METRIC (Danabasoglu et al. 2021), compare it with RAPID over the same months. `pp.open_rapid()` reads
+`RAPID_transports_v2024-2.nc` from the pypisces data repository (downloaded by `pp.download_observations`, in
+`<data>/obs/pypisces_data/amoc`): its monthly AMOC in depth space `amoc_depth_1m` is compared with the model's
+monthly maximum at 26.5°N (here a synthetic look-alike file).
 """)
 code(r"""
 import glob
@@ -1466,7 +1468,7 @@ fig.tight_layout()
 code(r"""
 strength = {k: pp.amoc_strength(psi, lat=26.5) for k, psi in psis.items()}
 try:
-    rapid = pp.open_rapid(obs_files["rapid"])                     # monthly means of the 12-hourly RAPID series
+    rapid = pp.open_rapid(obs_files["rapid"])                     # RAPID_transports_v2024-2.nc: amoc_depth_1m (monthly)
 except FileNotFoundError as err:
     rapid = None
     print(err)

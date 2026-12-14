@@ -23,6 +23,8 @@ group                     files                                                 
 ``arctic_npp``            ``NPP_ARRIGO_2003_2018_reg.npy``,                       12 MB
                           ``NPP_CMEMS_2003_2018_reg.npy``
 ``maredat``               one netCDF per plankton group (MAREDAT)                 0.8-2 GB each
+``amoc``                  ``RAPID_transports_v2024-2.nc`` (RAPID 26.5°N, monthly  small
+                          AMOC ``amoc_depth_1m``)
 ``poc``                   ``Global_POC_Database_2026-08-14.csv``                  12 MB
 ========================  =====================================================  =========
 
@@ -64,6 +66,8 @@ REPO_FILES = {
     "MarEDat20120716Diatoms.nc": ("fbd2784d-8e5d-476d-a695-ad99edfe62be", 821149184, "maredat", "maredat"),
     "MarEDat20130523Coccolithophores.nc": ("87c4fa28-53e7-4cf1-8382-ef2290d24a2b", 1437008952, "maredat", "maredat"),
     "Global_POC_Database_2026-08-14.csv": ("34aa5a03-14e4-4201-a153-81b6b45bd77c", 12026995, "poc", "poc"),
+    # RAPID 26.5°N transports, monthly AMOC (amoc_depth_1m); drive item id to fill in (None: manual download)
+    "RAPID_transports_v2024-2.nc": (None, None, "amoc", "amoc"),
 }
 #: MAREDAT group -> file name
 MAREDAT_FILES = {
@@ -75,7 +79,9 @@ MAREDAT_FILES = {
     "Diatoms": "MarEDat20120716Diatoms.nc",
     "Coccolithophores": "MarEDat20130523Coccolithophores.nc",
 }
-REPO_GROUPS = ("npp", "chl", "arctic_npp", "maredat", "poc")
+REPO_GROUPS = ("npp", "chl", "arctic_npp", "amoc", "maredat", "poc")
+#: RAPID file of the repository (pp.open_rapid)
+RAPID_FILE = "RAPID_transports_v2024-2.nc"
 
 #: file name -> catalogue name (pp.obs_path)
 _NAMES = {
@@ -86,6 +92,7 @@ _NAMES = {
     "OCCCI_CLIMATOLOGY_2000_2019_May_Sept_Mean_CHL_025deg.nc": "chl_occci_arctic",
     "NPP_ARRIGO_2003_2018_reg.npy": "npp_arctic_lewis2020", "NPP_CMEMS_2003_2018_reg.npy": "npp_arctic_cmems",
     "Global_POC_Database_2026-08-14.csv": "poc_database",
+    "RAPID_transports_v2024-2.nc": "rapid_transports",
     **{f: f"maredat_{g.lower()}" for g, f in MAREDAT_FILES.items()},
 }
 _DESCRIPTIONS = {
@@ -100,6 +107,7 @@ _DESCRIPTIONS = {
     "npp_arctic_lewis2020": "Arctic NPP, Lewis et al. (2020) algorithm, mean 2003-2018, 0.25 deg",
     "npp_arctic_cmems": "Arctic NPP, CMEMS OC-CCI global product, mean 2003-2018, 0.25 deg",
     "poc_database": "global particulate organic carbon database (CSV, point data)",
+    "rapid_transports": "RAPID-MOCHA 26.5N transports v2024.2, monthly AMOC in depth space (amoc_depth_1m, Sv)",
     **{f"maredat_{g.lower()}": f"MAREDAT {g} biomass and abundance, monthly, 1 deg, 33 depths" for g in MAREDAT_FILES},
 }
 _CITATIONS = {
@@ -112,6 +120,8 @@ _CITATIONS = {
                             "doi:10.1126/science.aay8380; Lewis, K. M., Mitchell, B. G., van Dijken, G. L. and "
                             "Arrigo, K. R. (2020), JGR Oceans, doi:10.1029/2019JC015706",
     "npp_arctic_cmems": "Copernicus Marine product OCEANCOLOUR_GLO_BGC_L4_MY_009_104 (OC-CCI)",
+    "rapid_transports": "Moat, B. I. et al., Atlantic meridional overturning circulation observed by the RAPID-MOCHA-"
+                        "WBTS array at 26N (v2024.2), British Oceanographic Data Centre - NERC; https://rapid.ac.uk",
     "maredat": "Buitenhuis, E. T. et al. (2013), MAREDAT: towards a world atlas of MARine Ecosystem DATa, ESSD 5, "
                "227-239, doi:10.5194/essd-5-227-2013",
 }
@@ -120,6 +130,8 @@ _CITATIONS = {
 def repo_url(filename):
     """Direct download link of a file of the data repository."""
     item = REPO_FILES[filename][0]
+    if item is None:                      # id not known yet: the folder (manual download)
+        return REPO_FOLDER_URL
     return REPO_MEDIA_URL.format(id=item, filename=filename)
 
 
@@ -133,13 +145,14 @@ def repo_path(filename):
     return os.path.join(REPO_DIR, REPO_FILES[filename][2], filename)
 
 
-def repo_sources(groups=("npp", "chl", "arctic_npp"), maredat=(), poc=False, johnson_full=True):
+def repo_sources(groups=("npp", "chl", "arctic_npp", "amoc"), maredat=(), poc=False, johnson_full=True):
     """:class:`~pypisces.observations.ObsSource` entries of the data
     repository (nothing is downloaded).
 
     ``groups``: any of ``"npp"`` (CbPM and VGPM climatologies), ``"chl"``
     (Johnson et al. 2013 Southern Ocean and OC-CCI Arctic chlorophyll),
-    ``"arctic_npp"`` (Lewis et al. 2020 and CMEMS Arctic NPP).
+    ``"arctic_npp"`` (Lewis et al. 2020 and CMEMS Arctic NPP), ``"amoc"``
+    (RAPID 26.5°N transports, ``RAPID_transports_v2024-2.nc``).
     ``maredat``: MAREDAT groups (keys of :data:`MAREDAT_FILES`, or True for
     all; 0.8-2 GB per file). ``poc``: the POC database (CSV).
     ``johnson_full=False`` leaves out the 1/12° Johnson et al. field (12 MB;

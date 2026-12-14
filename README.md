@@ -874,7 +874,7 @@ folder of the French government drive (`pp.datarepo.REPO_FOLDER_URL`,
 https://fichiers.numerique.gouv.fr/explorer/items/8c5bd6de-162e-42df-b644-779671e1f47b)
 and `pp.download_observations(**pp.download_settings())` fetches them from
 there (not from the original providers) into `<data>/obs/pypisces_data/`
-(`npp/`, `chl/`, `maredat/`). If the server answers with a web page (bot
+(`npp/`, `chl/`, `amoc/`, `maredat/`). If the server answers with a web page (bot
 protection on some networks), the error message gives the folder link and the
 local path where to put the file by hand.
 
@@ -887,6 +887,7 @@ local path where to put the file by hand.
 | `npp_arctic_lewis2020` | `NPP_ARRIGO_2003_2018_reg.npy` | Arctic NPP, Lewis et al. (2020a, JGR Oceans, doi:10.1029/2019JC015706; 2020b, Science, doi:10.1126/science.aay8380) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ |
 | `npp_arctic_cmems` | `NPP_CMEMS_2003_2018_reg.npy` | Arctic NPP, Copernicus Marine OC-CCI global product (OCEANCOLOUR_GLO_BGC_L4_MY_009_104) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ |
 | `maredat_<group>` | `MarEDat*.nc` | MAREDAT plankton carbon biomass and abundance (Buitenhuis et al. 2013, ESSD, doi:10.5194/essd-5-227-2013) | climatological months | 1°, 33 depths | µg C L⁻¹ |
+| `rapid_transports` | `RAPID_transports_v2024-2.nc` | RAPID-MOCHA 26.5°N transports, monthly AMOC in depth space `amoc_depth_1m` (Moat et al., rapid.ac.uk) | 2004– (v2024.2) | 26.5°N | Sv |
 | `poc_database` | `Global_POC_Database_2026-08-14.csv` | POC point data (opt-in, `poc=True`; no reader yet) | | | |
 
 ```python
@@ -940,7 +941,7 @@ psi = pp.moc_offline(V, grid)                             # Sv, (time, depth, y)
 psi = pp.moc_offline(V, grid, basin=grid.basins["atlmsk"])    # after grid.load_basins("subbasins.nc")
 psi_on = pp.open_moc(model_files["diaptr"], grid=grid)    # online NEMO diaptr: zomsfatl (var="zomsfglo"...)
 amoc = pp.amoc_strength(psi, lat=26.5)                    # max over depth (and its depth) at 26.5°N, per month
-rapid = pp.open_rapid()                                   # RAPID moc_transports.nc in <data>/obs/rapid, monthly
+rapid = pp.open_rapid()                                   # RAPID_transports_v2024-2.nc: amoc_depth_1m, monthly
 pp.plot_moc(psi)                                          # latitude-depth section, 26.5°N dashed
 pp.plot_moc_profile({"offline": psi, "online": psi_on})   # ψ(z) at 26.5°N, ± monthly std
 pp.plot_amoc_timeseries({"offline": amoc["max"]}, obs=rapid["moc"])   # monthly + annual, common period printed
@@ -967,10 +968,14 @@ pp.plot_amoc_timeseries({"offline": amoc["max"]}, obs=rapid["moc"])   # monthly 
 * **Online.** `open_moc` reads `zomsfatl`, `zomsfglo`, `zomsfpac`... (dims
   time_counter, depthw, y, x = 1, latitude from `nav_lat`); rows outside the
   basin (all zero) are dropped.
-* **RAPID.** The 26.5°N transports (`moc_transports.nc`: `moc_mar_hc10`,
-  Florida Current `t_gs10`, Ekman `t_ek10`, upper mid-ocean `t_umo10`) are free
-  but need a registration at https://rapid.ac.uk: put the file in
-  `<data>/obs/rapid`. Compare over the same months (printed); as in METRIC
+* **RAPID.** `pp.open_rapid()` reads `RAPID_transports_v2024-2.nc` from the
+  pypisces data repository (group `amoc`, downloaded by
+  `pp.download_observations` into `<data>/obs/pypisces_data/amoc`): its
+  monthly AMOC in depth space `amoc_depth_1m` (Sv) becomes `moc`, stamped on
+  the 15th of each month like the model. The original 12-hourly
+  `moc_transports.nc` from https://rapid.ac.uk (`moc_mar_hc10`, `t_gs10`,
+  `t_ek10`, `t_umo10`) is still read from `<data>/obs/rapid` or any path,
+  averaged by month. Compare over the same months (printed); as in METRIC
   (Danabasoglu et al. 2021), the model stream function from the velocities is
   the "model truth"; RAPID-style geostrophic estimates from the model are
   not computed here.

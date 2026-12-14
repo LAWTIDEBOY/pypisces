@@ -1625,8 +1625,8 @@ def test_datasets_yaml_and_status(tmp_path, monkeypatch):
         assert d["woa_variables"] == ("t", "s", "o", "n", "p", "i", "A") and d["mld"] is True
         assert d["woa_periods"] == ("annual", "seasonal", "monthly")
         st = pp.observation_status()
-        assert len(st) == 7 * 17 + 26 + 2 + 3 + 1 + 3 + 10 + 3 and (st.status == "to download").all()
-        # WOA; NSIDC; ...; MLD: 3; PHC 2 + dFe 1; data repository: 10 small files + 3 MAREDAT groups
+        assert len(st) == 7 * 17 + 26 + 2 + 3 + 1 + 3 + 11 + 3 and (st.status == "to download").all()
+        # WOA; NSIDC; ...; MLD: 3; PHC 2 + dFe 1; data repository: 11 small files (with RAPID) + 3 MAREDAT groups
         assert st.set_index("name").loc["woa23_A14_01"].description == "WOA23 AOU, spring (Apr-Jun), 1.00°"
         assert o["woa_seasonal"]["n"] == [pp.obs_path(f"woa23_n{c}_01") for c in ("13", "14", "15", "16")]
         os.makedirs(os.path.dirname(pp.obs_path("woa23_p00_01")), exist_ok=True)
@@ -2012,7 +2012,8 @@ def test_datarepo_sources_and_readers(tmp_path):
     src = pp.datarepo.repo_sources(maredat=("Diatoms",))
     names = {s.name for s in src}
     assert {"npp_cbpm_clim", "chl_johnson2013_1x1", "npp_arctic_lewis2020", "maredat_diatoms"} <= names
-    assert all(s.url.startswith("https://fichiers.numerique.gouv.fr/media/item/") for s in src)
+    assert all(s.url.startswith("https://fichiers.numerique.gouv.fr/media/item/") for s in src
+               if pp.datarepo.REPO_FILES.get(os.path.basename(s.filename), ("x",))[0] is not None)
     assert not next(s for s in src if s.name == "npp_cbpm_clim").expect_netcdf
     d = str(tmp_path)
     sy.make_datarepo_like(d, maredat=("Diatoms",))
@@ -2331,3 +2332,22 @@ def test_plot_map_land_at_depth_without_settings(grid, ds, monkeypatch):
         drawn = [c for c in ax.collections if c is not pm]
         assert drawn, f"no land drawn with Natural Earth {avail}"
         plt.close(fig)
+
+
+def test_open_rapid_repository_file(tmp_path, monkeypatch):
+    import pandas as pd
+    from pypisces import synthetic as sy
+    t = pd.date_range("2004-04-15", periods=30, freq="MS") + pd.Timedelta(days=14)
+    amoc = xr.DataArray(17 + np.sin(np.arange(30)), dims="time", coords={"time": t})
+    f = sy.make_rapid_transports_like(str(tmp_path / "pypisces_data" / "amoc" / "RAPID_transports_v2024-2.nc"),
+                                      amoc, bias=0.0)
+    r = pp.open_rapid(f)
+    assert r.rapid_variable == "amoc_depth_1m" and r.moc.sizes["time"] == 30
+    assert (pd.DatetimeIndex(r.time.values).day == 15).all()
+    assert abs(float(r.moc.mean()) - float(amoc.mean())) < 1.0
+    monkeypatch.setenv("PYPISCES_DATA_DIR", str(tmp_path.parent / tmp_path.name / "data"))
+    import os
+    os.makedirs(tmp_path / "data" / "obs" / "pypisces_data" / "amoc", exist_ok=True)
+    os.replace(f, tmp_path / "data" / "obs" / "pypisces_data" / "amoc" / "RAPID_transports_v2024-2.nc")
+    assert pp.open_rapid().rapid_variable == "amoc_depth_1m"          # default location
+    assert pp.obs_files()["rapid"].endswith(os.path.join("pypisces_data", "amoc", "RAPID_transports_v2024-2.nc"))

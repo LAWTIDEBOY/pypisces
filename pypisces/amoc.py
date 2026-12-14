@@ -239,42 +239,88 @@ def amoc_strength(psi, lat=RAPID_LAT, zmin=None, zmax=None):
 
 
 # ------------------------------------------------------------------- RAPID
-def open_rapid(path=None, monthly=True):
-    """RAPID-MOCHA 26.5°N transports (``moc_transports.nc``): Dataset with
-    ``moc`` (overturning, ``moc_mar_hc10``), ``gulf_stream`` (Florida
-    Current, ``t_gs10``), ``ekman`` (``t_ek10``), ``upper_mid_ocean``
-    (``t_umo10``), Sv; 12-hourly, averaged by month with ``monthly=True``.
-    ``path``: the file or its folder (default ``<data>/obs/rapid``). The
-    data are free but need a registration at https://rapid.ac.uk."""
+#: variables of the RAPID files, in order of preference, for each output name
+RAPID_VARIABLES = {
+    "moc": ("amoc_depth_1m", "moc_mar_hc10", "moc", "MOC"),
+    "gulf_stream": ("t_gs10", "gulf_stream_1m", "florida_current_1m"),
+    "ekman": ("t_ek10", "ekman_1m"),
+    "upper_mid_ocean": ("t_umo10", "umo_1m"),
+}
+
+
+def _rapid_file(path):
+    """The RAPID file: ``path`` (file or folder) or, by default, the
+    repository file ``RAPID_transports_v2024-2.nc`` (``<data>/obs/pypisces_data/amoc``),
+    else a ``moc_transports*.nc`` in ``<data>/obs/rapid``."""
     from .paths import obs_dir
     if path is None:
-        path = obs_dir("rapid", create=False)
-    path = os.fspath(path)
-    if os.path.isdir(path):
-        cand = sorted(f for f in os.listdir(path) if f.endswith(".nc") and "moc" in f.lower())
-        if not cand:
-            raise FileNotFoundError(f"no moc_transports*.nc in {path}: download it from https://rapid.ac.uk "
-                                    "(free registration) and put it there")
-        path = os.path.join(path, cand[0])
+        from .datarepo import RAPID_FILE, repo_path
+        cands = [os.path.join(obs_dir(create=False), repo_path(RAPID_FILE)), obs_dir("rapid", create=False)]
+    else:
+        cands = [os.fspath(path)]
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+        if os.path.isdir(c):
+            files = sorted(f for f in os.listdir(c) if f.endswith(".nc")
+                           and ("rapid" in f.lower() or "moc" in f.lower()))
+            files.sort(key=lambda f: (not f.lower().startswith("rapid_transports"), f))   # repository file first
+            if files:
+                return os.path.join(c, files[0])
+    from .datarepo import REPO_FOLDER_URL
+    raise FileNotFoundError(f"no RAPID file in {cands}: run pp.download_observations(pypisces_data=['amoc']) or "
+                            f"put RAPID_transports_v2024-2.nc from {REPO_FOLDER_URL} in <data>/obs/pypisces_data/amoc")
+
+
+def open_rapid(path=None, monthly=True, variable=None):
+    """RAPID-MOCHA 26.5°N transports, Sv: Dataset with ``moc`` and, when
+    the file has them, ``gulf_stream`` (Florida Current), ``ekman`` and
+    ``upper_mid_ocean``, on a monthly time axis (15th of each month).
+
+    Default file: ``RAPID_transports_v2024-2.nc`` of the pypisces data
+    repository (``<data>/obs/pypisces_data/amoc``, fetched by
+    ``pp.download_observations``), whose monthly overturning in depth space
+    ``amoc_depth_1m`` is ``moc``; else ``moc_transports.nc`` from
+    rapid.ac.uk in ``<data>/obs/rapid`` (12-hourly ``moc_mar_hc10``,
+    averaged by month with ``monthly=True``). ``path``: a file or folder.
+    ``variable``: the variable to use as ``moc`` (default: the first of
+    :data:`RAPID_VARIABLES` ``["moc"]`` present)."""
+    path = _rapid_file(path)
     ds = xr.open_dataset(path)
-    names = {"moc": ("moc_mar_hc10", "moc", "MOC"), "gulf_stream": ("t_gs10",), "ekman": ("t_ek10",),
-             "upper_mid_ocean": ("t_umo10",)}
-    out = {}
+    names = dict(RAPID_VARIABLES)
+    if variable is not None:
+        names["moc"] = (variable,)
+    out, used = {}, {}
     for k, cands in names.items():
-        n = next((c for c in cands if c in ds), None)
+        n = next((c for c in cands if c in ds.data_vars), None)
         if n is not None:
-            out[k] = ds[n].astype(float)
+            out[k], used[k] = ds[n].astype(float), n
     if "moc" not in out:
-        raise KeyError(f"no overturning variable (moc_mar_hc10) in {path}")
+        raise KeyError(f"no overturning variable ({', '.join(names['moc'])}) in {path}; variables: "
+                       f"{list(ds.data_vars)}")
+    tdim = next((d for d in out["moc"].dims if "time" in d.lower()), out["moc"].dims[0])
+    out = {k: v for k, v in out.items() if v.dims == out["moc"].dims}      # same time axis as the AMOC only
+    extra = [d for d in out["moc"].dims if d != tdim]
+    if extra:
+        raise ValueError(f"{used['moc']} has dims {out['moc'].dims}: expected a time series")
     res = xr.Dataset(out)
-    tdim = next(d for d in res.dims)
-    res = res.rename({tdim: "time"}) if tdim != "time" else res
-    if monthly:
+    if tdim != "time":
+        res = res.rename({tdim: "time"})
+    res = res.drop_vars([c for c in res.coords if c != "time"])
+    t = pd.DatetimeIndex(res.time.values)
+    step = np.median(np.diff(t.values).astype("timedelta64[h]").astype(float)) if t.size > 1 else 720.0
+    if monthly and step < 24 * 25:                 # sub-monthly (12-hourly moc_transports.nc): monthly means
         res = res.resample(time="1MS").mean()
         res = res.assign_coords(time=res.time + pd.Timedelta(days=14))
+    elif monthly:                                  # already monthly: stamp on the 15th, like the model
+        res = res.assign_coords(time=t.to_period("M").to_timestamp() + pd.Timedelta(days=14))
+    res["moc"].attrs.update(units="Sv", long_name="AMOC at 26.5°N (RAPID)", rapid_variable=used["moc"])
     t = pd.DatetimeIndex(res.time.values)
-    return res.assign_attrs(source_file=path, time_coverage=f"{t.min():%Y-%m} – {t.max():%Y-%m}",
-                            citation="RAPID-MOCHA-WBTS, https://rapid.ac.uk (moc_transports.nc)")
+    print(f"RAPID: {os.path.basename(path)}, {used['moc']} -> moc, {t.min():%Y-%m} – {t.max():%Y-%m} "
+          f"({t.size} months), mean {float(res['moc'].mean()):.1f} Sv")
+    return res.assign_attrs(source_file=path, rapid_variable=used["moc"],
+                            time_coverage=f"{t.min():%Y-%m} – {t.max():%Y-%m}",
+                            citation="RAPID-MOCHA-WBTS 26.5°N array (Moat et al.), https://rapid.ac.uk")
 
 
 # ------------------------------------------------------------------- plots
