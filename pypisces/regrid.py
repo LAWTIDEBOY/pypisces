@@ -41,10 +41,14 @@ class PointInterpolator:
         Targets farther than this from any source point get NaN.
     src_valid : bool array (ny, nx), optional
         Only these source points are used (e.g. ocean points).
+    nearest_mask : bool
+        A target whose nearest source point has no value (e.g. below the sea
+        floor at that depth: the shelf on a map at 100 m) is left empty,
+        instead of being filled from farther neighbours. Default True.
     """
 
     def __init__(self, src_lon, src_lat, dst_lon, dst_lat, method="idw", k=4, power=2.0,
-                 max_dist_km=None, src_valid=None):
+                 max_dist_km=None, src_valid=None, nearest_mask=True):
         src_lon = np.asarray(src_lon)
         self.src_shape = src_lon.shape
         self.dst_shape = np.shape(dst_lon)
@@ -67,6 +71,7 @@ class PointInterpolator:
         self.idx = self.src_index[i]          # indices into the flattened source
         self.w = w
         self.method = method
+        self.nearest_mask = nearest_mask
 
     @property
     def matrix(self):
@@ -97,7 +102,10 @@ class PointInterpolator:
             num = np.asarray(W @ np.where(ok, blk, 0.0).T).T
             den = np.asarray(W @ ok.T.astype(float)).T
             with np.errstate(invalid="ignore", divide="ignore"):
-                out[a:a + step] = np.where(den > 0, num / den, np.nan)
+                res = np.where(den > 0, num / den, np.nan)
+            if self.nearest_mask:                 # nearest source empty (below the sea floor...) -> empty
+                res = np.where(ok[:, self.idx[:, 0]], res, np.nan)
+            out[a:a + step] = res
         return out.reshape(lead + self.dst_shape)
 
     def __call__(self, da, out_dims, out_coords=None):
@@ -128,10 +136,14 @@ class RegularRegridder:
     >>> rg = RegularRegridder(grid, dlon=1, dlat=1)          # WOA 1deg
     >>> no3_1deg = rg(ds.NO3)
     >>> rg = RegularRegridder(grid, lon=woa.lon, lat=woa.lat)  # exactly the obs grid
+
+    ``nearest_mask`` (default True): a target point whose nearest model ocean
+    cell has no value at that level (below the sea floor, e.g. the shelf at
+    100 m) stays empty instead of being filled from deeper neighbours.
     """
 
     def __init__(self, grid, lon=None, lat=None, dlon=1.0, dlat=1.0, method="idw", k=4,
-                 max_dist_km="auto", lon0=-180.0):
+                 max_dist_km="auto", lon0=-180.0, nearest_mask=True):
         if lon is None or lat is None:
             lon, lat = regular_axes(dlon, dlat, lon0)
         self.lon = np.asarray(lon, float)
@@ -143,7 +155,8 @@ class RegularRegridder:
                 max_dist_km = 1.5 * max(grid.nominal_resolution_km, _spacing_km(self.lon, self.lat))
             LON, LAT = np.meshgrid(self.lon, self.lat)
             self._interp = PointInterpolator(grid.lon.values, grid.lat.values, LON, LAT, method=method, k=k,
-                                             max_dist_km=max_dist_km, src_valid=grid.mask2d.values)
+                                             max_dist_km=max_dist_km, src_valid=grid.mask2d.values,
+                                             nearest_mask=nearest_mask)
         else:
             self._interp = _xesmf_regridder(grid, self.lon, self.lat, method)
 

@@ -1346,7 +1346,10 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
   not land: it stays in the background colour (white), and only the surface
   land (model `tmask` at the first level, and Natural Earth) is grey, on top of
   the ocean field. Fields on another grid (e.g. regridded to 1°) take the
-  surface land of the nearest model cell when `land_mask` is the grid.
+  surface land of the nearest model cell when `land_mask` is the grid, and
+  `RegularRegridder` leaves a point empty when its nearest model ocean cell
+  has no value at that level (`nearest_mask=False` for the former filling
+  from the neighbours).
 * **Precise land on maps.** `pp.plot_map(da, land="natural", scale="50m")`, or for every map
   `pp.plotting.MAP_DEFAULTS.update(land="natural", scale="50m")`; for regional
   maps `scale="10m"` after `pp.download_natural_earth(scales=("110m", "50m", "10m"))`;
@@ -1367,9 +1370,10 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
   then the GitHub copy; shapefiles that cartopy downloaded itself are used too.
   The resolution follows the map size (110m global, 50m regional, 10m below
   ~5°) among those on disk. `pp.plotting.MAP_DEFAULTS` changes the behaviour:
-  `land` = `"auto"` (default), `"natural"` (Natural Earth land only, drawn
-  over the data with its precise coastline instead of the blocky model land
-  cells; model land under real sea then shows as white), `True` (always,
+  `land` = `"auto"` (default: Natural Earth land only, at 110m; the model
+  land only when Natural Earth is not on disk), `"natural"` (Natural Earth
+  land only, at the resolution suited to the map extent or `scale`; model land
+  under real sea then shows as white), `True` (always,
   cartopy downloads if needed), `"mask"` (model land only) or `False`; `coastlines` = `False` (default),
   `"auto"` (Natural Earth if on disk) or `True`; `land_color` (`"0.6"`);
   `background` (`"white"`, "no data"); `land_mask` (e.g. the grid);

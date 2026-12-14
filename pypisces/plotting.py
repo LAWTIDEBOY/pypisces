@@ -248,10 +248,12 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     land, for native ORCA fields); used when Natural Earth is not on disk or
     with ``land="mask"``.
 
-    ``land`` (default :data:`MAP_DEFAULTS`: ``"auto"``): Natural Earth land
-    when its shapefile is on disk (``pp.download_natural_earth()``),
-    otherwise the model land (masked cells), in grey (``land_color``,
-    "0.6"), without any download. ``True`` forces Natural Earth (cartopy
+    ``land`` (default :data:`MAP_DEFAULTS`: ``"auto"``): only the Natural
+    Earth land at its crudest resolution (110m, or ``scale=``) when its
+    shapefile is on disk (``pp.download_natural_earth()``); otherwise the
+    model land, in grey (``land_color``, "0.6"), without any download.
+    ``"natural"``: Natural Earth only, resolution chosen from the map extent
+    (or ``scale=``). ``True`` forces Natural Earth (cartopy
     downloads it if needed), ``"mask"`` uses only the model land, ``False``
     draws nothing. ``coastlines`` (default False): no coastline line;
     ``"auto"`` / ``True`` draw the Natural Earth coastlines.
@@ -372,6 +374,12 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     drawn = False
     if land_mask is None:
         land_mask = MAP_DEFAULTS.get("land_mask")
+    if land_opt == "auto":                      # Natural Earth only, crude (110m); the model land if it is missing
+        from . import naturalearth as ne
+        if scale is None and MAP_DEFAULTS.get("scale", "auto") == "auto":
+            scale = "110m"
+        if ne.choose_scale("land", None, scale or MAP_DEFAULTS.get("scale", "auto")) is not None:
+            land_mask = False
     if land_mask is not None and land_mask is not False and land_opt is not False and land_opt != "natural":
         if True:
             lm = _land_mask_values(land_mask, da, lon0, lat0)

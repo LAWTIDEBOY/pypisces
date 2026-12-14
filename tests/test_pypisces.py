@@ -2154,7 +2154,8 @@ def test_sparse_regrid_matches_dense(grid, ds):
     w = np.where(np.isfinite(v) & (pi.w > 0), pi.w, 0.0)
     den = w.sum(-1)
     with np.errstate(invalid="ignore", divide="ignore"):
-        dense = np.where(den > 0, np.nansum(np.where(w > 0, v, 0) * w, -1) / den, np.nan).reshape(out.shape)
+        dense = np.where(den > 0, np.nansum(np.where(w > 0, v, 0) * w, -1) / den, np.nan)
+    dense = np.where(np.isfinite(v[:, 0]), dense, np.nan).reshape(out.shape)        # nearest cell empty -> empty
     np.testing.assert_allclose(out, dense, rtol=1e-6, atol=1e-6, equal_nan=True)
     assert np.isfinite(out).mean() > 0.3
 
@@ -2293,3 +2294,26 @@ def test_plot_map_land_is_surface_land_on_top(grid, ds):
     lon, lat = np.meshgrid(fr.lon.values, fr.lat.values)
     lr = _land_mask_values(grid, fr, lon, lat)
     assert lr.shape == fr.shape and 0.1 < lr.mean() < 0.6
+
+
+def test_regrid_leaves_shelf_empty(grid, ds):
+    k = int(np.argmax((grid.mask2d & ~grid.mask).sum(("y", "x")).values > 0))   # first level with shelf
+    f = ds.NO3.isel(time=0, depth=k)
+    a = pp.RegularRegridder(grid, dlon=2, dlat=2)(f)
+    b = pp.RegularRegridder(grid, dlon=2, dlat=2, nearest_mask=False)(f)
+    assert int(np.isfinite(a).sum()) < int(np.isfinite(b).sum())               # shelf points no longer filled
+    both = np.isfinite(a)
+    np.testing.assert_allclose(a.values[both], b.values[both])
+
+
+def test_plot_map_auto_land_is_natural_110m(grid, ds):
+    import matplotlib.pyplot as plt
+    from pypisces import naturalearth as ne
+    f = ds.NO3.isel(time=0, depth=0)
+    fig, ax, pm = pp.plot_map(f, land="auto", land_mask=grid)
+    meshes = [c for c in ax.collections if type(c).__name__ in ("QuadMesh", "GeoQuadMesh")]
+    if ne.choose_scale("land", None, "110m") is not None:
+        assert len(meshes) == 1                                                  # no model-land layer
+    else:
+        assert len(meshes) == 2                                                  # model land as fallback
+    plt.close(fig)
