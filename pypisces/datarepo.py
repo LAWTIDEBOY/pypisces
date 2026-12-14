@@ -66,8 +66,8 @@ REPO_FILES = {
     "MarEDat20120716Diatoms.nc": ("fbd2784d-8e5d-476d-a695-ad99edfe62be", 821149184, "maredat", "maredat"),
     "MarEDat20130523Coccolithophores.nc": ("87c4fa28-53e7-4cf1-8382-ef2290d24a2b", 1437008952, "maredat", "maredat"),
     "Global_POC_Database_2026-08-14.csv": ("34aa5a03-14e4-4201-a153-81b6b45bd77c", 12026995, "poc", "poc"),
-    # RAPID 26.5°N transports, monthly AMOC (amoc_depth_1m); drive item id to fill in (None: manual download)
-    "RAPID_transports_v2024-2.nc": (None, None, "amoc", "amoc"),
+    # RAPID 26.5°N transports, monthly AMOC time series (amoc_depth_1m, Sv)
+    "RAPID_transports_v2024-2.nc": ("52769ce4-e99d-4a0b-a6f0-ba6a88bbe54b", None, "amoc", "amoc"),
 }
 #: MAREDAT group -> file name
 MAREDAT_FILES = {

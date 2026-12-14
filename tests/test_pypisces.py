@@ -2351,3 +2351,14 @@ def test_open_rapid_repository_file(tmp_path, monkeypatch):
     os.replace(f, tmp_path / "data" / "obs" / "pypisces_data" / "amoc" / "RAPID_transports_v2024-2.nc")
     assert pp.open_rapid().rapid_variable == "amoc_depth_1m"          # default location
     assert pp.obs_files()["rapid"].endswith(os.path.join("pypisces_data", "amoc", "RAPID_transports_v2024-2.nc"))
+
+
+def test_rapid_in_download_list():
+    src = {s.name: s for s in pp.datarepo.repo_sources()}
+    r = src["rapid_transports"]
+    assert r.url == ("https://fichiers.numerique.gouv.fr/media/item/52769ce4-e99d-4a0b-a6f0-ba6a88bbe54b/"
+                     "RAPID_transports_v2024-2.nc")
+    assert r.filename.replace("\\", "/").endswith("pypisces_data/amoc/RAPID_transports_v2024-2.nc")
+    assert "amoc" in pp.download_settings()["pypisces_data"]
+    st = pp.observation_status()
+    assert "rapid_transports" in set(st.name)
