@@ -79,6 +79,69 @@ def analytic_sp(lon, lat, z):
     return 34.7 + (surf - 34.7) * np.exp(-z / 300) + aaiw
 
 
+def analytic_po4(lon, lat, z, month=6.5):
+    """PO4 in umol/L: Redfield-like NO3/16 with a small excess (N* < 0)."""
+    return analytic_no3(lon, lat, z, month) / 15.0 + 0.08
+
+
+def analytic_si(lon, lat, z, month=6.5):
+    """Silicate in umol/L: Southern Ocean surface maximum, North Pacific deep maximum."""
+    lon = wrap_lon(np.asarray(lon, float))
+    so = 60 * np.exp(-((lat + 62) / 9) ** 2) * (1 + 0.2 * np.cos(2 * np.pi * (month - 9) / 12))
+    npac = 80 * np.exp(-((lat - 30) / 25) ** 2) * ((lon > 120) | (lon < -110))
+    deep = 30 + 90 * (lat < 40) * np.exp(-((lat - 10) / 60) ** 2) + npac
+    return so * np.exp(-z / 200) + 1.5 + deep * (1 - np.exp(-z / 900))
+
+
+def analytic_nh4(lon, lat, z, month=6.5):
+    """NH4 in umol/L: subsurface maximum (~0.3) near 50 m, larger in summer."""
+    season = 1 + 0.5 * np.cos(2 * np.pi * (month - 7) / 12) * np.sign(lat) * np.abs(np.sin(np.deg2rad(lat)))
+    return 0.02 + 0.3 * season * np.exp(-((z - 50) / 40) ** 2) * (0.5 + 0.5 * np.cos(np.deg2rad(lat)) ** 2)
+
+
+def analytic_dic(lon, lat, z, month=6.5):
+    """DIC in umol/kg: low warm surface waters, +~260 at depth."""
+    season = 15 * np.cos(2 * np.pi * (month - 2) / 12) * np.sign(lat) * np.abs(np.sin(np.deg2rad(lat)))
+    surf = 2100 - 140 * np.cos(np.deg2rad(lat)) ** 2 + season
+    return surf * np.exp(-z / 300) + (2280 - 30 * (lat > 40)) * (1 - np.exp(-z / 300))
+
+
+def analytic_alk(lon, lat, z):
+    """Total alkalinity in umol/kg, ~ proportional to salinity."""
+    return 2300 / 35.0 * analytic_sp(lon, lat, z) + 60 * (1 - np.exp(-z / 1000))
+
+
+def add_bgc_to_ptrc(path, bias=1.02, seed=21):
+    """Add PO4, Si, NH4, DIC and Alkalini (mmol/m3) to a synthetic ptrc file
+    written by :func:`make_ptrc` (rewritten in place); the model is ~2 %
+    high (``bias``) relative to the WOA/GLODAP-like analytic fields."""
+    import os
+    ds = xr.open_dataset(path).load()
+    ds.close()
+    lon, lat = ds.nav_lon.values.astype(float), ds.nav_lat.values.astype(float)
+    z = ds.deptht.values.astype(float)[:, None, None]
+    land = ds["NO3"].isel(time_counter=0).values == 0
+    rng = np.random.default_rng(seed)
+    out = {k: np.empty(ds["NO3"].shape, "f4") for k in ("PO4", "Si", "NH4", "DIC", "Alkalini")}
+    for t, ti in enumerate(pd.DatetimeIndex(ds.time_counter.values)):
+        m = ti.month + 0.5
+        noise = 1 + 0.01 * rng.standard_normal(land.shape)
+        out["PO4"][t] = bias * analytic_po4(lon, lat, z, m) * noise
+        out["Si"][t] = bias * analytic_si(lon, lat, z, m) * noise
+        out["NH4"][t] = analytic_nh4(lon, lat, z, m) * noise
+        out["DIC"][t] = 1.025 * (analytic_dic(lon, lat, z, m) + 10) * (1 + 0.002 * rng.standard_normal(land.shape))
+        out["Alkalini"][t] = 1.025 * (analytic_alk(lon, lat, z) - 15) * (1 + 0.001 * rng.standard_normal(land.shape))
+    names = {"PO4": "Phosphate Concentration", "Si": "Silicate Concentration", "NH4": "Ammonium Concentration",
+             "DIC": "Dissolved inorganic Concentration", "Alkalini": "Total Alkalinity Concentration"}
+    for k, v in out.items():
+        ds[k] = (ds["NO3"].dims, np.where(land[None], 0.0, v).astype("f4"),
+                 {"long_name": names[k], "units": "mmol/m3"})
+    tmp = path + ".tmp"
+    ds.to_netcdf(tmp, encoding={k: {"zlib": True, "complevel": 1} for k in ds.data_vars})
+    os.replace(tmp, path)
+    return path
+
+
 def analytic_dfe(lon, lat, z, month=6.5):
     """Dissolved iron (nmol/L): depleted surface (except under the Saharan dust
     plume and near coasts), ~0.6-0.7 nmol/L at depth."""
@@ -251,6 +314,22 @@ def _woa_field(var, LON, LAT, Z, month, bias, rng):
         seas = np.mean([5 * np.cos(2 * np.pi * (m + 0.5 - 3) / 12) for m in months]) * np.exp(-Z / 100)
         f = analytic_o2(LON, LAT, Z) + seas
         return f / 1.025 + bias + rng.standard_normal(np.broadcast_shapes(f.shape, LON.shape))
+    if var in ("p", "i"):
+        fn = analytic_po4 if var == "p" else analytic_si
+        f = np.mean([fn(LON, LAT, Z, m + 0.5) for m in months], axis=0) / 1.025
+        b = bias / 15.0 if var == "p" else bias
+        return np.maximum(f + b + (0.05 if var == "p" else 1.0) * rng.standard_normal(f.shape), 0.0)
+    if var in ("A", "O"):                                   # AOU / O2 solubility (µmol/kg)
+        import gsw
+        pt = np.mean([analytic_pt(LON, LAT, Z, m + 0.5) for m in months], axis=0)
+        sp = np.broadcast_to(analytic_sp(LON, LAT, Z), pt.shape)
+        p = gsw.p_from_z(-np.broadcast_to(Z, pt.shape), np.broadcast_to(LAT, pt.shape))
+        sa = gsw.SA_from_SP(sp, p, LON, LAT)
+        sat = gsw.O2sol(sa, gsw.CT_from_pt(sa, pt), p, LON, LAT)
+        if var == "O":
+            return sat
+        o2 = _woa_field("o", LON, LAT, Z, month, bias, rng)
+        return sat - o2
     if var in ("t", "s"):
         import gsw
         pt = np.mean([analytic_pt(LON, LAT, Z, m + 0.5) for m in months], axis=0) + 0.3 * bias
@@ -295,7 +374,11 @@ def make_woa(var="n", dlon=1.0, dlat=1.0, bias=2.0, seed=1, monthly=False, seama
                              "long_name": {"n": "Objectively analyzed mean fields for moles_concentration_of_nitrate",
                                            "o": "Objectively analyzed mean fields for dissolved oxygen",
                                            "t": "Objectively analyzed mean fields for sea_water_temperature",
-                                           "s": "Objectively analyzed mean fields for salinity"}[var]})
+                                           "s": "Objectively analyzed mean fields for salinity",
+                                           "p": "Objectively analyzed mean fields for moles_concentration_of_phosphate",
+                                           "i": "Objectively analyzed mean fields for moles_concentration_of_silicate",
+                                           "A": "Objectively analyzed mean fields for apparent_oxygen_utilization",
+                                           "O": "Objectively analyzed mean fields for oxygen_saturation"}[var]})
     return xr.Dataset({f"{var}_an": da})
 
 
@@ -1504,7 +1587,7 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
                                                                                   # writes other files in synthetic/
     os.makedirs(d, exist_ok=True)
     p = lambda *a: os.path.join(d, *a)                                       # noqa: E731
-    stamp = p(".tutorial_files_complete_v7")           # v7: RAPID_transports-like file (amoc_depth_1m)
+    stamp = p(".tutorial_files_complete_v8")           # v8: PO4/Si/NH4/DIC/Alk + WOA p, i, A (assessment)
     if overwrite or not os.path.exists(stamp):
         f = write_demo_files(d, seamask=seamask)                             # grid, ptrc, grid_T/U/V, WOA, MLD...
         mesh = xr.open_dataset(f["mesh"])
@@ -1525,12 +1608,17 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
         make_rapid_like(p("rapid", "moc_transports_like.nc"), xr.DataArray(psi_t, dims="time", coords={"time": gv_t}))
         make_rapid_transports_like(p("pypisces_data", "amoc", "RAPID_transports_v2024-2.nc"),
                                    xr.DataArray(psi_t, dims="time", coords={"time": gv_t}))
+        add_bgc_to_ptrc(p("ORCA2_1m_ptrc_T.nc"))
+        for v in "piA":
+            make_woa(v, seamask=seamask).to_netcdf(p(f"woa_{v}00.nc"))
+            make_woa(v, seamask=seamask, monthly=True).to_netcdf(p(f"woa_{v}_monthly.nc"))
         open(stamp, "w").write("synthetic tutorial files complete\n")
     model = {"mesh": p("mesh_mask.nc"), "ptrc": p("ORCA2_1m_ptrc_T.nc"), "diad": p("ORCA2_1m_diad_T.nc"),
              "gridT": p("ORCA2_1m_grid_T.nc"), "gridU": p("ORCA2_1m_grid_U.nc"), "gridV": p("ORCA2_1m_grid_V.nc"),
              "icemod": p("ORCA2_1m_icemod.nc"), "ssh": p("ORCA2_1m_SSH.nc"), "diaptr": p("ORCA2_1m_diaptr.nc")}
     obs = {"woa_t": p("woa_t00.nc"), "woa_s": p("woa_s00.nc"), "woa_o": p("woa_o00.nc"), "woa_n": p("woa_n00.nc"),
-           "woa_monthly": {v: p(f"woa_{v}_monthly.nc") for v in "nots"},
+           "woa_p": p("woa_p00.nc"), "woa_i": p("woa_i00.nc"), "woa_A": p("woa_A00.nc"),
+           "woa_monthly": {v: p(f"woa_{v}_monthly.nc") for v in "notspiA"},
            "socat": p("SOCAT_like_monthly.nc"), "glodap": p("GLODAP_like.nc"), "glodap_mapped": p("glodap_mapped"),
            "mld_deboyer": p("mld_dr003_ref10m_like.nc"), "mld_sallee": p("GlobalML_Climato_like.mat"),
            "mld_sallee_trend": p("GlobalML_Trend_like.mat"),

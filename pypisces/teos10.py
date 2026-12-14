@@ -142,6 +142,48 @@ def freezing_temperature(SA, p, saturation_fraction=1.0):
         long_name="Freezing Conservative Temperature", units="degC")
 
 
+def potential_temperature(temp, sal, temp_kind="auto", sal_kind="auto"):
+    """Potential temperature θ (°C, reference 0 dbar) from temperature and
+    salinity (e.g. WOA in-situ ``t_an`` and ``s_an``), to compare with the
+    NEMO EOS-80 potential temperature."""
+    _need_gsw()
+    ts = to_teos10(temp, sal, temp_kind=temp_kind, sal_kind=sal_kind)
+    out = _ufunc(gsw.pt_from_CT, ts["SA"], ts["CT"]).where(temp.notnull()).rename("theta")
+    out.attrs = {"standard_name": "sea_water_potential_temperature", "long_name": "Potential temperature",
+                 "units": "degC"}
+    return out
+
+
+def oxygen_solubility(temp, sal, temp_kind="auto", sal_kind="auto"):
+    """Oxygen solubility (saturation concentration in equilibrium with air,
+    µmol/kg; Garcia and Gordon 1992, TEOS-10 ``gsw.O2sol``) from temperature
+    and salinity, as :func:`to_teos10` reads them."""
+    _need_gsw()
+    ts = to_teos10(temp, sal, temp_kind=temp_kind, sal_kind=sal_kind)
+    lon, lat = temp["lon"], temp["lat"]
+    out = _ufunc(gsw.O2sol, ts["SA"], ts["CT"], ts["p"], lon, lat)
+    out = out.where(temp.notnull()).rename("O2sol")
+    out.attrs = {"long_name": "Oxygen solubility (Garcia and Gordon 1992)", "units": "umol/kg"}
+    return out
+
+
+def aou(o2, temp, sal, temp_kind="auto", sal_kind="auto"):
+    """Apparent Oxygen Utilisation = O2 solubility - O2, in the units of
+    ``o2`` (model per-volume units such as mmol/m3, converted with the
+    in-situ density of each cell, or per-mass units µmol/kg)."""
+    from .obs import parse_units, seawater_density
+    sat = oxygen_solubility(temp, sal, temp_kind, sal_kind)                     # µmol/kg
+    kind, factor = parse_units(o2.attrs.get("units", "mmol/m3"))
+    if kind == "mass":                                                           # factor: to mol/kg
+        sat_u = sat * 1e-6 / factor
+    else:                                                                        # per volume, factor: to mol/m3
+        rho = seawater_density(temp, sal, "insitu", temp_kind, sal_kind)
+        sat_u = sat * 1e-6 * rho / factor                                        # µmol/kg * kg/m3 -> mol/m3 -> units
+    out = (sat_u - o2).rename("AOU")
+    out.attrs = {"long_name": "Apparent Oxygen Utilisation", "units": o2.attrs.get("units", "mmol/m3")}
+    return out
+
+
 # --------------------------------------------------------------- T-S plots
 def _flat(ds, weights, color):
     sa, ct = ds["SA"], ds["CT"]

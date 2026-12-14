@@ -53,7 +53,11 @@ from .regions import (
     download_meow_ppow, find_meow_ppow, mask_status, write_shapefile, download_masks, read_polygons, read_polygons_native, wwf_arctic_masks, WWF_ARCTIC_CRS,
 )
 
-from .teos10 import to_teos10, sigma, pressure, freezing_temperature, plot_ts, find_model_ts
+from . import assessment
+from .assessment import (map_comparison, on_obs_grid, assess_field, plot_basin_profiles, basin_profiles,
+                         plot_zonal_comparison, zonal_comparison, plot_series_comparison, plot_taylor, summary_table,
+                         area_mean_series, area_series)
+from .teos10 import to_teos10, sigma, pressure, freezing_temperature, plot_ts, find_model_ts, oxygen_solubility, aou, potential_temperature
 from .taylor import taylor_stats, taylor_diagram, TaylorDiagram
 from .currents import (
     uv_to_t, rotate_to_geo, rotate_to_grid, geo_currents, geostrophic_from_ssh, geostrophic_from_adt, open_altimetry,
@@ -94,4 +98,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.33.1"
+__version__ = "0.34.0"

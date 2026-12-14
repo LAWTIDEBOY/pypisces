@@ -2362,3 +2362,81 @@ def test_rapid_in_download_list():
     assert "amoc" in pp.download_settings()["pypisces_data"]
     st = pp.observation_status()
     assert "rapid_transports" in set(st.name)
+
+
+# ------------------------------------------------------------------ general assessment
+def test_oxygen_solubility_aou_potential_temperature():
+    lat = xr.DataArray([0.0, 60.0], dims="lat")
+    lon = xr.DataArray([0.0], dims="lon")
+    F = lambda da: float(da.squeeze())                              # noqa: E731
+    depth = xr.DataArray([0.0, 1000.0], dims="depth")
+    coords = {"depth": depth, "lat": lat, "lon": lon}
+    t = xr.DataArray(np.array([[[25.0], [5.0]], [[5.0], [3.0]]]), dims=("depth", "lat", "lon"), coords=coords,
+                     attrs={"standard_name": "sea_water_temperature"})
+    s = xr.full_like(t, 35.0).assign_attrs(standard_name="sea_water_salinity")
+    sat = pp.oxygen_solubility(t, s)
+    assert 190 < F(sat.isel(depth=0, lat=0)) < 215 and 300 < F(sat.isel(depth=0, lat=1)) < 340
+    o2 = (sat * 1.025).assign_attrs(units="mmol/m3")               # ~saturated, per volume
+    a = pp.aou(o2, t, s)
+    assert a.attrs["units"] == "mmol/m3" and float(abs(a.isel(depth=0)).max()) < 2.0
+    th = pp.potential_temperature(t, s)
+    assert F(th.isel(depth=1, lat=0)) < 5.0 and np.isclose(F(th.isel(depth=0, lat=0)), 25.0, atol=1e-6)
+
+
+def _regular(values, lat, lon, name="x"):
+    return xr.DataArray(values, dims=("lat", "lon"), coords={"lat": lat, "lon": lon}, name=name)
+
+
+def test_map_comparison_and_zonal_regular():
+    lat, lon = np.arange(-89.5, 90, 1.0), np.arange(-179.5, 180, 1.0)
+    base = np.cos(np.deg2rad(lat))[:, None] * np.ones(lon.size)
+    o = _regular(10 * base, lat, lon).assign_attrs(units="u")
+    m = (o + 1.0).assign_attrs(units="u")
+    fig, axes, st = pp.map_comparison(m, o, name="test")
+    assert len(axes) == 3 and np.isclose(st["bias"], 1.0) and st["corr"] > 0.999
+    z = pp.zonal_comparison(m, o)
+    assert np.allclose((z.model - z.obs).values, 1.0)
+    fig, axes, st = pp.map_comparison(m, o, log=True)
+    assert np.isclose(st["bias"], float(np.log10(m / o).where(o > 0.01).median()), atol=0.5)
+    import matplotlib.pyplot as plt
+    plt.close("all")
+
+
+def test_zonal_comparison_2d_grid_bins():
+    y, x = np.meshgrid(np.arange(20), np.arange(30), indexing="ij")
+    lat = 50 + y * 2.0 + 0.1 * x
+    lon = -180 + x * 12.0
+    o = xr.DataArray(np.ones((20, 30)), dims=("y", "x"), coords={"lat": (("y", "x"), lat), "lon": (("y", "x"), lon)})
+    m = o * 3
+    z = pp.zonal_comparison(m, o)
+    good = z.n > 0
+    assert np.allclose(z.model.where(good, drop=True), 3.0) and np.allclose(z.obs.where(good, drop=True), 1.0)
+
+
+def test_on_obs_grid_area_series_and_series_plot(grid, ds, files):
+    woa = pp.open_woa(files["woa_n"], "n")
+    on = pp.on_obs_grid(ds.NO3.mean("time"), grid, woa)
+    assert on.dims == woa.dims and int(on.notnull().sum()) <= int(woa.notnull().sum())
+    clim = woa.isel(depth=0).expand_dims(month=np.arange(1, 13))
+    ms, os_ = pp.area_series(ds.NO3.isel(depth=0), grid, clim)
+    assert ms.dims == ("time",) and os_.dims == ("month",) and np.isfinite(ms).all()
+    fig, axes, st = pp.plot_series_comparison(ms, os_)
+    assert "seasonal_corr" in st
+    t = pd.date_range("2000-01-15", periods=36, freq="MS")
+    a = xr.DataArray(np.sin(np.arange(36)), dims="time", coords={"time": t})
+    fig, axes, st = pp.plot_series_comparison(a + 1, a.isel(time=slice(12, None)))
+    assert st["n_months"] == 24 and np.isclose(st["bias"], 1.0) and np.isclose(st["corr"], 1.0)
+    import matplotlib.pyplot as plt
+    plt.close("all")
+
+
+@pytest.mark.skipif(not os.path.exists(RECCAP), reason="RECCAP2 file not available")
+def test_assess_field_and_summary(grid, ds, files):
+    woa = pp.to_model_units(pp.open_woa(files["woa_n"], "n"), density=1025.0)
+    res = pp.assess_field(ds.NO3.mean("time"), woa, grid, "Nitrate", depths=(0,), show=False)
+    assert {"on_obs", "taylor", "profiles", "zonal", "stats"} <= set(res)
+    assert set(res["profiles"].region.values) >= {"Atlantic", "Pacific"} or res["profiles"].sizes["region"] == 5
+    tab = pp.summary_table({"NO3": res})
+    assert list(tab.index) == ["Nitrate"] and abs(tab.loc["Nitrate", "bias"]) < 5
+    import matplotlib.pyplot as plt
+    plt.close("all")
