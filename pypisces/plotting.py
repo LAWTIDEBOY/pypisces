@@ -83,7 +83,8 @@ _WARNED_NO_LAND = []
 
 
 def add_land_and_coastlines(ax, land=None, coastlines=None, extent_deg=None, land_color=None, scale=None,
-                            coast_kwargs=None, land_mask_drawn=False, background=None, land_zorder=1):
+                            coast_kwargs=None, land_mask_drawn=False, background=None, land_zorder=1,
+                            below_surface=False):
     """Land and coastlines of a map, following :data:`MAP_DEFAULTS` (see
     there). The axes background (cells without value that are not land:
     "no data") is ``background`` (white by default); the land is drawn in
@@ -91,7 +92,9 @@ def add_land_and_coastlines(ax, land=None, coastlines=None, extent_deg=None, lan
     ``land_mask_drawn``: the caller already drew the land from a mask. When
     there is neither, the cells without value are shown in the land colour
     (as before), with a warning. Returns ``(land_scale, coast_scale)`` (None
-    when not drawn from Natural Earth)."""
+    when not drawn from Natural Earth). ``below_surface``: the field is below
+    the sea surface; its missing cells include the shelf, which must not be
+    painted as land, so the fallback above is not used."""
     from . import naturalearth as ne
     land = MAP_DEFAULTS["land"] if land is None else land
     coastlines = MAP_DEFAULTS["coastlines"] if coastlines is None else coastlines
@@ -109,7 +112,7 @@ def add_land_and_coastlines(ax, land=None, coastlines=None, extent_deg=None, lan
             land_scale = "110m"
     elif land == "auto":
         land_scale = ne.add_land(ax, color, scale, extent_deg=extent_deg, zorder=land_zorder)
-    if land is not False and land_scale is None and not land_mask_drawn:
+    if land is not False and land_scale is None and not land_mask_drawn and not below_surface:
         ax.set_facecolor(color)               # no land source: cells without values drawn as land
         if not _WARNED_NO_LAND:
             _WARNED_NO_LAND.append(True)
@@ -297,6 +300,9 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     values = da.values
     if lon.ndim == 1:
         lon, lat = np.meshgrid(lon, lat)
+        if da.dims[0] in ("lon", "longitude", "x"):    # (lon, lat) field
+            lon, lat = lon.T, lat.T
+    lon0, lat0 = lon, lat                              # before polar cropping / seam column
     azimuthal = type(ax.projection).__name__ in _AZIMUTHAL
     if polar is not None:  # keep only the rows that reach the plotted cap (+ margin)
         cap = (lat >= lat_limit - 10) if polar == "north" else (lat <= lat_limit + 10)
@@ -368,7 +374,7 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
         land_mask = MAP_DEFAULTS.get("land_mask")
     if land_mask is not None and land_mask is not False and land_opt is not False and land_opt != "natural":
         if True:
-            lm = _land_mask_values(land_mask, da)
+            lm = _land_mask_values(land_mask, da, lon0, lat0)
             if lm is not None:
                 if polar is not None:
                     lm = lm[rows]
@@ -384,7 +390,8 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     add_land_and_coastlines(ax, "auto" if land_opt == "natural" else land, coastlines,
                             extent_deg=_extent_deg(extent, lat_limit if polar else None), scale=scale,
                             land_mask_drawn=drawn, background=background,
-                            land_zorder=pm.get_zorder() + 0.2 if land_opt == "natural" else 1)
+                            land_zorder=pm.get_zorder() + 0.2,          # land always over the ocean data
+                            below_surface=_below_surface(da))
     if gridlines:
         gkw = dict(xlocs=np.arange(-180, 180, 30 if polar else 60)) if (polar or azimuthal) else {}
         ax.gridlines(linewidth=0.3, color="0.5", alpha=0.6, draw_labels=False, **gkw)
@@ -401,13 +408,51 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     return fig, ax, pm
 
 
-def _land_mask_values(land_mask, da):
+_LAND_ON_GRID = {}
+
+
+def _below_surface(da):
+    """True when the 2-D field is a level below the surface (scalar depth > 1 m)."""
+    for name in ("depth", "deptht", "z", "lev"):
+        if name in da.coords and da[name].size == 1:
+            try:
+                return float(da[name]) > 1.0
+            except (TypeError, ValueError):
+                return False
+    return False
+
+
+def _land_mask_values(land_mask, da, lon=None, lat=None):
     """Boolean land array matching the 2-D field ``da`` (None if it cannot
-    be matched)."""
+    be matched). The land is always the land at the surface (sea level), not
+    at the depth of the field: shelf cells shallower than that depth are not
+    land. With an :class:`~pypisces.ORCAGrid` and a field on another grid
+    (e.g. a regular 1° grid), each point takes the surface land/sea of the
+    nearest model cell."""
     m = land_mask
-    if hasattr(m, "mask2d"):                       # ORCAGrid
-        m = ~m.mask2d.astype(bool)
+    if hasattr(m, "mask2d"):                       # ORCAGrid: surface land
+        land = ~m.mask2d.values.astype(bool)
+        if land.shape == da.shape:
+            return land
+        if lon is None or lat is None or np.shape(lon) != da.shape:
+            return None
+        key = (id(m), np.shape(lon), float(np.nanmean(lon)), float(np.nanmean(lat)))
+        if key not in _LAND_ON_GRID:
+            from scipy.spatial import cKDTree
+            from .grid import lonlat_to_xyz
+            src = lonlat_to_xyz(m.lon.values.ravel(), m.lat.values.ravel())
+            ok = np.isfinite(src).all(axis=1)
+            tree = cKDTree(src[ok])
+            dist, idx = tree.query(lonlat_to_xyz(np.ravel(lon), np.ravel(lat)))
+            step = np.deg2rad(float(getattr(m, "nominal_resolution_km", 100.0)) / 111.0)
+            out = land.ravel()[ok][idx] & (dist < 3 * max(step, 1e-3))
+            if len(_LAND_ON_GRID) > 8:
+                _LAND_ON_GRID.clear()
+            _LAND_ON_GRID[key] = out.reshape(np.shape(lon))
+        return _LAND_ON_GRID[key]
     vals = np.asarray(getattr(m, "values", m)).astype(bool)
+    if "depth" in getattr(m, "dims", ()):          # a 3-D mask: take the surface
+        vals = np.asarray(m.isel(depth=0).values).astype(bool)
     vals = np.squeeze(vals)
     return vals if vals.shape == da.shape else None
 

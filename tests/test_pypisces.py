@@ -2275,3 +2275,21 @@ def test_plot_map_natural_land(grid, ds):
     assert n_mesh == 1                                  # no model-land layer
     assert not z or min(z) > pm.get_zorder()            # Natural Earth land over the data (when on disk)
     plt.close(fig)
+
+
+def test_plot_map_land_is_surface_land_on_top(grid, ds):
+    import matplotlib.pyplot as plt
+    from pypisces.plotting import _land_mask_values
+    k = int(np.argmax((grid.mask2d & ~grid.mask).sum(("y", "x")).values > 0))   # first level with shelf
+    f = ds.NO3.isel(time=0, depth=k)
+    lm = _land_mask_values(grid, f)
+    assert (lm == ~grid.mask2d.values).all()                     # surface land, not the land at that depth
+    fig, ax, pm = pp.plot_map(f, land="mask", land_mask=grid)
+    others = [c for c in ax.collections if c is not pm]
+    assert others and all(c.get_zorder() > pm.get_zorder() for c in others)    # land over the data
+    plt.close(fig)
+    rg = pp.RegularRegridder(grid, dlon=5, dlat=5)
+    fr = rg(f)
+    lon, lat = np.meshgrid(fr.lon.values, fr.lat.values)
+    lr = _land_mask_values(grid, fr, lon, lat)
+    assert lr.shape == fr.shape and 0.1 < lr.mean() < 0.6

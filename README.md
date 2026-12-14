@@ -1341,6 +1341,12 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 * **Maps on the native grid** draw each cell with `pcolormesh`; very distorted
   cells near the north fold may show small artefacts at high latitude: plot the
   regridded field (`regrid_to_regular`) for publication maps of the Arctic.
+* **Land is the land at sea level and is drawn over the data.** On a map of a
+  level below the surface (e.g. 100 m), the shelf shallower than that level is
+  not land: it stays in the background colour (white), and only the surface
+  land (model `tmask` at the first level, and Natural Earth) is grey, on top of
+  the ocean field. Fields on another grid (e.g. regridded to 1°) take the
+  surface land of the nearest model cell when `land_mask` is the grid.
 * **Precise land on maps.** `pp.plot_map(da, land="natural", scale="50m")`, or for every map
   `pp.plotting.MAP_DEFAULTS.update(land="natural", scale="50m")`; for regional
   maps `scale="10m"` after `pp.download_natural_earth(scales=("110m", "50m", "10m"))`;
