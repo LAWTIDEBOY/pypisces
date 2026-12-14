@@ -2129,3 +2129,82 @@ def test_atlantic_mask_real_coasts(tmp_path):
     assert not atl[(np.abs(lat + 20) < 3) & (np.abs(lon - 80) < 5)].any()       # Indian
     assert not atl[(np.abs(lat - 35) < 2) & (np.abs(lon - 18) < 3)].any()       # Mediterranean
     assert atl[(lat > 80)].any()                                                 # Arctic included
+
+
+# ---------------------------------------------------------------- performance helpers (0.30)
+def test_blocked_stats_match_unblocked(grid, ds, monkeypatch):
+    """Row-blocked weighted statistics equal the single-block result."""
+    da = ds.NO3.load()
+    ref = pp.horizontal_stat(da, grid, ["mean", "std", "q10"]).load()
+    zref = pp.zonal_stat(da.isel(time=0), grid, ["mean", "median"], dlat=5).load()
+    monkeypatch.setattr(st, "BLOCK_ELEMENTS", 5000)          # forces many small blocks
+    blk = pp.horizontal_stat(da, grid, ["mean", "std", "q10"]).load()
+    zblk = pp.zonal_stat(da.isel(time=0), grid, ["mean", "median"], dlat=5).load()
+    xr.testing.assert_allclose(ref, blk)
+    xr.testing.assert_allclose(zref, zblk)
+
+
+def test_sparse_regrid_matches_dense(grid, ds):
+    """The sparse-matrix regridding equals the explicit inverse-distance weighting."""
+    rg = pp.RegularRegridder(grid, dlon=5, dlat=5)
+    pi = rg._interp
+    field = ds.NO3.isel(time=0, depth=0).load()
+    out = rg(field).values
+    v = field.values.ravel()[pi.idx]
+    w = np.where(np.isfinite(v) & (pi.w > 0), pi.w, 0.0)
+    den = w.sum(-1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        dense = np.where(den > 0, np.nansum(np.where(w > 0, v, 0) * w, -1) / den, np.nan).reshape(out.shape)
+    np.testing.assert_allclose(out, dense, rtol=1e-6, atol=1e-6, equal_nan=True)
+    assert np.isfinite(out).mean() > 0.3
+
+
+def test_compute_once_keeps_structure(ds):
+    a, (b, c) = pp.compute_once(ds.NO3.mean("time"), [ds.O2.mean("time"), ds.NO3.isel(time=0)])
+    assert isinstance(a.data, np.ndarray) and isinstance(b.data, np.ndarray) and isinstance(c.data, np.ndarray)
+    xr.testing.assert_allclose(a, ds.NO3.mean("time").load())
+    single = pp.compute_once(ds.O2.isel(time=0))
+    assert isinstance(single, xr.DataArray)
+
+
+def test_cached_model_roundtrip(files, grid, tmp_path, monkeypatch):
+    monkeypatch.setenv("PYPISCES_DATA_DIR", str(tmp_path))
+    d = pp.open_nemo(files["ptrc"], grid=grid)
+    m1 = pp.cached_model(d[["NO3", "O2"]], "mean", verbose=False)
+    xr.testing.assert_allclose(m1.NO3, d.NO3.mean("time").load())
+    assert m1.NO3.attrs.get("units") == d.NO3.attrs.get("units")
+    saved = list((tmp_path / "derived").glob("model_*_mean_*.nc"))
+    assert len(saved) == 1
+    m2 = pp.cached_model(d[["NO3", "O2"]], "mean", verbose=False)        # read back from disk
+    xr.testing.assert_allclose(m1, m2)
+    c = pp.cached_model(d[["NO3"]], "climatology", verbose=False)
+    xr.testing.assert_allclose(c.NO3, pp.climatology(d.NO3).load())
+    y0 = int(d.time.dt.year.min())
+    m3 = pp.cached_model(d[["NO3"]], "mean", years=(y0, y0), verbose=False)
+    xr.testing.assert_allclose(m3.NO3, d.NO3.sel(time=str(y0)).mean("time").load())
+
+
+def test_plot_map_fast_seam(grid, ds):
+    import matplotlib.pyplot as plt
+    import cartopy.crs as ccrs
+    f = ds.NO3.isel(time=0, depth=0)
+    for proj in (ccrs.Robinson(), ccrs.Robinson(-160), ccrs.PlateCarree(100)):
+        fig = plt.figure()
+        ax = fig.add_subplot(projection=proj)
+        _, ax, pm = pp.plot_map(f, ax=ax)
+        arr = np.ma.getmaskarray(pm.get_array())
+        assert 0 < arr.mean() < 0.9            # something drawn, the seam cells left out
+        fig.canvas.draw()
+        plt.close(fig)
+    fig, ax, pm = pp.plot_map(f, seam="exact")
+    plt.close(fig)
+
+
+def test_job_resources(monkeypatch):
+    r = pp.job_resources()
+    assert r["cores"] >= 1 and r["memory_bytes"] > 0
+    monkeypatch.setenv("SLURM_JOB_ID", "1")
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "1")
+    monkeypatch.setenv("SLURM_MEM_PER_NODE", "2048")
+    r = pp.job_resources()
+    assert r["cores"] == 1 and r["source"] == "slurm" and r["memory_bytes"] <= 2048 * 2**20

@@ -286,8 +286,7 @@ volume, vertical, zonal and meridional statistics, quantiles, regions,
 regridding) works chunk by chunk, so datasets larger than memory stream through.
 
 ```python
-from dask.distributed import Client
-client = Client(n_workers=8, threads_per_worker=1, memory_limit="4GB")   # optional, recommended for big jobs
+client = pp.start_cluster()   # optional, recommended for big jobs: process workers sized from SLURM/PBS
 
 ds = pp.open_nemo("ORCA025_1d_*_ptrc_T.nc", grid=grid, variables=["NO3", "O2"])
 o2 = pp.volume_stat(ds.O2, grid, "integral", zmax=1000)      # lazy
@@ -330,6 +329,59 @@ o2 = o2.compute()                                             # reads and reduce
 * Chunk sizes of 50–200 MB work well. A whole ORCA025 3-D field (75 levels) is
   about 440 MB per time step, so automatic chunking splits it over depth;
   ORCA2 monthly files usually fit in one chunk.
+
+## Performance
+
+Measured on an ORCA1-size run (1°, 75 levels, 12 monthly grid_T files, 2 CPUs),
+pypisces 0.29 → 0.30:
+
+| step | 0.29 | 0.30 |
+|---|---|---|
+| MEOW ecoregions, mean of a 4-D field | 13.7 s | 1.1 s |
+| zonal mean, 4-D | 5.2 s | 1.5 s |
+| volume mean by region, 0–100 m | 2.8 s | 1.3 s |
+| horizontal q10/q90, 4-D | out of memory | 6.2 s |
+| regridding to 1°, 4-D | 4.3 s | 1.3 s |
+| T–S workflow on lazy files | 6.9 s | 4.4 s |
+| global map, native grid | 2.0 s | 0.3–0.8 s |
+| time mean of a run, 2nd session (`cached_model`) | 7.6 s | 0.03–1.7 s |
+
+What changed and how to use it:
+
+* **Compute once, keep on disk: `pp.cached_model`.** Every `.mean("time")` on
+  a lazy run reads all the files again. `pp.cached_model(ds, "mean")` (or
+  `"climatology"`, `"annual"`; `years=(2010, 2019)`) computes all the
+  variables of `ds` in one pass, saves the result in `data/derived/` and returns
+  it in memory; the next session reads that file. It is rebuilt when a run file
+  is newer, or when the variables, years or file list change.
+* **One pass for several results: `pp.compute_once(a, b, ...)`.** Computes
+  lazy results together (shared reads); used by `plot_comparison`,
+  `plot_profile`, `plot_timeseries` and `plot_ts`. Same as `dask.compute`, but
+  keeps lists and returns xarray objects.
+* **Statistics by region / latitude band** use a sparse group matrix and work
+  in blocks of rows (`pp.stats.BLOCK_ELEMENTS`), without copying the field.
+* **Regridding** applies the interpolation weights as a sparse matrix.
+* **Maps.** `plot_map(..., seam="fast")` (default, `MAP_DEFAULTS["seam"]`)
+  draws native-grid maps in projected coordinates and leaves the 2–3 cells
+  along the map edge blank; `seam="exact"` lets cartopy split those cells (about
+  3x slower).
+* **Cluster: `pp.start_cluster()`.** dask `LocalCluster` of process workers
+  (1 thread each), the number of workers and the memory taken from the SLURM /
+  PBS job (`SLURM_CPUS_PER_TASK`, `SLURM_MEM_PER_NODE`, `NCPUS`...), the cgroup
+  or the machine (`pp.job_resources()`); spills to `$TMPDIR`; becomes the
+  default scheduler, so `open_nemo` reads files in parallel. `pp.stop_cluster()`.
+* **Benchmark on your run: `examples/benchmark.py`.** Times each main
+  diagnostic on your mesh and files:
+
+  ```bash
+  python examples/benchmark.py --mesh mesh_mask.nc --files "/path/run/*_1m_*grid_T.nc" --years 2010-2014 --cluster --csv timings.csv
+  python examples/benchmark.py --synthetic      # ORCA1-size synthetic run, no data needed
+  ```
+
+  `--meow shapefile` adds the MEOW statistics, `--chunks time=1` tests other
+  chunks, `--only regrid,ts` runs some steps.
+* **Notebook fast mode.** The tutorial computes the model time means once
+  (`YEARS`, `CACHE` at the top of section 3) and reuses them everywhere.
 
 ## Statistics: `stat=`
 
@@ -1233,7 +1285,8 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `chau2022.py` | Chau et al. (2022) pCO2/CO2 flux product: `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
 | `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup`, `points_from_grid` |
 | `periods.py` | model/observation periods: `check_overlap`, `align_months`, `month_index`, `climatology_note` |
-| `derived.py` | cache of derived datasets in `data/derived`: `cached`, `clear_derived` |
+| `derived.py` | cache of derived datasets in `data/derived`: `cached`, `cached_model` (model time means / climatologies), `clear_derived` |
+| `cluster.py` | `start_cluster`, `stop_cluster`, `job_resources` (dask cluster sized from SLURM/PBS) |
 | `regions.py` | `RegionMask`, RECCAP2 and MEOW/PPOW loaders, per-region diagnostics |
 | `teos10.py` | TEOS-10 conversions (`to_teos10`, `sigma`, `freezing_temperature`), `find_model_ts`, `plot_ts` |
 | `taylor.py` | `taylor_stats`, `taylor_diagram`, `TaylorDiagram` |
@@ -1245,7 +1298,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `nsidc0051.py` | NSIDC-0051 v2 maps: `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `nsidc0051_area_extent`, `model_on_nsidc0051`, `plot_nsidc0051` |
 | `seaice.py` | `sea_ice_area_extent`, NSIDC readers (`open_nsidc_daily`, `open_nsidc_monthly`, `load_nsidc`), `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
 | `naturalearth.py` | Natural Earth land/coastlines used when on disk; `download_natural_earth` |
-| `plotting.py` | all plots (incl. `plot_regions`); `MAP_DEFAULTS` to configure coastlines/land |
+| `plotting.py` | all plots (incl. `plot_regions`); `MAP_DEFAULTS` to configure coastlines/land/seam; `compute_once` |
 | `synthetic.py` | synthetic test cases: simple or tripolar ORCA2-like grids (real coastlines from a sea mask), ptrc_T/grid_T, annual and monthly WOA-like files |
 
 ## Notes and caveats

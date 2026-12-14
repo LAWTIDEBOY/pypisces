@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 
+import numpy as np
 import xarray as xr
 
 
@@ -51,6 +52,9 @@ def cached(name, compute, sources=(), params=None, overwrite=False, cache=True, 
     ds = out.to_dataset(name=out.name or "data").assign_attrs(_dataarray=out.name or "data") \
         if isinstance(out, xr.DataArray) else out
     ds = ds.assign_attrs(pypisces_params=key, pypisces_sources=";".join(map(str, sources)))
+    for obj in [ds] + [ds[v] for v in ds.variables]:              # netCDF attributes: str, numbers, arrays only
+        obj.attrs = {k: (str(v) if isinstance(v, (bool, np.bool_)) else v) for k, v in obj.attrs.items()
+                     if v is not None and isinstance(v, (str, int, float, np.number, np.ndarray, list, tuple, bool, np.bool_))}
     tmp = path + ".tmp"
     enc = {v: {"zlib": True, "complevel": 4} for v in ds.data_vars if ds[v].dtype.kind in "fiu"}
     ds.to_netcdf(tmp, encoding=enc)
@@ -73,3 +77,71 @@ def clear_derived(pattern="*"):
     for f in files:
         os.remove(f)
     return files
+
+
+# ------------------------------------------------------------ model fields
+_MODEL_KINDS = ("mean", "climatology", "annual")
+
+
+def _files_of(obj):
+    files = obj.attrs.get("source_files", "")
+    if not files and isinstance(obj, xr.Dataset):
+        files = next((obj[v].attrs.get("source_files", "") for v in obj.data_vars), "")
+    return [f for f in str(files).split(";") if f]
+
+
+def cached_model(obj, kind="climatology", years=None, name=None, cache=True, overwrite=False, verbose=True):
+    """Time mean, monthly climatology or annual means of model output,
+    computed **once** (one pass over the files for every variable of a
+    Dataset) and saved in ``data/derived``; later calls, sessions and
+    notebook sections read the small saved file instead of the run.
+
+    ``obj``: DataArray or Dataset from :func:`pypisces.open_nemo` (it records
+    the files read). ``kind``: ``"mean"`` (time mean), ``"climatology"``
+    (12 calendar months, dimension ``month``), ``"annual"`` (``year``,
+    month-length weighted). ``years``: ``(first, last)`` to keep only these
+    years. The cache is recomputed when a run file is newer than it, when
+    files are added or removed, or when the arguments or the variables
+    change; ``cache=False`` computes without saving, ``overwrite=True``
+    forces a recompute. ``name``: cache file name (default from the
+    variables, kind, years and a hash of the file list)."""
+    import hashlib
+    from .diagnostics import annual_mean, climatology
+    if kind not in _MODEL_KINDS:
+        raise ValueError(f"kind must be one of {_MODEL_KINDS}")
+    files = _files_of(obj)
+    if years is not None:
+        y0, y1 = (years, years) if isinstance(years, int) else years
+        obj = obj.sel(time=slice(str(y0), str(y1)))
+        if obj.sizes.get("time", 0) == 0:
+            raise ValueError(f"no time step in the years {years}")
+    names = list(obj.data_vars) if isinstance(obj, xr.Dataset) else [obj.name or "data"]
+    tag = hashlib.sha1(";".join(sorted(files)).encode()).hexdigest()[:8] if files else "nofiles"
+    yrs = f"{years[0]}-{years[1]}" if isinstance(years, (tuple, list)) else (str(years) if years else "all")
+    label = "_".join(names) if len(names) <= 4 else f"{len(names)}vars"
+    name = name or f"model_{label}_{kind}_{yrs}_{tag}"
+    t = obj["time"].values
+    params = {"kind": kind, "years": years, "variables": names, "files": tag, "n_time": int(t.size),
+              "first": str(t[0]) if t.size else "", "last": str(t[-1]) if t.size else "",
+              "shape": {k: int(v) for k, v in obj.sizes.items()}}
+
+    def compute():
+        import dask
+        if kind == "mean":
+            out = obj.mean("time", keep_attrs=True)
+        elif kind == "climatology":
+            out = obj.map(climatology) if isinstance(obj, xr.Dataset) else climatology(obj)
+        else:
+            out = obj.map(annual_mean) if isinstance(obj, xr.Dataset) else annual_mean(obj)
+        if isinstance(out, xr.Dataset):
+            for v in out.data_vars:
+                out[v].attrs = dict(obj[v].attrs)
+        else:
+            out = out.assign_attrs(obj.attrs).rename(names[0])
+        out = out.assign_attrs(time_coverage=f"{str(t[0])[:7]} – {str(t[-1])[:7]}" if t.size else "",
+                               pypisces_kind=kind)
+        (out,) = dask.compute(out)                         # one pass over the files for every variable
+        return out.drop_vars([c for c in out.coords if c in ("time_centered",)], errors="ignore")
+
+    out = cached(name, compute, sources=files, params=params, overwrite=overwrite, cache=cache, verbose=verbose)
+    return out.load() if hasattr(out, "load") else out

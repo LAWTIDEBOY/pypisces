@@ -156,7 +156,10 @@ def maredat_points(da, year=2000, name="obs"):
     :func:`pypisces.matchup` against a model monthly climatology
     (``pp.climatology(...)``): ``time`` is the 15th of the climatological
     month in ``year`` (only the month is used)."""
-    s = da.rename(name).to_dataframe()[[name]].dropna().reset_index()
+    vals = np.asarray(da.values)
+    idx = np.nonzero(np.isfinite(vals))          # only the non-empty cells (MAREDAT is >99% empty)
+    s = pd.DataFrame({d: np.asarray(da[d].values)[i] if d in da.coords else i for d, i in zip(da.dims, idx)})
+    s[name] = vals[idx]
     if "month" in s.columns:
         s["time"] = pd.to_datetime({"year": np.full(len(s), year), "month": s["month"].values,
                                     "day": np.full(len(s), 15)})

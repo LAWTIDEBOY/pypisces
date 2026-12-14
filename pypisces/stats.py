@@ -119,19 +119,27 @@ def _axis_quantile(v, wv, valid, sw, q):
     return vlo + np.clip(f, 0, 1) * (vhi - vlo)
 
 
-def group_stats(v, w, group, nb, stats):
-    """Statistics of v (L, N) in ``nb`` groups (group index per column,
-    -1 = excluded). Returns dict of (L, nb) arrays."""
+def _indicator(group, nb):
+    """Sparse (nb, N) matrix summing the columns of each group."""
     group = np.asarray(group).ravel()
     inc = group >= 0
-    N = group.size
-    S = sparse.csr_matrix((np.ones(inc.sum()), (np.flatnonzero(inc), group[inc])), shape=(N, nb))
+    return sparse.csr_matrix((np.ones(inc.sum()), (group[inc], np.flatnonzero(inc))), shape=(nb, group.size))
+
+
+def group_stats(v, w, group, nb, stats, S=None):
+    """Statistics of v (L, N) in ``nb`` groups (group index per column,
+    -1 = excluded). Returns dict of (L, nb) arrays. ``S``: the matrix of
+    :func:`_indicator` (built once by the callers that loop over blocks)."""
+    group = np.asarray(group).ravel()
+    inc = group >= 0
+    if S is None:
+        S = _indicator(group, nb)
     valid = np.isfinite(v) & (w > 0) & inc[None]
     wv = np.where(valid, w, 0.0)
     vv = np.where(valid, v, 0.0)
 
     def gsum(x):
-        return np.asarray(S.T @ x.T).T
+        return np.asarray(S @ x.T).T
 
     sw = gsum(wv)
     cnt = gsum(valid.astype(float))
@@ -214,6 +222,47 @@ def _group_quantile(v, wv, valid, group, nb, sw, q):
     return out
 
 
+# ------------------------------------------------------ block iteration
+#: Elements of the (rows, cells) block processed at once by the reductions:
+#: bounds the memory of the temporaries (~10 arrays of this size, float64).
+BLOCK_ELEMENTS = 2 ** 22
+
+
+def _blocks(v, w, ncore):
+    """Yield (row slice, v block, w block) as 2-D float64 arrays (rows, cells)
+    for v (..., core) and weights w broadcastable to v, without ever
+    broadcasting the weights over all rows (e.g. over time)."""
+    v = np.asarray(v)
+    w = np.asarray(w)
+    lead, core = v.shape[:v.ndim - ncore], v.shape[v.ndim - ncore:]
+    n = int(np.prod(core))
+    L = int(np.prod(lead)) if lead else 1
+    v2 = v.reshape(L, n)
+    w = w.reshape((1,) * (v.ndim - w.ndim) + w.shape)
+    wlead, wcore = w.shape[:len(lead)], w.shape[len(lead):]
+    if wcore != core:                               # weights broadcast over the core dims too (rare)
+        w = np.broadcast_to(w, wlead + core)
+    w2 = np.ascontiguousarray(w).reshape(int(np.prod(wlead)) if wlead else 1, n)
+    rows = np.broadcast_to(np.arange(w2.shape[0]).reshape(wlead), lead).ravel() if lead else np.zeros(1, int)
+    step = max(1, BLOCK_ELEMENTS // max(n, 1))
+    for a in range(0, L, step):
+        b = min(L, a + step)
+        r = rows[a:b]
+        wb = w2[r[0]:r[0] + 1] if (r == r[0]).all() else w2[r]
+        yield slice(a, b), np.asarray(v2[a:b], float), np.broadcast_to(np.asarray(wb, float), (b - a, n))
+
+
+def _blocked(fun, v, w, ncore, stats, lead_shape_out):
+    """Run ``fun(vblock, wblock) -> {stat: (rows, ...)}`` over row blocks and
+    stack the results."""
+    parts = {s: [] for s in stats}
+    for _, vb, wb in _blocks(v, w, ncore):
+        res = fun(vb, wb)
+        for s in stats:
+            parts[s].append(res[s])
+    return {s: np.concatenate(parts[s], axis=0) for s in stats}
+
+
 # ------------------------------------------------------ xarray wrappers
 def _finish(results, stats, single, da, weight_units):
     units = da.attrs.get("units")
@@ -241,10 +290,7 @@ def reduce_axes(da, weights, dims, stat="mean", weight_units=""):
 
     def f(v, w):
         lead = v.shape[:-len(dims)]
-        n = int(np.prod(v.shape[-len(dims):]))
-        v2 = np.asarray(v, float).reshape(-1, n)
-        w2 = np.broadcast_to(np.asarray(w, float), v.shape).reshape(-1, n)
-        res = axis_stats(v2, w2, stats)
+        res = _blocked(lambda vb, wb: axis_stats(vb, wb, stats), v, w, len(dims), stats, lead)
         out = tuple(res[s].reshape(lead) for s in stats)
         return out if len(out) > 1 else out[0]
 
@@ -266,12 +312,11 @@ def reduce_groups(da, weights, dims, group, nb, out_dims, out_shape, out_coords,
     weights = weights.fillna(0.0)
     group = np.asarray(group)
 
+    S = _indicator(group, nb)
+
     def f(v, w):
         lead = v.shape[:-len(dims)]
-        n = int(np.prod(v.shape[-len(dims):]))
-        v2 = np.asarray(v, float).reshape(-1, n)
-        w2 = np.broadcast_to(np.asarray(w, float), v.shape).reshape(-1, n)
-        res = group_stats(v2, w2, group, nb, stats)
+        res = _blocked(lambda vb, wb: group_stats(vb, wb, group, nb, stats, S=S), v, w, len(dims), stats, lead)
         out = tuple(res[s].reshape(lead + tuple(out_shape)) for s in stats)
         return out if len(out) > 1 else out[0]
 

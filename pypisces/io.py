@@ -282,4 +282,8 @@ def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, poi
                 da = ds[v]
                 if {"y", "x"} <= set(da.dims) and ("depth" not in da.dims or da.sizes["depth"] == grid.ds.sizes["depth"]):
                     ds[v] = grid.wet(da, point=point).assign_attrs(da.attrs, grid_point=point)
-    return ds
+    # the files read, kept on every variable: pp.cached_model() recomputes its cache when they change
+    src = ";".join(os.path.abspath(f) for f in files if isinstance(f, str))
+    for v in ds.data_vars:
+        ds[v].attrs["source_files"] = src
+    return ds.assign_attrs(source_files=src)

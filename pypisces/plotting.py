@@ -77,7 +77,8 @@ def get_fig_ax(ax=None, fig=None, figsize=None, projection=None, polar=False):
 #:   ones on disk) or ``"110m"``, ``"50m"``, ``"10m"``.
 #:
 #: Download the shapefiles once with ``pp.download_natural_earth()``.
-MAP_DEFAULTS = {"coastlines": False, "land": "auto", "land_color": "0.6", "background": "white", "scale": "auto"}
+MAP_DEFAULTS = {"coastlines": False, "land": "auto", "land_color": "0.6", "background": "white", "scale": "auto",
+                "seam": "fast"}
 _WARNED_NO_LAND = []
 
 
@@ -209,7 +210,7 @@ _AZIMUTHAL = ("NorthPolarStereo", "SouthPolarStereo", "Stereographic", "Orthogra
 def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap="viridis", vmin=None, vmax=None,
              levels=None, extend="both", robust=True, coastlines=None, land=None, gridlines=True,
              extent=None, colorbar=True, cbar_label=None, title=None, figsize=(10, 5), polar=None, lat_limit=None,
-             circular=None, land_mask=None, background=None, **kwargs):
+             circular=None, land_mask=None, background=None, seam=None, **kwargs):
     """Map of a 2-D field on the native ORCA grid (2-D lon/lat) or on a
     regular grid (1-D lon/lat).
 
@@ -235,10 +236,15 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     continuous across the pole and the ORCA north fold (no wrapping
     artefacts).
 
-    The ORCA longitudes are made continuous along ``x`` so that cartopy
-    handles the cells that cross the map edge; ``pcolormesh`` is used so
-    each model cell is drawn with its true footprint.
+    ``pcolormesh`` is used so each model cell is drawn with its true
+    footprint. ``seam`` (default :data:`MAP_DEFAULTS` ``"fast"``): the cells
+    are drawn in projected coordinates and the one or two cells along the
+    map edge (the seam, e.g. the dateline on a map centred on 0°) are left
+    blank, which is several times faster; ``"exact"`` lets cartopy split
+    those cells at the edge (slow: every such cell is reprojected as a
+    polygon, ~1.5 s per ORCA1 map).
     """
+    seam = MAP_DEFAULTS.get("seam", "fast") if seam is None else seam
     if ccrs is None:
         raise ImportError("plot_map requires cartopy")
     da = da.squeeze()
@@ -266,13 +272,14 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
         lon, lat, values = lon[rows], lat[rows], values[rows]
         values = np.where(cap[rows], values, np.nan)
     data = np.ma.masked_invalid(values)
+    drop = None                                  # cells not drawn (seam), also left out of the land layer
     if azimuthal:  # draw in projected coordinates: continuous across the pole / north fold
         # close the periodic seam (last column -> first column) when the grid is global in x
         from .grid import lonlat_to_xyz
         p0, p1, p2 = (lonlat_to_xyz(lon[:, k], lat[:, k]) for k in (0, -1, 1))
-        seam = np.nanmedian(np.linalg.norm(p0 - p1, axis=-1))
+        gap = np.nanmedian(np.linalg.norm(p0 - p1, axis=-1))
         step = np.nanmedian(np.linalg.norm(p0 - p2, axis=-1))
-        if np.isfinite(seam) and seam < 2.5 * step:
+        if np.isfinite(gap) and gap < 2.5 * step:
             lon = np.concatenate([lon, lon[:, :1]], axis=1)
             lat = np.concatenate([lat, lat[:, :1]], axis=1)
             data = np.ma.concatenate([data, data[:, :1]], axis=1)
@@ -283,15 +290,40 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
         X, Y = np.where(bad, 0.0, X), np.where(bad, 0.0, Y)
         data = np.ma.masked_where(bad | np.ma.getmaskarray(data), data)
         transform = ax.projection
-    else:  # curvilinear: unwrap longitudes along rows, cartopy handles the wrap
+    elif seam == "exact":  # unwrap longitudes along rows, cartopy splits the cells crossing the map edge (slow)
         X, Y = np.rad2deg(np.unwrap(np.deg2rad(lon), axis=-1)), lat
         transform = ccrs.PlateCarree()
+    else:  # fast: projected coordinates, the cells touching the map edge (seam) are left out
+        xyz = ax.projection.transform_points(ccrs.PlateCarree(), lon, lat)
+        X, Y = xyz[..., 0], xyz[..., 1]
+        bad = ~np.isfinite(X) | ~np.isfinite(Y)
+        X, Y = np.where(bad, 0.0, X), np.where(bad, 0.0, Y)
+        width = float(np.diff(ax.projection.x_limits)[0])
+        jump = np.zeros(X.shape, bool)
+        for axis in (0, 1):
+            d = np.abs(np.diff(X, axis=axis)) > 0.25 * width          # neighbours on opposite sides of the seam
+            lo = [slice(None)] * 2
+            hi = [slice(None)] * 2
+            lo[axis], hi[axis] = slice(None, -1), slice(1, None)
+            jump[tuple(lo)] |= d
+            jump[tuple(hi)] |= d
+        # shading="auto" puts the cell corners half-way between neighbouring centres, so the
+        # cells next to a seam pair also get a corner in the middle of the map: drop them too
+        from scipy.ndimage import binary_dilation
+        drop = binary_dilation(bad | jump, structure=np.ones((3, 3), bool))
+        data = np.ma.masked_where(drop | np.ma.getmaskarray(data), data)
+        transform = None          # already projected: plain matplotlib, no cartopy wrapping
+    def _mesh(*a, transform=None, **k):
+        if transform is None:     # bypass GeoAxes.pcolormesh (its seam test reprojects cells as polygons)
+            import matplotlib.axes as maxes
+            return maxes.Axes.pcolormesh(ax, *a, **k)
+        return ax.pcolormesh(*a, transform=transform, **k)
     vmin, vmax = _robust_limits(values, vmin, vmax, robust)
     cmap, norm = _norm(cmap, levels, vmin, vmax, extend)
     kw = dict(transform=transform, cmap=cmap, shading="auto", rasterized=True)
     kw.update(dict(norm=norm) if norm is not None else dict(vmin=vmin, vmax=vmax))
     kw.update(kwargs)
-    pm = ax.pcolormesh(X, Y, data, **kw)
+    pm = _mesh(X, Y, data, **kw)
     land_opt = MAP_DEFAULTS["land"] if land is None else land
     drawn = False
     if land_mask is None:
@@ -306,7 +338,8 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
                     lm = np.concatenate([lm, lm[:, :1]], axis=1)
                 if lm.shape == np.shape(X):
                     color = MAP_DEFAULTS["land_color"]
-                    ax.pcolormesh(X, Y, np.ma.masked_where(~(lm & np.ma.getmaskarray(data)), np.ones(lm.shape)),
+                    show = lm & np.ma.getmaskarray(data) & (True if drop is None else ~drop)
+                    _mesh(X, Y, np.ma.masked_where(~show, np.ones(lm.shape)),
                                   transform=transform, cmap=mcolors.ListedColormap([color]), shading="auto",
                                   rasterized=True, zorder=pm.get_zorder() + 0.1)
                     drawn = True
@@ -466,6 +499,7 @@ def plot_profile(profiles, labels=None, ax=None, fig=None, depth_max=None, xlabe
     """
     if isinstance(profiles, xr.DataArray):
         profiles = [profiles]
+    profiles = list(compute_once(list(profiles)))
     labels = labels or [None] * len(profiles)
     styles = styles or [{}] * len(profiles)
     envelopes = envelopes or [None] * len(profiles)
@@ -492,6 +526,7 @@ def plot_timeseries(series, labels=None, ax=None, fig=None, ylabel=None, title=N
     """Time series (one DataArray or a list)."""
     if isinstance(series, xr.DataArray):
         series = [series]
+    series = list(compute_once(list(series)))
     labels = labels or [None] * len(series)
     fig, ax = get_fig_ax(ax, fig, figsize)
     for s, lab in zip(series, labels):
@@ -508,6 +543,39 @@ def plot_timeseries(series, labels=None, ax=None, fig=None, ylabel=None, title=N
 
 
 # ------------------------------------------------------ model vs observations
+def compute_once(*objs):
+    """Compute every lazy (dask) xarray object among ``objs`` (or in lists of
+    them) in **one** pass, so that inputs sharing files are read once and a
+    lazy field used several times by a plot is not recomputed each time.
+    Non-lazy objects and None are returned unchanged, with the same nesting."""
+    import dask
+
+    def lazy(o):
+        return isinstance(o, (xr.DataArray, xr.Dataset)) and (
+            any(hasattr(v.data, "dask") for v in o.variables.values()) if isinstance(o, xr.Dataset)
+            else hasattr(o.data, "dask"))
+    flat, where = [], []
+    for i, o in enumerate(objs):
+        if isinstance(o, (list, tuple)):
+            for j, x in enumerate(o):
+                if lazy(x):
+                    flat.append(x)
+                    where.append((i, j))
+        elif lazy(o):
+            flat.append(o)
+            where.append((i, None))
+    if not flat:
+        return objs if len(objs) > 1 else objs[0]
+    done = dask.compute(*flat)
+    out = [list(o) if isinstance(o, (list, tuple)) else o for o in objs]
+    for (i, j), x in zip(where, done):
+        if j is None:
+            out[i] = x
+        else:
+            out[i][j] = x
+    return tuple(out) if len(out) > 1 else out[0]
+
+
 def plot_comparison(model, obs, cmap="viridis", bias_cmap="RdBu_r", vmin=None, vmax=None, bias_max=None,
                     titles=("Model", "Observations", "Model - Obs"), cbar_label=None, projection=None,
                     figsize=(16, 4.2), axes=None, fig=None):
@@ -518,6 +586,7 @@ def plot_comparison(model, obs, cmap="viridis", bias_cmap="RdBu_r", vmin=None, v
     grid; plain axes are turned into maps when needed). Default: a new
     1 x 3 figure (or three panels of ``fig``).
     """
+    model, obs = compute_once(model, obs)
     bias = model - obs
     if vmin is None or vmax is None:
         both = np.concatenate([np.ravel(model.values), np.ravel(obs.values)])

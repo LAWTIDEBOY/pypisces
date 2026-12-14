@@ -68,18 +68,36 @@ class PointInterpolator:
         self.w = w
         self.method = method
 
-    def apply_numpy(self, values, batch=8):
-        """values: (..., ny, nx) -> (..., *dst_shape)."""
+    @property
+    def matrix(self):
+        """Sparse (targets, sources) weight matrix (built once)."""
+        if getattr(self, "_W", None) is None:
+            from scipy import sparse
+            M, k = self.idx.shape
+            rows = np.repeat(np.arange(M), k)
+            keep = self.w.ravel() > 0
+            n_src = int(np.prod(self.src_shape))
+            self._W = sparse.csr_matrix((self.w.ravel()[keep], (rows[keep], self.idx.ravel()[keep])),
+                                        shape=(M, n_src))
+        return self._W
+
+    def apply_numpy(self, values, block_elements=2 ** 22):
+        """values: (..., ny, nx) -> (..., *dst_shape). Weighted mean of the
+        valid neighbours as two sparse matrix products (values and validity),
+        by blocks of levels / time steps to bound memory."""
         lead = values.shape[:-2]
-        v = values.reshape(-1, values.shape[-2] * values.shape[-1])
-        out = np.empty((v.shape[0], self.idx.shape[0]))
-        for s in range(0, v.shape[0], batch):
-            g = v[s:s + batch][:, self.idx]                # (b, M, k)
-            ok = np.isfinite(g) & (self.w > 0)
-            num = np.where(ok, g * self.w, 0.0).sum(-1)
-            den = np.where(ok, self.w, 0.0).sum(-1)
+        n = values.shape[-2] * values.shape[-1]
+        v = np.asarray(values).reshape(-1, n)
+        W = self.matrix
+        out = np.empty((v.shape[0], W.shape[0]))
+        step = max(1, block_elements // max(n, 1))
+        for a in range(0, v.shape[0], step):
+            blk = np.asarray(v[a:a + step], float)
+            ok = np.isfinite(blk)
+            num = np.asarray(W @ np.where(ok, blk, 0.0).T).T
+            den = np.asarray(W @ ok.T.astype(float)).T
             with np.errstate(invalid="ignore", divide="ignore"):
-                out[s:s + batch] = np.where(den > 0, num / den, np.nan)
+                out[a:a + step] = np.where(den > 0, num / den, np.nan)
         return out.reshape(lead + self.dst_shape)
 
     def __call__(self, da, out_dims, out_coords=None):

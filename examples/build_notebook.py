@@ -226,9 +226,26 @@ T  = pp.open_nemo(model_files["gridT"], grid=grid)
 TEMP, SAL = pp.find_model_ts(T)                   # names in your files: votemper/vosaline, thetao/so, toce/soce...
 ds
 """)
+
+md(r"""
+**Fast mode: compute the time means once.** On a real run every `.mean("time")` reads all the files again.
+`pp.cached_model` reads them once (all variables in one pass), keeps the result in memory and saves it in
+`data/derived/`; the next session reads that small file instead (it is rebuilt automatically when a run file
+is newer, or when the variables / years change). The rest of the tutorial uses these shared fields.
+On HPC, `pp.start_cluster()` (section 16) also reads the files in parallel.
+""")
+code(r"""
+YEARS = None    # e.g. (2010, 2019) to restrict every model time mean below; None = all years
+CACHE = True    # False: compute in memory only, write nothing
+
+chl_vars = ["CHL"] if "CHL" in ds else [v for v in ("NCHL", "DCHL", "PCHL") if v in ds]   # total, or sum of groups
+ptrc_mean = pp.cached_model(ds[["NO3", "O2", *chl_vars]], "mean", years=YEARS, cache=CACHE)  # the fields used below
+T_mean    = pp.cached_model(T[[TEMP, SAL]], "mean", years=YEARS, cache=CACHE)         # model T and S
+ptrc_clim = pp.cached_model(ds[["NO3", "O2", "Fer"]], "climatology", years=YEARS, cache=CACHE)  # monthly
+""")
 code(r"""
 no3 = ds["NO3"].assign_attrs(long_name="Nitrate")   # model units, kept as is (mmol/m3; observations are converted)
-clim = no3.mean("time").assign_attrs(no3.attrs)     # mean over all time steps
+clim = ptrc_mean["NO3"].assign_attrs(no3.attrs)     # mean over all time steps (cached)
 no3
 """)
 
@@ -341,10 +358,9 @@ pp.plot_meridional_mean(pp.meridional_stat(clim, grid, "max", dlon=5, region=eqp
 """)
 code(r"""
 # per water column (maps): integral over a layer, subsurface maximum, depth of ... any stat
-chl_vars = ["CHL"] if "CHL" in ds else [v for v in ("NCHL", "DCHL", "PCHL") if v in ds]   # total, or sum of groups
-chl = sum(ds[v] for v in chl_vars).mean("time").assign_attrs(ds[chl_vars[0]].attrs, long_name="Chlorophyll")
+chl = sum(ptrc_mean[v] for v in chl_vars).assign_attrs(ds[chl_vars[0]].attrs, long_name="Chlorophyll")
 fig, axes = plt.subplots(1, 2, figsize=(15, 4.3))
-inv = pp.vertical_stat(pp.to_mol_m3(ds["NO3"]).mean("time"), grid, "integral", zmax=200)   # mol/m3 * m = mol/m2
+inv = pp.vertical_stat(pp.to_mol_m3(ptrc_mean["NO3"]), grid, "integral", zmax=200)   # mol/m3 * m = mol/m2
 pp.plot_map(inv.assign_attrs(units="mol m-2", long_name="NO3 0–200 m"), ax=axes[0], title="NO3 inventory 0–200 m")
 pp.plot_map(pp.vertical_stat(chl, grid, "max", zmax=300), ax=axes[1], cmap="YlGn", title="Max Chl in 0–300 m");
 """)
@@ -594,7 +610,7 @@ potential density anomaly σ_p, freezing line Θ_f(S_A, p) — all computed with
 reading the kind from the CF `standard_name` (or set `temp_kind=`, `sal_kind=`; check `nn_eos` in your namelist).
 """)
 code(r"""
-ts = pp.to_teos10(T[TEMP].mean("time"), T[SAL].mean("time"))
+ts = pp.to_teos10(T_mean[TEMP], T_mean[SAL])                    # cached time means (section 3)
 ts_obs = pp.to_teos10(pp.open_woa(obs_files["woa_t"], "t"), pp.open_woa(obs_files["woa_s"], "s"))   # WOA: in-situ T, practical S
 print(ts.attrs["conversion"]); print(ts_obs.attrs["conversion"])
 s0 = pp.sigma(ts.SA, ts.CT, p_ref=0)
@@ -633,7 +649,7 @@ def perturb(da, gain, wiggle):          # fake "Model B" for the demonstration (
 
 woa_o = pp.to_model_units(pp.open_woa(obs_files["woa_o"], "o"), temp=t_an, sal=s_an)   # µmol/kg -> mmol/m3
 pp.periods.climatology_note("Taylor diagram vs WOA23", ds, woa_o)
-o2 = ds["O2"].mean("time")                                                              # model units
+o2 = ptrc_mean["O2"]                                                                    # model units
 refs = {"NO3": woa, "O2": woa_o, "Θ": ts_obs.CT, "S_A": ts_obs.SA}
 A = {"NO3": model_on_woa, "O2": on_obs(o2, woa_o), "Θ": on_obs(ts.CT, ts_obs.CT), "S_A": on_obs(ts.SA, ts_obs.SA)}
 # B is SYNTHETIC: a perturbed copy of model A (variability x1.15 plus a latitudinal wiggle), only to show
@@ -1135,7 +1151,7 @@ phs = pp.open_phc("seasonal", obs_files["phc_seasonal"])
 pp.periods.climatology_note("T/S vs PHC3.0", T, phc)
 rg_phc = pp.RegularRegridder(grid, lon=phc.lon, lat=phc.lat)
 on_phc = lambda da, ref: pp.interp_depth(rg_phc(da), ref.depth.values).where(ref.notnull())
-t_phc, s_phc = on_phc(T[TEMP].mean("time"), phc.temp), on_phc(T[SAL].mean("time"), phc.salt)
+t_phc, s_phc = on_phc(T_mean[TEMP], phc.temp), on_phc(T_mean[SAL], phc.salt)
 arctic_phc = phc.lat >= 65
 pd.concat({"T global": pp.compare(t_phc, phc.temp).to_dataframe(),
            "T Arctic (>65°N)": pp.compare(t_phc, phc.temp, region=arctic_phc).to_dataframe(),
@@ -1176,7 +1192,7 @@ needed) and regridded onto the atlas grid.
 """)
 code(r"""
 dfe = pp.open_dfe(obs_files["dfe"])                                   # nmol/L, (month, depth, lat, lon)
-fe = pp.convert_units(pp.climatology(ds["Fer"]), "nmol/L")            # model monthly climatology in nmol/L
+fe = pp.convert_units(ptrc_clim["Fer"], "nmol/L")                   # model monthly climatology in nmol/L
 pp.periods.climatology_note("Fe vs Huang et al. (2022)", ds, dfe)
 rg_fe = pp.RegularRegridder(grid, lon=dfe.lon, lat=dfe.lat)
 fe_on = pp.interp_depth(rg_fe(fe), dfe.depth.values).where(dfe.notnull())
@@ -1524,9 +1540,10 @@ else:
 print(len(glob.glob(files)), "files,", round(sum(os.path.getsize(f) for f in glob.glob(files)) / 1e9, 2), "GB on disk")
 """)
 code(r"""
-# 1. optional: a local dask cluster (threads here; on an HPC node use processes, e.g. n_workers=8,
-#    threads_per_worker=1, memory_limit="4GB": open_nemo then reads the file metadata in parallel).
-#    Without a client, dask uses threads in this process.
+# 1. optional: a local dask cluster. On an HPC node / jupyterhub use
+#        client = pp.start_cluster()          # process workers sized from SLURM/PBS (or the machine)
+#    open_nemo then reads the files in parallel, and client.dashboard_link shows the progress.
+#    Here (small synthetic case) a light in-process cluster is enough; without a client dask uses threads.
 try:
     from dask.distributed import Client, LocalCluster
     client = Client(LocalCluster(n_workers=1, threads_per_worker=4, processes=False, dashboard_address=None))
@@ -1583,6 +1600,22 @@ code(r"""
 if client is not None:
     client.close()
 """)
+md(r"""
+**Where does the time go on your run?** `examples/benchmark.py` times each main diagnostic (reading, time means,
+regional statistics, regridding, T–S, maps) on your mesh and files, so you can see what is slow before a long
+analysis, compare chunk sizes, or check the gain of a cluster:
+
+```bash
+python examples/benchmark.py --mesh mesh_mask.nc --files "/path/run/*_1m_*grid_T.nc" --cluster --csv timings.csv
+python examples/benchmark.py --synthetic        # no data needed: an ORCA1-size synthetic run
+```
+
+Other speed-ups used in this tutorial: `pp.cached_model` (time means and climatologies computed once and kept in
+`data/derived`), `pp.compute_once(a, b, ...)` (several lazy results in one pass over the files), and global maps
+drawn in projected coordinates (`plot_map(..., seam="fast")`, the default, ~3x faster than letting cartopy split
+the cells crossing the map edge, `seam="exact"`).
+""")
+
 md(r"""
 **Tips for large runs**
 

@@ -196,6 +196,8 @@ def plot_ts(data, labels=None, weights=None, kind="scatter", color_by=None, ax=N
     labels = labels or [None] * n
     weights = weights if isinstance(weights, (list, tuple)) else [weights] * n
     color_by = color_by if isinstance(color_by, (list, tuple)) else [color_by] * n
+    from .plotting import compute_once
+    datasets, weights, color_by = compute_once(datasets, weights, color_by)   # lazy inputs read once
     colors = colors or [plt.get_cmap("tab10")(k) for k in range(n)]
     from .plotting import get_fig_ax
     fig, ax = get_fig_ax(ax, fig, figsize)

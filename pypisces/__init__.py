@@ -77,7 +77,9 @@ from .nsidc0051 import (
     nsidc0051_grid, nsidc0051_dir,
 )
 from .naturalearth import download_natural_earth
-from .derived import cached, clear_derived, derived_path
+from .derived import cached, cached_model, clear_derived, derived_path
+from .cluster import start_cluster, stop_cluster, job_resources
+from .plotting import compute_once
 from .matchup import matchup, matchup_stats, plot_matchup, points_from_grid
 from .datasets import model_files, obs_files, observation_status, download_settings, datasets_config
 from .glodap_mapped import open_glodap_mapped, glodap_mapped_in_model_units
@@ -92,4 +94,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.29.0"
+__version__ = "0.30.0"

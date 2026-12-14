@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
+
 #: Natural Earth layers used by the maps: name -> category.
 LAYERS = {"land": "physical", "coastline": "physical"}
 SCALES = ("110m", "50m", "10m")
@@ -127,13 +129,20 @@ def _feature(name, scale, **style):
     return cfeature.ShapelyFeature(_GEOMS[path], ccrs.PlateCarree(), **style)
 
 
+def _add_projected(ax, name, scale, zorder=1, **style):
+    # A cache of projected geometries was tried in 0.30 development: little gain (the
+    # cost of a global map is in the native-grid mesh) and a lot of memory, so cartopy
+    # projects the Natural Earth geometries each time.
+    ax.add_feature(_feature(name, scale, **style), zorder=zorder)
+
+
 def add_land(ax, color="0.8", scale="auto", zorder=1, extent_deg=None):
     """Add Natural Earth land if available on disk; returns the scale used,
     or None (nothing drawn: the caller falls back to the data mask)."""
     s = choose_scale("land", extent_deg, scale)
     if s is None:
         return None
-    ax.add_feature(_feature("land", s, facecolor=color, edgecolor="none"), zorder=zorder)
+    _add_projected(ax, "land", s, facecolor=color, edgecolor="none", zorder=zorder)
     return s
 
 
@@ -143,7 +152,7 @@ def add_coastlines(ax, linewidth=0.5, color="k", scale="auto", zorder=2, extent_
     s = choose_scale("coastline", extent_deg, scale)
     if s is None:
         return None
-    ax.add_feature(_feature("coastline", s, facecolor="none", edgecolor=color, linewidth=linewidth), zorder=zorder)
+    _add_projected(ax, "coastline", s, facecolor="none", edgecolor=color, linewidth=linewidth, zorder=zorder)
     return s
 
 
