@@ -2208,3 +2208,11 @@ def test_job_resources(monkeypatch):
     monkeypatch.setenv("SLURM_MEM_PER_NODE", "2048")
     r = pp.job_resources()
     assert r["cores"] == 1 and r["source"] == "slurm" and r["memory_bytes"] <= 2048 * 2**20
+
+
+def test_model_files_without_config_and_freq():
+    f = pp.model_files("/path/to/my_run/", "", "")
+    assert f["ptrc"] == "/path/to/my_run/*ptrc_T.nc" and f["mesh"] == "/path/to/my_run/mesh_mask.nc"
+    assert pp.model_files("/r", None, None)["gridT"] == "/r/*grid_T.nc"
+    assert pp.model_files("/r/", "ORCA2", "1m")["ptrc"] == "/r/ORCA2_1m_*_ptrc_T.nc"
+    assert pp.model_files("/r", "ORCA1", "")["ptrc"] == "/r/ORCA1_*_ptrc_T.nc"

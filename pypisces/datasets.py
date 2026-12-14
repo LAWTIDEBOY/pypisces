@@ -49,16 +49,41 @@ def datasets_config(path=None):
     return cfg
 
 
+def _fill_pattern(template, run, config, freq):
+    """Fill ``{run}``, ``{config}``, ``{freq}`` of a file pattern. An empty
+    ``config`` or ``freq`` ("" or None) is dropped with its "_" separator, and a
+    file name then starting with "*_" starts with "*":
+    ``{run}/{config}_{freq}_*_ptrc_T.nc`` with config = freq = "" gives
+    ``<run>/*ptrc_T.nc``."""
+    import re
+    run = run.rstrip("/\\") or run
+    s = template.format(run=run, config="\0C\0", freq="\0F\0")
+    folder, name = os.path.split(s)
+    for tok, val in (("\0C\0", config), ("\0F\0", freq)):
+        if val:
+            folder, name = folder.replace(tok, str(val)), name.replace(tok, str(val))
+        else:
+            folder = folder.replace(tok, "")
+            name = re.sub(re.escape(tok) + "_?", "", name)
+    if not (config and freq):
+        name = re.sub(r"^\*_", "*", name)
+    return os.path.join(folder, name) if folder else name
+
+
 def model_files(run, config="ORCA2", freq="1m", mesh=None, path=None, **override):
     """Paths / glob patterns of the NEMO output files of a run, from the
     ``model`` section of ``datasets.yaml``: ``mesh``, ``ptrc``, ``diad``,
     ``gridT``, ``gridU``, ``gridV``, ``gridW``, ``icemod``, ``ssh``.
 
+    ``config`` / ``freq``: "" (or None) when your file names do not start with
+    them: ``model_files("/path/to/my_run/", "", "")["ptrc"]`` is
+    ``/path/to/my_run/*ptrc_T.nc``.
+
     ``mesh``: path of the mesh mask when it is not in the run folder (it is
     often shared by several runs). Other keyword arguments replace single
     entries (``ptrc="/other/*_ptrc_T.nc"``)."""
     run = os.path.expanduser(os.fspath(run))
-    out = {k: v.format(run=run, config=config, freq=freq) for k, v in datasets_config(path)["model"].items()}
+    out = {k: _fill_pattern(v, run, config, freq) for k, v in datasets_config(path)["model"].items()}
     if mesh is not None:
         out["mesh"] = os.path.expanduser(os.fspath(mesh))
     out.update({k: os.path.expanduser(os.fspath(v)) for k, v in override.items()})

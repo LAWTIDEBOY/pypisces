@@ -17,7 +17,8 @@ Without data: builds an ORCA1-size mesh (1°, 75 levels) and 12 monthly grid_T f
 
     python examples/benchmark.py --synthetic
 
-Optional: ``--meow path/to/MEOW_shapefile.shp`` adds the MEOW-region statistics,
+Optional: ``--meow path/to/MEOW_shapefile.shp`` adds the MEOW-region statistics, ``--quantiles``
+the weighted quantiles (q10/q90, not timed by default: slow),
 ``--csv timings.csv`` writes the results, ``--only regrid,ts`` runs only the matching steps.
 """
 from __future__ import annotations
@@ -75,6 +76,7 @@ def main(argv=None):
     ap.add_argument("--cluster", action="store_true", help="start a dask cluster (pp.start_cluster)")
     ap.add_argument("--chunks", default=None, help="chunks for open_nemo, e.g. 'time=1' (default: pypisces default)")
     ap.add_argument("--meow", help="MEOW/PPOW shapefile: adds MEOW region statistics")
+    ap.add_argument("--quantiles", action="store_true", help="also time weighted quantiles (q10/q90, slow)")
     ap.add_argument("--only", help="comma-separated words: run only the steps whose name contains one")
     ap.add_argument("--csv", help="write the timings to this CSV file")
     a = ap.parse_args(argv)
@@ -143,7 +145,8 @@ def main(argv=None):
         mean = tm.mean("time")
     step("horizontal_mean 4-D", lambda: pp.horizontal_mean(tm, grid).load())
     step("volume_mean 4-D", lambda: pp.volume_mean(tm, grid).load())
-    step("horizontal_stat q10/q90 4-D", lambda: pp.horizontal_stat(tm, grid, ["q10", "q90"]).load())
+    if a.quantiles:                                     # weighted quantiles: slow, only on request
+        step("horizontal_stat q10/q90 4-D", lambda: pp.horizontal_stat(tm, grid, ["q10", "q90"]).load())
     step("zonal_mean 4-D (1°)", lambda: pp.zonal_mean(tm, grid).load())
     rg = step("RegularRegridder 1° (build)", lambda: pp.RegularRegridder(grid, dlon=1, dlat=1))
     if rg is not None:

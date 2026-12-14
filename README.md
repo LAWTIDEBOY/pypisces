@@ -178,6 +178,7 @@ observations and the list of what to download are written once in
 model_files = pp.model_files("/scratch/me/run42", config="ORCA1", freq="1m",
                              mesh="/scratch/me/meshes/ORCA1_mesh_mask.nc")   # mesh: default <run>/mesh_mask.nc
 model_files["ptrc"]                  # '/scratch/me/run42/ORCA1_1m_*_ptrc_T.nc'  (also mesh, diad, gridT/U/V/W, icemod, ssh)
+pp.model_files("/scratch/me/run42/", "", "")["ptrc"]   # '/scratch/me/run42/*ptrc_T.nc': empty config/freq are dropped with their "_"
 obs_files = pp.obs_files()           # downloaded observations in <data>/obs
 obs_files["woa_n"], obs_files["woa_seasonal"]["n"], obs_files["woa_monthly"]["p"], obs_files["mld_deboyer"]
 pp.observation_status()              # every file to download: group, file, "present" / "to download", size
@@ -378,7 +379,8 @@ What changed and how to use it:
   python examples/benchmark.py --synthetic      # ORCA1-size synthetic run, no data needed
   ```
 
-  `--meow shapefile` adds the MEOW statistics, `--chunks time=1` tests other
+  `--meow shapefile` adds the MEOW statistics, `--quantiles` the weighted
+  quantiles (slow, not timed by default), `--chunks time=1` tests other
   chunks, `--only regrid,ts` runs some steps.
 * **Notebook fast mode.** The tutorial computes the model time means once
   (`YEARS`, `CACHE` at the top of section 3) and reuses them everywhere.

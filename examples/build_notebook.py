@@ -109,7 +109,7 @@ dictionaries pointing to synthetic files in `data/synthetic/tutorial`, so the re
 """)
 code(r"""
 USE_SYNTHETIC = True                              # True: synthetic test case; False: your own run
-RUN, CONFIG, FREQ = "/path/to/my_run", "ORCA2", "1m"
+RUN, CONFIG, FREQ = "/path/to/my_run/", "ORCA2", "1m"   # CONFIG = FREQ = "": any file, RUN/*ptrc_T.nc
 MESH = "/path/to/mesh_mask.nc"                    # often shared by several runs (None: in RUN)
 
 print("data folder:", pp.data_dir())              # checked first: everything below is read from / written to it
