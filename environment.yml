@@ -29,6 +29,7 @@ dependencies:
   # notebook and tests
   - jupyterlab
   - ipykernel
+  - ipywidgets                # progress bars in notebooks (Copernicus Marine, earthaccess downloads)
   - pytest
   - pip
   - pip:

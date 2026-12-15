@@ -36,6 +36,10 @@ ALTIMETRY_MONTHLY_REQUEST = dict(
 
 
 def _toolbox():
+    import warnings
+    # tqdm warns "IProgress not found" in Jupyter without ipywidgets (at import and when a bar starts):
+    # harmless, a text progress bar is used instead. Only this message is silenced.
+    warnings.filterwarnings("ignore", message=".*IProgress not found.*")
     try:
         import copernicusmarine
     except ImportError as err:  # pragma: no cover
