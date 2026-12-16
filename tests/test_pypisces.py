@@ -1084,17 +1084,20 @@ def test_nsidc0051_download_mocked(n51_dir, tmp_path, monkeypatch):
         download=lambda urls, local_path=None, **kw: [shutil.copy(n51_dir / "north" / "monthly" / u.split("/")[-1],
                                                                   local_path) for u in urls])
     monkeypatch.setitem(sys.modules, "earthaccess", fake)
-    out = pp.download_nsidc0051("north", start="2006-01-01", end="2006-12-31", directory=tmp_path, verbose=False)
+    out = pp.download_nsidc0051("north", start="2006-01-01", end="2006-12-31", directory=tmp_path, verbose=False,
+                                source="earthdata")
     assert calls["search"]["short_name"] == "NSIDC-0051" and calls["search"]["version"] == "2"
     assert calls["search"]["granule_name"] == "NSIDC0051_SEAICE_PS_N25km_??????_v2.0*"
     assert [os.path.basename(p) for p in out["north"]] == [p.name for p in src]                 # .png links skipped
     assert os.path.isdir(tmp_path / "north" / "monthly")
     fake.download = lambda *a, **k: pytest.fail("existing files must not be downloaded again")
-    again = pp.download_nsidc0051("north", start="2006-01-01", end="2006-12-31", directory=tmp_path, verbose=False)
+    again = pp.download_nsidc0051("north", start="2006-01-01", end="2006-12-31", directory=tmp_path, verbose=False,
+                                  source="earthdata")
     assert again == out
     pp.set_data_dir(tmp_path / "data")
     try:
-        r = pp.download_observations(sources=[], nsidc0051={"hemispheres": "north", "end": "2006-12-31"},
+        r = pp.download_observations(sources=[], nsidc0051={"hemispheres": "north", "end": "2006-12-31",
+                                                                         "source": "earthdata"},
                                      dry_run=True, verbose=False)
         assert r["nsidc0051_north_monthly"][0].startswith(str(tmp_path / "data" / "obs" / "nsidc0051" / "north"))
     finally:
@@ -2559,3 +2562,45 @@ def test_plot_nsidc0051_land_without_false_warning(tmp_path, monkeypatch):
         pp.plot_nsidc0051(f.drop_vars(["land", "coast"]), "north")         # nothing to draw land from: warned
     plotting._WARNED_NO_LAND.clear()
     plt.close("all")
+
+
+def test_nsidc0051_download_from_repository(tmp_path, monkeypatch):
+    import io
+    import json
+    import urllib.request
+    from pypisces import datarepo, observations as ob
+    names = [f"NSIDC0051_SEAICE_PS_N25km_{y}{m:02d}_v2.0.nc" for y in (1999, 2000) for m in range(1, 13)]
+    items = [{"id": f"id{i}", "type": "file", "upload_state": "ready", "filename": n, "title": n, "size": 10,
+              "url": f"https://fichiers.numerique.gouv.fr/media/item/id{i}/{n}"} for i, n in enumerate(names)]
+    pages = {"p1": {"count": 24, "next": "https://x/p2", "results": items[:15]},
+             "p2": {"count": 24, "next": None, "results": items[15:]}}
+
+    class R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None, context=None):
+        url = req.full_url if hasattr(req, "full_url") else req
+        return R(json.dumps(pages["p2" if url.endswith("p2") else "p1"]).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    got = []
+
+    def fake_download(url, dest, **kw):
+        got.append(url)
+        with open(dest, "wb") as fh:
+            fh.write(b"0123456789")
+        return [dest]
+    monkeypatch.setattr(ob, "download_file", fake_download)
+    assert len(datarepo.list_repo_folder("nsidc0051/north/monthly")) == 24           # both pages
+    out = pp.download_nsidc0051("north", start="2000-01-01", end="2000-06-30", directory=tmp_path, verbose=False)
+    assert len(out["north"]) == 6 and len(got) == 6 and all("_2000" in p for p in out["north"])
+    assert os.path.dirname(out["north"][0]) == str(tmp_path / "north" / "monthly")
+    got.clear()
+    pp.download_nsidc0051("north", start="2000-01-01", end="2000-06-30", directory=tmp_path, verbose=False)
+    assert got == []                                                                  # already there: skipped
+    with pytest.raises(ValueError, match="earthdata"):
+        pp.download_nsidc0051("north", frequency="daily", directory=tmp_path)
+    assert pp.download_settings()["nsidc0051"] is True

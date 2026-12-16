@@ -198,3 +198,86 @@ def repo_sources(groups=("npp", "chl", "arctic_npp", "amoc", "co2"), maredat=(),
                              description=_DESCRIPTIONS[name], citation=cit, expect_netcdf=f.endswith(".nc"),
                              extra={"manual_url": REPO_FOLDER_URL, "size": REPO_FILES[f][1]}))
     return out
+
+
+# ----------------------------------------------------------------- whole folders of the repository
+#: Folders of the repository downloaded as a whole (listed at download time through the drive API):
+#: NSIDC-0051 v2 monthly sea-ice concentration maps (original NSIDC file names), per hemisphere.
+REPO_FOLDERS = {
+    "nsidc0051": "71a8192c-3f37-4d84-8b15-5795d0b194f2",
+    "nsidc0051/north/monthly": "7057f8fd-c4bc-4382-b97f-78df57f78620",
+    "nsidc0051/south/monthly": "1d02735f-5c48-4a94-afa2-5036501f584e",
+}
+REPO_API = "https://fichiers.numerique.gouv.fr/api/v1.0/items/{id}/children/?page_size=200"
+
+
+def list_repo_folder(folder_id, check_certificate=None, timeout=60, retries=3):
+    """Files of a public folder of the repository: list of dicts with
+    ``filename``, ``size`` (bytes), ``url`` (direct download) and ``id``,
+    read through the drive API (all pages). Sub-folders are not entered."""
+    import json
+    import ssl
+    import time
+    import urllib.request
+    from . import observations as ob
+    check = ob.CHECK_CERTIFICATE if check_certificate is None else check_certificate
+    ctx = None if check else ssl._create_unverified_context()
+    url, out = REPO_API.format(id=REPO_FOLDERS.get(folder_id, folder_id)), []
+    while url:
+        for attempt in range(retries):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "pypisces python-urllib",
+                                                          "Accept": "application/json"})
+                with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+                    page = json.loads(r.read().decode("utf-8"))
+                break
+            except Exception as err:  # network errors: retry
+                if attempt == retries - 1:
+                    raise ob.DownloadError(f"cannot list the repository folder {folder_id} ({err}); folder: "
+                                           "https://fichiers.numerique.gouv.fr/explorer/items/" f"{folder_id}") from err
+                time.sleep(2 ** attempt)
+        for it in page.get("results", []):
+            if it.get("type") == "file" and it.get("upload_state", "ready") == "ready":
+                fn = it.get("filename") or it.get("title")
+                out.append({"filename": fn, "size": it.get("size"), "id": it.get("id"),
+                            "url": it.get("url") or f"https://fichiers.numerique.gouv.fr/media/item/{it['id']}/{fn}"})
+        url = page.get("next")
+    return out
+
+
+def download_repo_folder(folder_id, dest, keep=None, overwrite=False, dry_run=False, verbose=True, threads=8,
+                         check_certificate=None):
+    """Download the files of a repository folder into ``dest`` (once: a
+    file already there with the same size is skipped). ``keep``: function
+    ``filename -> bool`` selecting files. Returns the paths present."""
+    from concurrent.futures import ThreadPoolExecutor
+    from .observations import download_file
+    files = [f for f in list_repo_folder(folder_id, check_certificate) if keep is None or keep(f["filename"])]
+    os.makedirs(dest, exist_ok=True)
+
+    def present(f):
+        p = os.path.join(dest, f["filename"])
+        return os.path.exists(p) and (not f["size"] or os.path.getsize(p) == f["size"])
+
+    todo = [f for f in files if overwrite or not present(f)]
+    if verbose:
+        print(f"repository {folder_id}: {len(files)} files, {len(todo)} to download -> {dest}")
+    failed = []
+    if todo and not dry_run:
+        def get(f):
+            try:
+                download_file(f["url"], os.path.join(dest, f["filename"]), progress=False, overwrite=True,
+                              expect_netcdf=False, check_certificate=check_certificate)
+                return None
+            except Exception as err:
+                return f"{f['filename']}: {err}"
+        with ThreadPoolExecutor(max(1, threads)) as ex:
+            for i, res in enumerate(ex.map(get, todo), 1):
+                if res:
+                    failed.append(res)
+                if verbose and (i % 50 == 0 or i == len(todo)):
+                    print(f"  {i}/{len(todo)} done" + (f", {len(failed)} failed" if failed else ""), flush=True)
+    if failed and verbose:
+        print(f"  {len(failed)} files failed (run again to retry), e.g. {failed[0]}")
+    paths = [os.path.join(dest, f["filename"]) for f in files]
+    return paths if dry_run else [p for p in paths if os.path.exists(p)]

@@ -69,7 +69,7 @@ observations:
   poc:           {name: poc_database, description: "Global POC database (CSV)"}
   rapid:         {name: rapid_transports, description: "RAPID 26.5°N transports v2024.2 (pypisces data repository), monthly AMOC amoc_depth_1m"}
   nsidc:         {folder: nsidc, description: "NSIDC Sea Ice Index v4 (extent, area)"}
-  nsidc0051:     {folder: nsidc0051, description: "NSIDC-0051 sea-ice concentration maps (Earthdata login)"}
+  nsidc0051:     {folder: nsidc0051, description: "NSIDC-0051 monthly sea-ice concentration maps (pypisces data repository)"}
   chau2022:      {name: co2flux_chau2022, description: "Chau et al. (2022) pCO2 and CO2 fluxes (pypisces data repository, pre-processed)"}
   takahashi2009: {name: co2flux_takahashi2009, description: "Takahashi et al. (2009) annual air-sea CO2 flux, 4x5 deg (pypisces data repository)"}
   chau2022_cmems: {folder: cmems/chau2022, description: "Chau et al. (2022) monthly files from Copernicus Marine (optional, pp.download_chau2022)"}
@@ -85,6 +85,8 @@ download:
   glodap: true
   glodap_mapped: true
   nsidc: true
+  nsidc0051: true                        # NSIDC-0051 monthly sea-ice maps, both hemispheres (pypisces data
+                                         # repository, ~90 MB; NASA Earthdata optional: source: earthdata)
   mld: true
   phc: true                              # PHC3.0 annual + seasonal
   dfe: true                              # dissolved iron climatology (Zenodo 6994318, V2)

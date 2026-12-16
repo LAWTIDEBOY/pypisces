@@ -118,8 +118,13 @@ def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_period
                         glodap_mapped_variables=None, glodap_mapped_source="archive",
                         phc=True, phc_periods=("annual", "seasonal"), dfe=True,
                         pypisces_data=("npp", "chl", "arctic_npp", "amoc", "co2"), maredat=("Diatoms", "Microzooplankton",
-                                                                         "Mesozooplankton"), poc=False):
+                                                                         "Mesozooplankton"), poc=False,
+                        nsidc0051=None, cmems=None, chau2022=None):
     """List of :class:`ObsSource` to download (nothing is downloaded).
+
+    ``nsidc0051``, ``cmems``, ``chau2022`` are accepted (so that
+    ``observation_catalog(**download_settings())`` works) but ignored: those
+    folders are listed at download time by :func:`download_observations`.
 
     ``mld``: mixed-layer depth atlases (de Boyer Montégut ``mld_deboyer``
     versions, Sallée et al. 2021 climatology and its 1970-2018 trends; both
@@ -387,11 +392,13 @@ def download_observations(directory=None, sources=None, overwrite=False, dry_run
         arguments (e.g. ``[pp.cmems.ALTIMETRY_MONTHLY_REQUEST]``),
         downloaded through the Copernicus Marine toolbox (needs a free
         Copernicus Marine account: ``pp.cmems_login()`` once).
-    nsidc0051 : True (monthly maps, both hemispheres, whole record) or a dict
-        of :func:`pypisces.download_nsidc0051` arguments (e.g.
-        ``{"frequency": "daily", "start": "1991-01-01"}``): NSIDC-0051 v2
-        sea-ice concentration maps, into ``<directory>/nsidc0051`` (needs a
-        NASA Earthdata account and ``pip install earthaccess``).
+    nsidc0051 : True (monthly maps, both hemispheres, whole record, from the
+        pypisces data repository: no account needed) or a dict of
+        :func:`pypisces.download_nsidc0051` arguments (e.g. ``{"start":
+        "1991-01-01"}``; optional ``{"source": "earthdata", "frequency":
+        "daily"}`` for NASA Earthdata, which needs an account, ``pip install
+        earthaccess`` and a network that reaches NASA): NSIDC-0051 v2
+        sea-ice concentration maps, into ``<directory>/nsidc0051``.
     chau2022 : True or a dict of :func:`pypisces.download_chau2022`
         arguments: Chau et al. (2022) surface pCO2 and air-sea CO2 fluxes
         (Copernicus Marine, ``pp.cmems_login()`` once), into

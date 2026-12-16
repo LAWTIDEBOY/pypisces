@@ -1,6 +1,7 @@
 """Monthly climatologies of NSIDC-0051 v2 sea-ice concentration maps.
 
-Downloads the maps if needed (NASA Earthdata account), then writes one
+Downloads the monthly maps if needed (from the pypisces data repository, no account;
+--source earthdata for NASA Earthdata, needed for the daily maps), then writes one
 netCDF file per hemisphere with, for every calendar month and every 25 km
 cell: the mean and standard deviation of the monthly concentration (or any
 statistic), the frequency of ice presence (concentration >= 15 %), and the
@@ -18,8 +19,8 @@ Outputs: data/derived/NSIDC0051_{N,S}25km_climatology_<first>-<last>[_<stats>].n
          runs (recomputed if the maps change; --overwrite to force); data/synthetic/... with --synthetic
          examples/figures/nsidc0051_climatology_<hemisphere>.png (with --plot)
 
-Run it once to log in with ~/.netrc, or give EARTHDATA_USERNAME and
-EARTHDATA_PASSWORD (free account: https://urs.earthdata.nasa.gov).
+Optional NASA Earthdata (--source earthdata): log in with ~/.netrc, or give EARTHDATA_USERNAME and
+EARTHDATA_PASSWORD (free account: https://urs.earthdata.nasa.gov); some HPC networks block it.
 """
 import argparse
 import os
@@ -47,6 +48,9 @@ def main(argv=None):
                    help="Arctic pole hole: filled with ice (Sea Ice Index convention) or left missing")
     p.add_argument("--min-years", type=int, default=None, help="minimum valid years per cell (default: half)")
     p.add_argument("--no-download", action="store_true", help="use only the files already downloaded")
+    p.add_argument("--source", default=None, choices=["repository", "earthdata"],
+                   help="where to download from (default: the pypisces data repository for monthly maps, "
+                        "NASA Earthdata for daily maps)")
     p.add_argument("--out", default=None, help="also copy the netCDF files to this folder")
     p.add_argument("--overwrite", action="store_true", help="recompute even if the climatology is cached")
     p.add_argument("--plot", action="store_true", help="map the March and September climatologies")
@@ -76,7 +80,8 @@ def main(argv=None):
             make_nsidc0051_like(src_dir, a.hemispheres, a.frequency, f"{first}-01-01", f"{last}-12-31",
                                 seamask=seamask)
     elif not a.no_download:
-        pp.download_nsidc0051(a.hemispheres, a.frequency, start=f"{first}-01-01", end=f"{last}-12-31")
+        src = a.source or ("repository" if a.frequency == "monthly" else "earthdata")
+        pp.download_nsidc0051(a.hemispheres, a.frequency, start=f"{first}-01-01", end=f"{last}-12-31", source=src)
 
     written = []
     for hemi in a.hemispheres:

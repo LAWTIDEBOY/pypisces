@@ -137,28 +137,54 @@ def nsidc0051_search(hemisphere="north", frequency="monthly", start=START, end=E
 
 
 def download_nsidc0051(hemispheres=("north", "south"), frequency="monthly", start=START, end=END,
-                       directory=None, login="all", threads=8, overwrite=False, dry_run=False, verbose=True):
+                       directory=None, login="all", threads=8, overwrite=False, dry_run=False, verbose=True,
+                       source="repository"):
     """Download NSIDC-0051 v2 sea-ice concentration maps (once).
 
     Parameters
     ----------
     hemispheres : "north", "south" or both.
-    frequency : "monthly" (~570 files per hemisphere, 70 MB in all) or
-        "daily" (~16 000 files per hemisphere, ~2.5 GB).
+    frequency : "monthly" (~564 files per hemisphere, ~45 MB each
+        hemisphere) or, from NASA Earthdata only, "daily" (~16 000 files per
+        hemisphere, ~2.5 GB).
     start, end : dates (default: the whole record, 1978-10-26 to 2025-12-31).
     directory : default ``<data>/obs/nsidc0051/<hemisphere>/<frequency>``.
-    login : earthaccess login strategy ("all" tries ~/.netrc, the
-        environment, then asks), or False if already logged in.
+    source : "repository" (default): the monthly maps deposited in the
+        pypisces data repository (original NSIDC files, no account needed;
+        the drive lists the files at download time). "earthdata": NASA
+        Earthdata through ``earthaccess`` (optional: a free account, ``pip
+        install earthaccess``, and a network that reaches NASA; some HPC
+        networks block it).
+    login : Earthdata only: earthaccess login strategy ("all" tries
+        ~/.netrc, the environment, then asks), or False if already logged in.
     overwrite : download again files already present.
     dry_run : only list what would be downloaded.
 
     Returns ``{hemisphere: [paths]}`` of all the files of the period present
     in the folder (already there or newly downloaded).
     """
-    ea = _earthaccess()
     if isinstance(hemispheres, str):
         hemispheres = (hemispheres,)
     f = _freq(frequency)
+    if source == "repository":
+        if f != "monthly":
+            raise ValueError("the pypisces data repository holds the monthly NSIDC-0051 maps only: "
+                             "daily maps need source='earthdata' (NASA Earthdata account)")
+        from .datarepo import download_repo_folder
+        t0, t1 = pd.Timestamp(start).strftime("%Y%m"), pd.Timestamp(end).strftime("%Y%m")
+
+        def keep(fn):
+            m = re.search(r"_(\d{6})_v", fn)
+            return fn.endswith(".nc") and (m is None or t0 <= m.group(1) <= t1)
+        out = {}
+        for hemi in map(_hemi, hemispheres):
+            folder = nsidc0051_dir(hemi, f) if directory is None else os.path.join(os.fspath(directory), hemi, f)
+            out[hemi] = download_repo_folder(f"nsidc0051/{hemi}/{f}", folder, keep=keep, overwrite=overwrite,
+                                             dry_run=dry_run, verbose=verbose, threads=threads)
+        return out
+    if source != "earthdata":
+        raise ValueError("source: 'repository' or 'earthdata'")
+    ea = _earthaccess()
     if login and not dry_run:
         nsidc0051_login(login)
     out = {}

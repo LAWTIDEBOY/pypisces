@@ -155,16 +155,14 @@ missing.
 
 The first cell lists **every file the evaluation needs** (the `download` section of `pypisces/datasets.yaml`:
 WOA23 temperature, salinity, O2, nitrate, phosphate, silicate and AOU, annual, seasonal and monthly; SOCAT; GLODAP; NSIDC;
-MLD atlases) and whether it is already in `data/obs`. With `USE_SYNTHETIC = False` the next cell **downloads the
+MLD atlases; NSIDC-0051 sea-ice maps) and whether it is already in `data/obs`. With `USE_SYNTHETIC = False` the next cell **downloads the
 missing ones**; files already present are skipped, so after the first run (about 5 GB, mostly WOA fields)
-this takes a second. The air–sea CO2 flux products (Chau et al. 2022, Takahashi et al. 2009) come from the pypisces
-data repository with the rest. The NSIDC-0051 sea-ice maps need a free NASA Earthdata account and are switched on
-separately with `USE_EARTHDATA = True` (credentials in `~/.netrc`). The sections that need a dataset that is not
-available are skipped with a message.
+this takes a second. The air–sea CO2 flux products (Chau et al. 2022, Takahashi et al. 2009) and the NSIDC-0051
+monthly sea-ice maps come from the pypisces data repository with the rest: no account is needed. The sections that
+need a dataset that is not available are skipped with a message.
 """)
 code(r"""
 DOWNLOAD = not USE_SYNTHETIC   # your own run: fetch the observations (only the missing files)
-USE_EARTHDATA = False          # True: NSIDC-0051 sea-ice maps (NASA Earthdata login in ~/.netrc)
 
 # every file the evaluation needs (download section of pypisces/datasets.yaml) and whether it is already there
 status = pp.observation_status()
@@ -177,8 +175,7 @@ with pd.option_context("display.max_rows", None, "display.max_colwidth", None): 
 code(r"""
 if DOWNLOAD:
     obs = pp.download_observations(
-        **pp.download_settings(),
-        nsidc0051=dict(start="1979-01-01") if USE_EARTHDATA else None,       # monthly sea-ice maps
+        **pp.download_settings(),      # incl. NSIDC-0051 monthly maps and CO2 fluxes (pypisces data repository)
         verbose=True)                  # one line per file: present / downloaded / failed (False: summary only)
     failed = obs["_failed"]
     print(f"{len(obs) - 1 - len(failed)} files available, {len(failed)} failed", *sorted(failed)[:8],
@@ -186,7 +183,7 @@ if DOWNLOAD:
 else:
     print("synthetic case: nothing to download")
 
-# what is available for the sections that need an account
+# what is available for the sections that need these datasets
 HAVE_ALTIMETRY = os.path.exists(obs_files["altimetry"])
 HAVE_NSIDC0051 = len(pp.nsidc0051_files("north", "monthly", obs_files["nsidc0051"])) > 0
 HAVE_CHAU = os.path.isfile(obs_files["chau2022"])
@@ -914,9 +911,11 @@ NSIDC-0051 v2 (DiGirolamo et al. 2022, doi:10.5067/MPYG15WAA4WX) gives daily and
 sea-ice concentration on 25 km polar stereographic grids (EPSG:3411 north, 3412 south), from 26 October 1978 to
 31 December 2025 (NSIDC-0803 continues it). It is the map product behind the Sea Ice Index.
 
-* **Download** (free NASA Earthdata account, `pip install earthaccess`): `pp.download_nsidc0051()` fetches the
-  monthly maps of both hemispheres into `data/obs/nsidc0051/<hemisphere>/<frequency>/` (about 70 MB), once;
-  `frequency="daily"` for daily maps. Also available as `download_observations(nsidc0051=True)`.
+* **Download** (no account): the monthly maps of both hemispheres (original NSIDC files, 1978–2025) are in the
+  pypisces data repository; `download_observations(**pp.download_settings())` (section 1b) or
+  `pp.download_nsidc0051()` fetches them into `data/obs/nsidc0051/<hemisphere>/monthly/` (about 90 MB), once.
+  *Optional*, on a machine that reaches NASA: `pp.download_nsidc0051(source="earthdata")` downloads from NASA
+  Earthdata (free account, `pip install earthaccess`), also the daily maps (`frequency="daily"`).
 * **Reading**: `open_nsidc0051` decodes the one-byte values (0–250 → 0–1) and the flags (pole hole, coast, land),
   and adds true cell areas and lon/lat. `monthly_means=True` averages daily maps while reading.
 * **Climatology**: `nsidc0051_climatology` gives, for each month, the mean, std (or any statistic) of the
@@ -927,7 +926,7 @@ sea-ice concentration on 25 km polar stereographic grids (EPSG:3411 north, 3412 
 Here the maps are synthetic, in the NSIDC-0051 format, over the model period.
 """)
 code(r"""
-# pp.download_nsidc0051(start="1995-01-01", end="2004-12-31")   # real data: once, needs an Earthdata login
+# pp.download_nsidc0051()   # real data: once, from the pypisces data repository (done by section 1b)
 tm = pp.periods.time_values(conc)                                   # read the maps of the model years only
 y0, y1 = str(tm.min())[:4], str(tm.max())[:4]
 obs_n = pp.open_nsidc0051(os.path.join(obs_files["nsidc0051"], "north", "monthly"), "north", start=y0, end=f"{y1}-12",
@@ -1694,7 +1693,7 @@ import re as _re
 
 GUARDS = [("HAVE_ALTIMETRY", r"(obs_files\[\"altimetry\"\]|\balt\b)",
            "the optional DUACS altimetry file (Copernicus Marine, see the end of section 1b)"),
-          ("HAVE_NSIDC0051", r"(obs_files\[\"nsidc0051\"\]|\bobs_n\b)", "NSIDC-0051 maps (USE_EARTHDATA = True, section 1b)"),
+          ("HAVE_NSIDC0051", r"(obs_files\[\"nsidc0051\"\]|\bobs_n\b)", "NSIDC-0051 maps (data repository, section 1b)"),
           ("HAVE_CHAU", r"(\bobs_c\b)", "Chau et al. (2022) (data repository, section 1b)")]
 for cell in nb.cells:
     if cell.cell_type != "code" or "USE_SYNTHETIC = True" in cell.source or "HAVE_ALTIMETRY =" in cell.source \

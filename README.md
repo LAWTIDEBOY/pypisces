@@ -151,7 +151,7 @@ pip install -e .
 pip install -e .            # core: numpy pandas scipy xarray netCDF4 matplotlib cartopy shapely pyproj gsw
 pip install -e ".[dask]"    # dask + dask.distributed: lazy loading and parallel processing of large datasets
 pip install -e ".[cmems]"   # Copernicus Marine toolbox (copernicusmarine)
-pip install -e ".[nsidc]"   # NASA earthaccess client for the NSIDC-0051 sea-ice maps
+pip install -e ".[nsidc]"   # optional NASA earthaccess client (NSIDC-0051 from NASA, daily maps)
 pip install -e ".[gis]"     # geopandas to read shapefiles (e.g. WWF MEOW) / GeoPackages; GeoJSON needs nothing
 pip install -e ".[esmf]"    # xESMF bilinear/patch regridding (install esmpy from conda-forge first)
 pip install -e ".[test]"    # pytest
@@ -499,7 +499,7 @@ obs = pp.download_observations(                               # -> data/obs/
         nsidc=True,                                         # NSIDC sea-ice extent/area (Arctic, Antarctic)
         mld=True,                                           # MLD atlases (de Boyer Montégut, Sallée et al.)
         phc=True, dfe=True,                                 # PHC3.0 T/S (annual, seasonal); dissolved iron (Huang et al. 2022)
-        nsidc0051=True,                                     # NSIDC-0051 sea-ice maps (Earthdata login)
+        nsidc0051=True,                                     # NSIDC-0051 monthly sea-ice maps (data repository)
         pypisces_data=("npp", "chl", "arctic_npp", "amoc", "co2"),   # data repository (CO2 fluxes: Chau, Takahashi)
         cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # optional Copernicus Marine (after pp.cmems_login())
 woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or obs["woa23_n00_01"]
@@ -781,8 +781,8 @@ EPSG:3412 south 332×316), 26 Oct 1978 – 31 Dec 2025. Forward processing has
 stopped; NSIDC-0803 continues it.
 
 ```python
-pp.download_nsidc0051()                                   # monthly maps, both hemispheres, whole record (~70 MB)
-pp.download_nsidc0051("north", "daily", start="1991-01-01", end="2020-12-31")
+pp.download_nsidc0051()                                   # monthly maps, both hemispheres, 1978-2025 (data repository)
+pp.download_nsidc0051("north", "daily", start="1991-01-01", source="earthdata")   # optional: NASA Earthdata
 obs = pp.open_nsidc0051(hemisphere="north", start="1991", end="2020")     # from data/obs/nsidc0051/north/monthly
 clim = pp.nsidc0051_climatology(obs, period=(1991, 2020), stats=("mean", "std"))   # (month, y, x)
 pp.plot_nsidc0051(clim.siconc_mean.sel(month=9))          # native polar stereographic map, 15 % edge in red
@@ -807,14 +807,19 @@ python examples/nsidc0051_climatology.py --frequency daily        # monthly mean
 python examples/nsidc0051_climatology.py --synthetic --plot       # offline test with fake files
 ```
 
-* **Access.** A free NASA Earthdata Login account
-  (https://urs.earthdata.nasa.gov) and the `earthaccess` client (`pip install
-  earthaccess`, in the `[nsidc]` extra and `environment.yml`) are needed.
-  Credentials come from `~/.netrc`, from `EARTHDATA_USERNAME` /
-  `EARTHDATA_PASSWORD`, or from a prompt; `pp.nsidc0051_login(persist=True)`
-  saves them. Files already present are not downloaded again.
-  `download_observations(nsidc0051=True)` (or a dict of arguments) includes them
-  in the one-call download.
+* **Access.** The monthly maps of both hemispheres (original NSIDC files,
+  564 per hemisphere, ~90 MB) are in the pypisces data repository
+  (`pp.datarepo.REPO_FOLDERS`): `pp.download_nsidc0051()` lists the repository
+  folders through the drive API and downloads the missing files, no account
+  needed. They are part of `pp.download_observations(**pp.download_settings())`
+  (`nsidc0051: true` in `datasets.yaml`). Files already present (same size) are
+  skipped; `start`/`end` select months.
+* **Optional: NASA Earthdata** (`source="earthdata"`, also for the daily maps):
+  a free NASA Earthdata Login account (https://urs.earthdata.nasa.gov), the
+  `earthaccess` client (`pip install earthaccess`, `[nsidc]` extra) and a
+  network that reaches NASA (some HPC networks block it). Credentials come from
+  `~/.netrc`, `EARTHDATA_USERNAME` / `EARTHDATA_PASSWORD` or a prompt;
+  `pp.nsidc0051_login(persist=True)` saves them. Not needed by any diagnostic.
 * **Decoding.** `<SENSOR>_ICECON` holds bytes 0–250 = 0–100 %, with flags 251
   (pole hole), 252 (missing), 253 (coast) and 254 (land). Days without data have
   no ICECON variable and become NaN maps. The newest sensor is used when a file
@@ -940,7 +945,10 @@ folder of the French government drive (`pp.datarepo.REPO_FOLDER_URL`,
 https://fichiers.numerique.gouv.fr/explorer/items/8c5bd6de-162e-42df-b644-779671e1f47b)
 and `pp.download_observations(**pp.download_settings())` fetches them from
 there (not from the original providers) into `<data>/obs/pypisces_data/`
-(`npp/`, `chl/`, `amoc/`, `co2/`, `maredat/`). If the server answers with a web page (bot
+(`npp/`, `chl/`, `amoc/`, `co2/`, `maredat/`). The NSIDC-0051 monthly sea-ice maps are a separate folder of the
+repository (https://fichiers.numerique.gouv.fr/explorer/items/71a8192c-3f37-4d84-8b15-5795d0b194f2,
+`north/monthly`, `south/monthly`), downloaded into `<data>/obs/nsidc0051/` by `pp.download_nsidc0051()`; whole
+folders are listed at download time (`pp.datarepo.list_repo_folder`, `download_repo_folder`). If the server answers with a web page (bot
 protection on some networks), the error message gives the folder link and the
 local path where to put the file by hand.
 
@@ -1360,7 +1368,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `mld.py` | MLD atlases, `mixed_layer_depth`, `compare_mld`, MLD plots |
 | `phc.py` | PHC3.0 temperature and salinity: `open_phc` (annual, seasonal) |
 | `dfe.py` | Huang et al. (2022) dissolved iron climatology: `open_dfe` |
-| `datarepo.py` | pre-processed atlases of the pypisces data repository: `repo_sources`, file list and links |
+| `datarepo.py` | pre-processed atlases of the pypisces data repository: `repo_sources`, file list and links, `list_repo_folder` / `download_repo_folder` (whole folders, e.g. NSIDC-0051) |
 | `satellite.py` | satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Johnson 2013, OC-CCI Arctic); `model_npp`, `model_surface_chl`, `npp_total` |
 | `maredat.py` | MAREDAT plankton biomass: `open_maredat`, `maredat_to_model_units`, `maredat_points`, `maredat_inventory`, `maredat_layer_stats`, `plot_maredat_layers` |
 | `amoc.py` | AMOC: `atlantic_mask`, `moc_offline`, `open_moc` (NEMO diaptr), `moc_at`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |

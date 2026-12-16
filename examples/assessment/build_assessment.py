@@ -309,7 +309,8 @@ if HAVE_NSIDC0051:
             vmin=0, vmax=1, dmax=0.6, polar=hemi, lat_limit=lim, profiles=False,
             zonal_months={"March": 3, "September": 9}, obs_label="NSIDC-0051", model_label=MODEL_LABEL)
 else:
-    print("skipped: NSIDC-0051 maps not downloaded (USE_EARTHDATA = True in the tutorial, section 1b)")
+    print("skipped: NSIDC-0051 maps not downloaded (pp.download_observations(**pp.download_settings()) or "
+          "pp.download_nsidc0051(), from the pypisces data repository)")
 """)
 b.md(r"""
 ## 6. Atlantic meridional overturning circulation vs RAPID (26.5°N)
