@@ -2535,3 +2535,27 @@ def test_time_series_plotted_without_overlap():
         fig, axes = pp.plot_sea_ice({"model": si_m}, si_o, variables=("extent",))
     assert fig is not None and len(axes[0][0].get_lines()) >= 2
     plt.close("all")
+
+
+def test_plot_nsidc0051_land_without_false_warning(tmp_path, monkeypatch):
+    import warnings
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from pypisces import synthetic as sy, plotting, naturalearth as ne
+    sy.make_nsidc0051_like(tmp_path, ("north",), "monthly", "2000-01-01", "2000-03-31")
+    obs = pp.open_nsidc0051(tmp_path / "north" / "monthly", "north")
+    clim = pp.nsidc0051_climatology(obs, period=None, stats=("mean",))
+    f = clim.siconc_mean.sel(month=1)
+    assert "land" in f.coords and "coast" in f.coords                     # masks carried by the field
+    monkeypatch.setattr(ne, "natural_earth_path", lambda *a, **k: None)   # no Natural Earth on disk
+    monkeypatch.setattr(ne, "natural_earth_available", lambda *a, **k: [])
+    plotting._WARNED_NO_LAND.clear()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                                     # NSIDC land drawn: no warning
+        pp.plot_nsidc0051(f, "north")
+    plotting._WARNED_NO_LAND.clear()
+    with pytest.warns(UserWarning, match="no Natural Earth land on disk"):
+        pp.plot_nsidc0051(f.drop_vars(["land", "coast"]), "north")         # nothing to draw land from: warned
+    plotting._WARNED_NO_LAND.clear()
+    plt.close("all")

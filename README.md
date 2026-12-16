@@ -824,6 +824,10 @@ python examples/nsidc0051_climatology.py --synthetic --plot       # offline test
   with ice. Extent counts it as ice and area excludes it, as in the Sea Ice
   Index, whichever option is used. The latitude of the hole of each date is
   kept in `pole_hole_lat`.
+* **Land on the maps.** The fields carry the file's `land` and `coast` masks as
+  coordinates (also the climatologies and `model_on_nsidc0051`): `plot_nsidc0051`
+  draws them in the land colour, with the Natural Earth land on top when it is on
+  disk; the pole hole and other cells without value stay white ("no data").
 * **Cell areas** are the true areas: 625 km² divided by the areal scale factor of
   the projection, exact at 70° and about 6 % smaller near the pole.
 * **Daily maps.** `open_nsidc0051(..., frequency="daily", monthly_means=True)`

@@ -391,6 +391,7 @@ def open_nsidc0051(paths=None, hemisphere="north", frequency="monthly", start=No
         attrs={"title": "NSIDC-0051 v2 sea-ice concentration", "hemisphere": h,
                "frequency": "monthly" if aggregate else f, "crs": f"EPSG:{GRIDS[h]['epsg']}",
                "doi": DOI, "citation": CITATION})
+    ds = ds.set_coords(["land", "coast", "pole_hole"])      # carried by every field (maps draw the land)
     return ds.isel(time=~ds.indexes["time"].duplicated(keep="last"))
 
 
@@ -478,7 +479,7 @@ def nsidc0051_climatology(ds, period=("1991", "2020"), stats=("mean", "std"), th
     res["n_years"] = n.astype("int16").assign_attrs(long_name="number of valid years")
     for v in ("land", "coast", "pole_hole"):
         if v in ds:
-            res[v] = ds[v]
+            res = res.assign_coords({v: ds[v].drop_vars([c for c in ds[v].coords if c not in ("y", "x")])})
     for v in ("lon", "lat", "area"):
         if v in ds.coords:
             res = res.assign_coords({v: ds[v]})
@@ -520,7 +521,11 @@ def model_on_nsidc0051(conc, grid, obs, method="nearest", max_dist_km=None):
     out = it(c.drop_vars([v for v in ("lon", "lat") if v in c.coords], errors="ignore"), ("y_obs", "x_obs"))
     out = out.rename(y_obs="y", x_obs="x").assign_coords(y=obs["y"], x=obs["x"], lon=obs["lon"], lat=obs["lat"])
     mask = ~(obs["land"] | obs["coast"]) if "land" in obs else True
-    return out.where(mask).assign_attrs(conc.attrs, units="1", grid="NSIDC-0051 polar stereographic")
+    out = out.where(mask)
+    for v in ("land", "coast"):
+        if v in obs:
+            out = out.assign_coords({v: obs[v].drop_vars([c for c in obs[v].coords if c not in ("y", "x")])})
+    return out.assign_attrs(conc.attrs, units="1", grid="NSIDC-0051 polar stereographic")
 
 
 # --------------------------------------------------------------- plots
@@ -558,9 +563,21 @@ def plot_nsidc0051(da, hemisphere=None, ax=None, fig=None, figsize=(7, 7), cmap=
         ax.contour(x, y, np.ma.masked_invalid(da.values), levels=[edge], colors="tab:red", linewidths=1.2,
                    transform=proj)       # land/missing masked: the edge does not follow the coast
     ax.set_extent([xe.min(), xe.max(), ye.min(), ye.max()], crs=proj)
-    from .plotting import add_land_and_coastlines
-    add_land_and_coastlines(ax, land="mask", coastlines=coastlines, extent_deg=80, land_color=land_color,
-                            coast_kwargs=dict(linewidth=0.4))
+    from .plotting import add_land_and_coastlines, MAP_DEFAULTS
+    # land: the NSIDC land and coast flags carried by the field (when present), then Natural Earth on top
+    # (MAP_DEFAULTS["land"], "auto": when on disk); cells without value elsewhere stay "no data" (white)
+    lm = None
+    for v in ("land", "coast"):
+        if v in da.coords and da[v].dims == ("y", "x"):
+            lm = da[v].values.astype(bool) if lm is None else lm | da[v].values.astype(bool)
+    if lm is not None and lm.any():
+        from matplotlib.colors import ListedColormap
+        col = MAP_DEFAULTS["land_color"] if land_color is None else land_color
+        ax.pcolormesh(xe, ye, np.ma.masked_where(~lm, np.ones(lm.shape)), cmap=ListedColormap([col]),
+                      transform=proj, shading="flat", zorder=1.4)
+    add_land_and_coastlines(ax, land=None, coastlines=coastlines, extent_deg=80, land_color=land_color,
+                            coast_kwargs=dict(linewidth=0.4), land_mask_drawn=lm is not None and lm.any(),
+                            land_zorder=1.5)
     ax.gridlines(linewidth=0.3, color="0.5", alpha=0.6)
     if colorbar:
         plt.colorbar(m, ax=ax, shrink=0.75, label=da.attrs.get("long_name", da.name or ""))
