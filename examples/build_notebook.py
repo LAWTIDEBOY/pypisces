@@ -19,39 +19,44 @@ md(r"""
 
 | # | Section | Main functions |
 |---|---|---|
-| 1 | Setup and data | `model_files`, `obs_files`, `download_masks`, `synthetic.tutorial_files`, `download_natural_earth`, `data_dir` |
+| **1** | **Setup and data** | |
+| 1a | Input files | `model_files`, `obs_files`, `download_masks`, `synthetic.tutorial_files`, `download_natural_earth`, `data_dir` |
 | 1b | Download the observational atlases once | `observation_status`, `download_settings`, `download_observations` |
-| 2 | Grid geometry | `ORCAGrid` (halo, area, volume, masks, nearest point, regions) |
-| 3 | Reading outputs | `open_nemo` |
-| 4 | Maps | `plot_map` |
-| 5 | Sections / transects | `section`, `zonal_section`, `meridional_section`, `plot_section` |
-| 6 | Profiles, Hovmöller, time series | `profile`, `hovmoller`, `lat_time_hovmoller`, `plot_profile`, `plot_hovmoller`, `plot_timeseries` |
-| 7 | Zonal / meridional means | `zonal_stat`, `meridional_stat`, `plot_zonal_mean`, `plot_meridional_mean` |
-| 8 | Statistics other than the mean | `stat=` everywhere: `horizontal_stat`, `volume_stat`, `vertical_stat`, `time_stat`, `climatology` |
-| 9 | Regridding and WOA comparison | `RegularRegridder`, `regrid_like`, `interp_depth`, `open_woa`, `to_model_units`, `to_obs_units`, `seawater_density`, `compare`, `plot_comparison` |
-| 10 | Regional masks: RECCAP2, MEOW/PPOW, MEOW Arctic realm, WWF Arctic ecoregions with central basins | `reccap2_masks`, `reccap2_subregions`, `meow_masks`, `ppow_masks`, `meow_masks(realm="Arctic")`, `wwf_arctic_masks`, `RegionMask`, `RegionMask.merge` |
-| 11 | TEOS-10 Θ–S_A diagrams | `to_teos10`, `sigma`, `freezing_temperature`, `plot_ts` |
-| 12 | Taylor diagrams | `taylor_stats`, `taylor_diagram`, `TaylorDiagram` |
-| 13 | Polar maps | `plot_map(polar="north")` |
-| 14 | Multi-model benchmark heat map | `benchmark`, `plot_benchmark`, `benchmark_table`, `rank_models` |
-| 14c | SOCAT fCO2, CO2 fluxes, GLODAP bottles and mapped climatology | `open_socat`, `co2_flux`, `fco2_from_pco2`, `open_glodap`, `glodap_to_grid`, `sample_model_at`, `glodap_mapped_in_model_units` |
-| 14d | Sea-ice area and extent vs NSIDC | `sea_ice_area_extent`, `load_nsidc`, `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
-| 14h | Match-ups with scattered observations | `matchup`, `matchup_stats`, `plot_matchup` |
-| 14g | Air–sea CO2 fluxes and pCO2 vs Chau et al. (2022) and Takahashi et al. (2009) | `open_chau2022`, `open_takahashi2009`, `to_chau_units`, `co2_flux_budget`, `co2_flux_budget_table`, `plot_co2_flux_budget_bars`, `compare_surface_carbon`, `map_comparison` |
-| 14f | Mixed-layer depth vs atlases | `open_mld_deboyer`, `open_mld_sallee`, `find_model_mld`, `mixed_layer_depth`, `compare_mld`, `plot_mld_maps`, `plot_mld_zonal`, `plot_mld_seasonal` |
-| 14e | Sea-ice concentration maps (NSIDC-0051) | `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `model_on_nsidc0051`, `nsidc0051_area_extent`, `plot_nsidc0051` |
-| 14i | Temperature and salinity vs PHC3.0 (Arctic, seasons) | `open_phc`, `RegularRegridder`, `compare` |
-| 14j | Dissolved iron vs Huang et al. (2022) | `open_dfe`, `convert_units`, `compare`, `plot_comparison` |
-| 14k | Satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Southern Ocean, Arctic) | `open_npp_satellite`, `open_npp_arctic`, `open_chl_johnson2013`, `open_chl_occci_arctic`, `model_npp`, `model_surface_chl`, `npp_total` |
-| 14l | Plankton biomass vs MAREDAT (match-ups, bars by depth layer) | `open_maredat`, `maredat_inventory`, `maredat_to_model_units`, `maredat_points`, `matchup`, `maredat_layer_stats`, `plot_maredat_layers` |
-| 14m | AMOC: stream function (online `zomsfatl` / offline from v), profile and maximum at 26.5°N vs RAPID | `atlantic_mask`, `moc_offline`, `open_moc`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |
-| 14b | Currents on U/V points vs altimetry (optional Copernicus Marine file) | `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
-| 15 | Composing figures | `ax=` / `fig=` on every plot, `get_fig_ax` |
-| 16 | Large datasets | dask, reusing weights, saving masks |
+| 1c | Grid geometry | `ORCAGrid` (halo, area, volume, masks, nearest point, regions) |
+| 1d | Reading outputs | `open_nemo` |
+| **2** | **Basic plots and analysis** | |
+| 2a | Maps | `plot_map` |
+| 2b | Sections / transects | `section`, `zonal_section`, `meridional_section`, `plot_section` |
+| 2c | Profiles, Hovmöller, time series | `profile`, `hovmoller`, `lat_time_hovmoller`, `plot_profile`, `plot_hovmoller`, `plot_timeseries` |
+| 2d | Zonal / meridional means | `zonal_stat`, `meridional_stat`, `plot_zonal_mean`, `plot_meridional_mean` |
+| 2e | Polar maps | `plot_map(polar="north")` |
+| **3** | **Diagnostics and analysis** | |
+| 3a | Statistics other than the mean | `stat=` everywhere: `horizontal_stat`, `volume_stat`, `vertical_stat`, `time_stat`, `climatology` |
+| 3b | Regridding and WOA comparison | `RegularRegridder`, `regrid_like`, `interp_depth`, `open_woa`, `to_model_units`, `to_obs_units`, `seawater_density`, `compare`, `plot_comparison` |
+| 3c | Regional masks: RECCAP2, MEOW/PPOW, MEOW Arctic realm, WWF Arctic ecoregions with central basins | `reccap2_masks`, `reccap2_subregions`, `meow_masks`, `ppow_masks`, `meow_masks(realm="Arctic")`, `wwf_arctic_masks`, `RegionMask`, `RegionMask.merge` |
+| 3d | TEOS-10 Θ–S_A diagrams | `to_teos10`, `sigma`, `freezing_temperature`, `plot_ts` |
+| 3e | Taylor diagrams | `taylor_stats`, `taylor_diagram`, `TaylorDiagram` |
+| 3f | Multi-model benchmark heat map | `benchmark`, `plot_benchmark`, `benchmark_table`, `rank_models` |
+| **4** | **Comparison with atlases and observations** | |
+| 4a | SOCAT fCO2 and air–sea CO2 fluxes (bulk formula) | `open_socat`, `co2_flux`, `fco2_from_pco2`, `points_from_grid`, `matchup` |
+| 4b | GLODAP bottles and mapped climatology | `open_glodap`, `glodap_to_grid`, `sample_model_at`, `glodap_mapped_in_model_units` |
+| 4c | Sea-ice area and extent vs NSIDC | `sea_ice_area_extent`, `load_nsidc`, `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
+| 4d | Sea-ice concentration maps (NSIDC-0051) | `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `model_on_nsidc0051`, `nsidc0051_area_extent`, `plot_nsidc0051` |
+| 4e | Mixed-layer depth vs atlases | `open_mld_deboyer`, `open_mld_sallee`, `find_model_mld`, `mixed_layer_depth`, `compare_mld`, `plot_mld_maps`, `plot_mld_zonal`, `plot_mld_seasonal` |
+| 4f | Air–sea CO2 fluxes and pCO2 vs Chau et al. (2022) and Takahashi et al. (2009) | `open_chau2022`, `open_takahashi2009`, `to_chau_units`, `co2_flux_budget`, `co2_flux_budget_table`, `plot_co2_flux_budget_bars`, `compare_surface_carbon`, `map_comparison` |
+| 4g | Match-ups with scattered observations | `matchup`, `matchup_stats`, `plot_matchup` |
+| 4h | Currents on U/V points vs altimetry (optional Copernicus Marine file) | `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
+| 4i | Temperature and salinity vs PHC3.0 (Arctic, seasons) | `open_phc`, `RegularRegridder`, `compare` |
+| 4j | Dissolved iron vs Huang et al. (2022) | `open_dfe`, `convert_units`, `compare`, `plot_comparison` |
+| 4k | Satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Southern Ocean, Arctic) | `open_npp_satellite`, `open_npp_arctic`, `open_chl_johnson2013`, `open_chl_occci_arctic`, `model_npp`, `model_surface_chl`, `npp_total` |
+| 4l | Plankton biomass vs MAREDAT (match-ups, bars by depth layer) | `open_maredat`, `maredat_inventory`, `maredat_to_model_units`, `maredat_points`, `matchup`, `maredat_layer_stats`, `plot_maredat_layers` |
+| 4m | AMOC: stream function (online `zomsfatl` / offline from v), profile and maximum at 26.5°N vs RAPID | `atlantic_mask`, `moc_offline`, `open_moc`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |
+| **5** | **Composing figures** | `ax=` / `fig=` on every plot, `get_fig_ax` |
+| **6** | **Large datasets** | dask, reusing weights, saving masks |
 
 By default the notebook runs on **synthetic files** created on the fly on a tripolar ORCA2-like grid
 (2°, north poles over Canada and Siberia, real coastlines from the RECCAP2 sea mask), so it works anywhere.
-To use your own run, set `USE_SYNTHETIC = False` and `RUN`, `CONFIG`, `FREQ` in the setup cell (section 1).
+To use your own run, set `USE_SYNTHETIC = False` and `RUN`, `CONFIG`, `FREQ` in the setup cell (section 1a).
 """)
 
 md("## 1. Setup and data")
@@ -73,7 +78,7 @@ plt.rcParams.update({"figure.dpi": 80})
 print("pypisces", pp.__version__)
 """)
 md(r"""
-### Input files
+### 1a. Input files
 
 **Model outputs.** NEMO writes its outputs through XIOS, one file per output frequency and grid point type, named
 `<CONFIG>_<freq>_<start>_<end>_<type>.nc`, e.g. `ORCA2_1m_20000101_20001231_ptrc_T.nc`:
@@ -136,7 +141,7 @@ with pd.option_context("display.max_colwidth", None):          # full paths, no 
             .set_table_styles([{"selector": "th", "props": [("text-align", "left")]}]))
 """)
 md(r"""
-## 1b. Download the observational atlases once
+### 1b. Download the observational atlases once
 
 `download_observations` fetches everything needed for the evaluation into `data/obs/` (with a `manifest.json`:
 URL, size, SHA-256, date). Already-present files are skipped, interrupted transfers resume, zip/gzip/tar
@@ -146,7 +151,7 @@ missing.
 | source | content |
 |---|---|
 | World Ocean Atlas 2023 | T, S, O2, O2 saturation, AOU, NO3, PO4, Si; annual / seasonal / monthly; 5°, 1° or 0.25° |
-| SOCAT v2026 gridded | surface fCO2, 1° monthly / yearly / decadal (fluxes: `pp.co2_flux`, section 14c) |
+| SOCAT v2026 gridded | surface fCO2, 1° monthly / yearly / decadal (fluxes: `pp.co2_flux`, section 4a) |
 | GLODAPv3 merged product | ~1.5 million bottle samples 1972–2023 (DIC, TA, nutrients, O2...), point data |
 | GLODAPv2.2016b mapped (optional) | 1° climatology on 33 depth surfaces (EMODnet ERDDAP mirror) |
 | NSIDC Sea Ice Index v4 | Arctic / Antarctic daily extent and monthly extent and area (CSV), 1978–present |
@@ -196,14 +201,14 @@ md(r"""
 that can reach Copernicus Marine), any dataset can be subset with `pp.cmems_subset(dataset_id, variables,
 start_datetime, end_datetime, bbox=(lon_min, lon_max, lat_min, lat_max), depth=(zmin, zmax))`, opened lazily with
 `pp.cmems_open(...)`, or found with `pp.cmems_find("keyword", ...)` (wrappers of `copernicusmarine.subset`,
-`open_dataset` and `describe`). The altimetry of section 14b is such a dataset:
+`open_dataset` and `describe`). The altimetry of section 4h is such a dataset:
 `pp.download_observations(cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])` (into `data/obs/cmems`); the monthly Chau et
 al. files can also be fetched with `pp.download_chau2022()` and read with `pp.open_chau2022(pp.obs_dir("cmems",
 "chau2022"))`.
 """)
 
 md(r"""
-## 2. Grid geometry: `ORCAGrid`
+### 1c. Grid geometry: `ORCAGrid`
 
 `from_meshmask` reads `glamt/gphit`, `e1t/e2t`, `e3t_0` (partial steps), `tmask`, `gdept_0/gdepw_0`,
 detects and removes the two periodic **halo** columns of ORCA grids, and builds a KD-tree on the sphere
@@ -227,7 +232,7 @@ fig, ax, _ = pp.plot_map(grid.bathymetry, cmap="Blues", title="Model bathymetry 
 """)
 
 md(r"""
-## 3. Reading model outputs: `open_nemo`
+### 1d. Reading model outputs: `open_nemo`
 
 Renames XIOS dimensions to `time, depth, y, x`, removes the halo, attaches the mesh-mask lon/lat and
 masks land (NEMO writes 0 there). Pass `chunks={"time": 12}` for dask-backed lazy loading of many files.
@@ -244,7 +249,7 @@ md(r"""
 `pp.cached_model` reads them once (all variables in one pass), keeps the result in memory and saves it in
 `data/derived/`; the next session reads that small file instead (it is rebuilt automatically when a run file
 is newer, or when the variables / years change). The rest of the tutorial uses these shared fields.
-On HPC, `pp.start_cluster()` (section 16) also reads the files in parallel.
+On HPC, `pp.start_cluster()` (section 6) also reads the files in parallel.
 """)
 code(r"""
 YEARS = None    # e.g. (2010, 2019) to restrict every model time mean below; None = all years
@@ -262,7 +267,12 @@ no3
 """)
 
 md(r"""
-## 4. Maps: `plot_map`
+## 2. Basic plots and analysis
+
+Maps, sections, profiles, Hovmöller diagrams, time series, zonal and meridional means and polar maps of the
+model fields.
+
+### 2a. Maps: `plot_map`
 
 Native-grid maps draw each ORCA cell with its true footprint (`pcolormesh` on 2-D lon/lat);
 the same function plots regular-grid fields. Any cartopy projection, discrete `levels`, regional `extent`.
@@ -281,7 +291,7 @@ pp.plot_map(clim.isel(depth=0), ax=axes[1], projection=ccrs.PlateCarree(), exten
 """)
 
 md(r"""
-## 5. Sections along any path
+### 2b. Sections along any path
 
 `section` samples great circles between way-points (any number, can cross the dateline) with
 nearest-cell or inverse-distance interpolation; continents appear as gaps.
@@ -300,7 +310,7 @@ pp.plot_section(pp.zonal_section(clim, grid, lat=-40), x="lon", ax=axes[0], titl
 pp.plot_section(pp.meridional_section(clim, grid, lon=-150), x="lat", ax=axes[1], title="Along 150°W");
 """)
 
-md("## 6. Profiles, Hovmöller diagrams and time series")
+md("### 2c. Profiles, Hovmöller diagrams and time series")
 code(r"""
 t_an, s_an = pp.open_woa(obs_files["woa_t"], "t"), pp.open_woa(obs_files["woa_s"], "s")   # WOA in-situ T, practical S
 woa = pp.to_model_units(pp.open_woa(obs_files["woa_n"], "n"), temp=t_an, sal=s_an)        # µmol/kg -> mmol/m3 (TEOS-10 ρ)
@@ -325,7 +335,7 @@ fig, ax = pp.plot_timeseries([pp.volume_mean(no3, grid, zmax=100), pp.volume_mea
 """)
 
 md(r"""
-## 7. Zonal and meridional means
+### 2d. Zonal and meridional means
 
 Each cell is binned by **its own** latitude/longitude (ORCA rows are not latitude circles); area-weighted.
 """)
@@ -339,7 +349,24 @@ pp.plot_meridional_mean(pp.meridional_mean(clim, grid, dlon=2, region=eqpac, lon
 """)
 
 md(r"""
-## 8. Statistics other than the mean: `stat=`
+### 2e. Polar maps
+
+`plot_map(..., polar="north")` (or `"south"`) draws a polar stereographic map poleward of `lat_limit`, with a
+round boundary. The ORCA cells are drawn in projected coordinates, which are continuous across the pole and the
+north fold of the tripolar grid. The Arctic ecoregion maps are in section 3c.3–3c.4.
+""")
+code(r"""
+fig, axes = plt.subplots(1, 2, figsize=(16, 7))
+pp.plot_map(clim.isel(depth=0), ax=axes[0], polar="north", lat_limit=50, title="Surface NO3, north of 50°N")
+pp.plot_map(grid.bathymetry, ax=axes[1], polar="south", lat_limit=-50, cmap="Blues", title="Bathymetry, south of 50°S");
+""")
+md(r"""
+## 3. Diagnostics and analysis
+
+Statistics, regridding and comparison with the World Ocean Atlas, regional masks, TEOS-10 Θ–S_A diagrams, Taylor
+diagrams and the multi-model benchmark.
+
+### 3a. Statistics other than the mean: `stat=`
 
 Every reduction accepts `stat=` (one name, or a list, which returns a Dataset):
 
@@ -399,7 +426,7 @@ pp.plot_map(pp.time_stat(no3.isel(depth=0), "q90"), ax=axes[1], title="90th perc
 """)
 
 md(r"""
-## 9. Regridding and comparison with the World Ocean Atlas
+### 3b. Regridding and comparison with the World Ocean Atlas
 
 * `RegularRegridder`: KD-tree on the sphere, inverse-distance (or nearest), land excluded, weights reused.
 * `interp_depth`: vertical interpolation onto the 102 WOA levels (`pp.WOA_DEPTHS`).
@@ -425,7 +452,7 @@ The reverse, `to_obs_units(model, temp=, sal=)`, converts the model to µmol/kg 
 code(r"""
 woa_umolkg = pp.open_woa(obs_files["woa_n"], "n")                            # as distributed: µmol/kg
 rho = pp.seawater_density(t_an, s_an)                                        # kg/m3, (depth, lat, lon)
-print(woa.attrs["unit_conversion"])                                          # woa (section 6): mmol/m3, actual ρ
+print(woa.attrs["unit_conversion"])                                          # woa (section 3b): mmol/m3, actual ρ
 ratio = (woa / pp.to_model_units(woa_umolkg)).mean(("lat", "lon"))          # vs constant 1025 kg/m3
 print("actual / constant density:", ratio.sel(depth=[0, 1000, 2000, 4000, 5500], method="nearest").round(4).values)
 print("surface mean: %.2f µmol/kg -> %.2f %s" % (float(woa_umolkg.isel(depth=0).mean()),
@@ -442,9 +469,9 @@ fig.tight_layout()
 """)
 
 md(r"""
-## 10. Regional masks
+### 3c. Regional masks
 
-### 10.1 RECCAP2-ocean
+#### 3c.1 RECCAP2-ocean
 5 basins (`open_ocean`), the Fay & McKinley biomes of each basin, and a coastal flag. Each ORCA cell takes the
 region of the 1° cell containing its centre; model ocean cells on the mask's land get the nearest region.
 """)
@@ -486,7 +513,7 @@ print("O2 inventory (Pmol):", inv_basin.isel(time=0).to_series().map("{:.4g}".fo
 """)
 
 md(r"""
-### 10.2 MEOW / PPOW
+#### 3c.2 MEOW / PPOW
 Marine Ecoregions of the World (MEOW: coastal, to 200 m) and Pelagic Provinces of the World (PPOW: open ocean), as
 one UNEP-WCMC shapefile in `data/masks/meow_ppow/` (269 features: 232 MEOW, 37 PPOW, attribute `TYPE`), fetched once
 by `pp.download_masks()`. `pp.meow_masks(grid, level="ecoregion" | "province" | "realm")` and
@@ -540,10 +567,10 @@ print(tropics, tropics.mean(clim.isel(depth=0), grid).values)
 """)
 
 md(r"""
-### 10.3 MEOW Arctic realm
+#### 3c.3 MEOW Arctic realm
 
 `pp.meow_masks(grid, realm="Arctic")` keeps the 19 ecoregions of the MEOW Arctic realm (Spalding et al. 2007),
-from the MEOW/PPOW shapefile in `data/masks/meow_ppow/`, here drawn on polar maps (`polar="north"`, section 13).
+from the MEOW/PPOW shapefile in `data/masks/meow_ppow/`, here drawn on polar maps (`polar="north"`, section 2e).
 MEOW polygons extend about 200 nautical miles offshore: the central Arctic basin belongs to no ecoregion (light blue).
 """)
 code(r"""
@@ -571,7 +598,7 @@ if src is not None:
 """)
 
 md(r"""
-### 10.4 WWF Arctic marine ecoregions, central basins included
+#### 3c.4 WWF Arctic marine ecoregions, central basins included
 
 A second WWF regionalisation covers the **whole** Arctic Ocean: 27 regions, i.e. the shelf ecoregions plus the
 deep basins and gateways absent from MEOW ("Arctic Ocean -- Atlantic Basin", "Arctic Ocean -- Pacific Basin",
@@ -614,7 +641,7 @@ if wwf is not None:
 """)
 
 md(r"""
-## 11. TEOS-10 Θ–S_A diagrams
+### 3d. TEOS-10 Θ–S_A diagrams
 
 Following [TEOS-10](https://www.teos-10.org): **Absolute Salinity S_A** (g/kg), **Conservative Temperature Θ** (°C),
 potential density anomaly σ_p, freezing line Θ_f(S_A, p) — all computed with the official GSW toolbox (`gsw`).
@@ -622,7 +649,7 @@ potential density anomaly σ_p, freezing line Θ_f(S_A, p) — all computed with
 reading the kind from the CF `standard_name` (or set `temp_kind=`, `sal_kind=`; check `nn_eos` in your namelist).
 """)
 code(r"""
-ts = pp.to_teos10(T_mean[TEMP], T_mean[SAL])                    # cached time means (section 3)
+ts = pp.to_teos10(T_mean[TEMP], T_mean[SAL])                    # cached time means (section 1d)
 ts_obs = pp.to_teos10(pp.open_woa(obs_files["woa_t"], "t"), pp.open_woa(obs_files["woa_s"], "s"))   # WOA: in-situ T, practical S
 print(ts.attrs["conversion"]); print(ts_obs.attrs["conversion"])
 s0 = pp.sigma(ts.SA, ts.CT, p_ref=0)
@@ -645,7 +672,7 @@ fig, ax = pp.plot_ts([ts.where(atl), ts.where(pac)], labels=["Atlantic", "Pacifi
 """)
 
 md(r"""
-## 12. Taylor diagrams
+### 3e. Taylor diagrams
 
 Weighted standard deviation, correlation and centred RMS difference of one or several models (and variables)
 against observations on the same grid. **"Model B" is synthetic**: a perturbed copy of the model, only to show
@@ -693,19 +720,7 @@ dia.legend();
 """)
 
 md(r"""
-## 13. Polar maps
-
-`plot_map(..., polar="north")` (or `"south"`) draws a polar stereographic map poleward of `lat_limit`, with a
-round boundary. The ORCA cells are drawn in projected coordinates, which are continuous across the pole and the
-north fold of the tripolar grid. The Arctic ecoregion maps are in section 10.3–10.4.
-""")
-code(r"""
-fig, axes = plt.subplots(1, 2, figsize=(16, 7))
-pp.plot_map(clim.isel(depth=0), ax=axes[0], polar="north", lat_limit=50, title="Surface NO3, north of 50°N")
-pp.plot_map(grid.bathymetry, ax=axes[1], polar="south", lat_limit=-50, cmap="Blues", title="Bathymetry, south of 50°S");
-""")
-md(r"""
-## 14. Multi-model benchmark heat map
+### 3f. Multi-model benchmark heat map
 
 `benchmark` compares several models (and variables) with one observational dataset on its grid, in several
 **modes**, and `plot_benchmark` summarises the scores as a heat map ("portrait plot", Gleckler et al. 2008):
@@ -774,7 +789,12 @@ fig.tight_layout()
 """)
 
 md(r"""
-## 14c. SOCAT fCO2, air–sea CO2 fluxes and GLODAP bottle data
+## 4. Comparison with atlases and observations
+
+Each subsection compares the model with one observational product (atlas, satellite product, bottle data or
+mooring array), downloaded once in section 1b.
+
+### 4a. SOCAT fCO2 and air–sea CO2 fluxes
 
 The readers work on the real files from `download_observations`. Here (`USE_SYNTHETIC`) they read files written in
 the same layouts: SOCAT gridded (`tmnth/ylat/xlon`, `fco2_ave_weighted`...) and the GLODAP merged product (one
@@ -813,6 +833,8 @@ if mu_soc.attrs["n_matched"]:
                 vmin=-40, vmax=40, title="Mean bias over the matched months")
 """)
 md(r"""
+### 4b. GLODAP bottle data and mapped climatology
+
 GLODAP bottle data are compared **at the sample positions and dates**: `sample_model_at` picks the nearest model
 cell, interpolates in depth, and takes the model month **of the same year** as the sample (samples outside the
 model period are left out; the periods are printed).
@@ -844,7 +866,7 @@ if ok.any():
     axes[2].set_title("Model − GLODAP at the samples");
 """)
 md(r"""
-### GLODAPv2.2016b mapped climatology in model units
+#### GLODAPv2.2016b mapped climatology in model units
 
 The mapped climatology (Lauvset et al. 2016; 1°, 33 depth surfaces) gives TCO2 and pH normalised to 2002,
 pre-industrial TCO2 (`PI_TCO2`), anthropogenic carbon (`Cant`), alkalinity, nutrients, oxygen, Ω aragonite and calcite.
@@ -864,7 +886,7 @@ pp.plot_zonal_mean((gmol.density / 1025 - 1).mean("lon").assign_attrs(long_name=
 """)
 
 md(r"""
-## 14d. Sea-ice area and extent compared with the NSIDC Sea Ice Index
+### 4c. Sea-ice area and extent compared with the NSIDC Sea Ice Index
 
 **Extent** is the area of the cells with at least 15 % ice; **area** is Σ concentration × cell area over the same
 cells, as in the Sea Ice Index (10⁶ km², true ORCA cell areas). The observations are the NSIDC Sea Ice Index v4: daily extent
@@ -905,7 +927,7 @@ if wwf is not None:
 """)
 
 md(r"""
-## 14e. Sea-ice concentration maps: NSIDC-0051
+### 4d. Sea-ice concentration maps: NSIDC-0051
 
 NSIDC-0051 v2 (DiGirolamo et al. 2022, doi:10.5067/MPYG15WAA4WX) gives daily and monthly passive-microwave
 sea-ice concentration on 25 km polar stereographic grids (EPSG:3411 north, 3412 south), from 26 October 1978 to
@@ -956,7 +978,7 @@ pd.DataFrame({"obs maps": ae_obs.extent.groupby("time.month").mean().values,
 """)
 
 md(r"""
-## 14f. Mixed-layer depth compared with observed climatologies
+### 4e. Mixed-layer depth compared with observed climatologies
 
 Two atlases (downloaded with `download_observations(mld=True)` into `data/obs/mld`):
 **de Boyer Montégut (2023)** (SEANOE, doi:10.17882/91774; σ0 threshold 0.03 kg/m³ from 10 m, Argo + WOD 1970–2021,
@@ -1000,7 +1022,7 @@ print(mld_ts.attrs["long_name"], float(mld_ts.median()))
 """)
 
 md(r"""
-## 14g. Air–sea CO2 fluxes: Chau et al. (2022) and Takahashi et al. (2009)
+### 4f. Air–sea CO2 fluxes: Chau et al. (2022) and Takahashi et al. (2009)
 
 Two observation-based products from the pypisces data repository (downloaded with the other files, section 1b):
 
@@ -1066,7 +1088,7 @@ elif HAVE_CHAU:                                          # a time-mean file: map
 """)
 
 md(r"""
-## 14h. Match-ups with scattered observations
+### 4g. Match-ups with scattered observations
 
 `matchup` pairs every observation (lon, lat, depth, time) with the model: nearest wet model cell (k-d tree, built once
 per grid), linear interpolation between the model levels around the observation depth, and the model time step of the
@@ -1080,7 +1102,7 @@ bias, RMSE, the std ratio and OLS / reduced-major-axis regressions, in linear or
 code(r"""
 bottles = pd.DataFrame({"lon": gl.lon.values, "lat": gl.lat.values, "depth": gl.depth.values,
                         "time": gl.time.values, "no3": gl_no3.values}).dropna()      # GLODAP NO3 in mmol/m3
-# model_no3: the monthly model series (section 14c); each bottle is paired with the model month of the same year
+# model_no3: the monthly model series (section 4b); each bottle is paired with the model month of the same year
 mu = pp.matchup(model_no3, grid, "lon", "lat", "depth", "time", obs="no3", data=bottles, label="GLODAP NO3")
 print(mu.attrs["n_matched"], "of", mu.attrs["n_input"], "matched; rejected:",
       mu.loc[mu.reason != "", "reason"].value_counts().to_dict())
@@ -1104,7 +1126,7 @@ print(len(mu), "->", len(mu_cell), "match-ups;", pp.matchup_stats(mu_cell)["pear
 """)
 
 md(r"""
-## 14b. Currents on the C-grid (U/V points) compared with altimetry
+### 4h. Currents on the C-grid (U/V points) compared with altimetry
 
 NEMO writes `u` at U points along the grid **i** axis and `v` at V points along the grid **j** axis. On the ORCA
 grid these axes are rotated with respect to east/north (strongly so in the tripolar cap). `open_nemo` detects
@@ -1183,7 +1205,7 @@ if geo_o is not None:                                # model and altimetry over 
 """)
 
 md(r"""
-## 14i. Temperature and salinity vs PHC3.0 (Arctic)
+### 4i. Temperature and salinity vs PHC3.0 (Arctic)
 
 PHC3.0 (Steele et al. 2001, updated) merges WOA with Arctic Ocean data: 1° × 1°, 33 WOA levels, an annual mean and
 two seasons (winter = March–May, summer = July–September), in `phc3.0_annual.nc` and `phc3.0_seasonal.nc`
@@ -1228,7 +1250,7 @@ for ax, (season, months) in zip(axes, pp.phc.PHC_SEASON_MONTHS.items()):
 """)
 
 md(r"""
-## 14j. Dissolved iron vs the Huang et al. (2022) climatology
+### 4j. Dissolved iron vs the Huang et al. (2022) climatology
 
 Huang, Tagliabue & Cassar (2022) mapped dissolved iron with a random forest trained on ~32,000 published dFe
 measurements: monthly, surface to sea floor (31 depths), nmol/L (`Monthly_dFe_V2.nc`, Zenodo record 6994318,
@@ -1271,7 +1293,7 @@ fig.tight_layout()
 """)
 
 md(r"""
-## 14k. Satellite net primary production and chlorophyll
+### 4k. Satellite net primary production and chlorophyll
 
 These atlases were pre-processed once and are downloaded from the **pypisces data repository**
 (`pp.datarepo`, a public folder of the French government drive), not from the original providers:
@@ -1383,7 +1405,7 @@ pd.Series({"model": float(pp.npp_total(arctic(npp_arc).where(arctic(first).notnu
 """)
 
 md(r"""
-## 14l. Plankton biomass vs MAREDAT
+### 4l. Plankton biomass vs MAREDAT
 
 MAREDAT (Buitenhuis et al. 2013, ESSD) compiles carbon biomass and abundance measurements of plankton functional
 types, gridded on 1° × 1°, 33 depths and 12 climatological months; most cells are empty, so the comparison is a
@@ -1469,7 +1491,7 @@ if pairs:
 """)
 
 md(r"""
-## 14m. Atlantic meridional overturning circulation (AMOC)
+### 4m. Atlantic meridional overturning circulation (AMOC)
 
 The overturning stream function ψ(z, y) (Sv) comes from two sources:
 
@@ -1533,7 +1555,7 @@ pd.DataFrame(rows).T.round(2)
 """)
 
 md(r"""
-## 15. Composing figures
+## 5. Composing figures
 
 Every plot function takes `ax=` (draw into an existing subplot) and `fig=`, and returns `(fig, ax, ...)`;
 without them it creates its own figure. Plain axes are turned into map (cartopy) or polar (Taylor) axes in
@@ -1553,7 +1575,7 @@ fig.tight_layout()
 """)
 
 md(r"""
-## 16. Large datasets (ORCA1 / ORCA025, long runs)
+## 6. Large datasets (ORCA1 / ORCA025, long runs)
 
 A real run is a series of files (one per month or year), often larger than the memory. `pp.open_nemo` opens them
 **lazily** with dask: nothing is read until a result is computed, every diagnostic (`*_stat`, `RegionMask.stat`,

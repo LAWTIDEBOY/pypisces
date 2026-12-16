@@ -436,7 +436,7 @@ What changed and how to use it:
   quantiles (slow, not timed by default), `--chunks time=1` tests other
   chunks, `--only regrid,ts` runs some steps.
 * **Notebook fast mode.** The tutorial computes the model time means once
-  (`YEARS`, `CACHE` at the top of section 3) and reuses them everywhere.
+  (`YEARS`, `CACHE` at the end of section 1d) and reuses them everywhere.
 
 ## Statistics: `stat=`
 
