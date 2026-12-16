@@ -179,7 +179,7 @@ if DOWNLOAD:
     obs = pp.download_observations(
         **pp.download_settings(),
         nsidc0051=dict(start="1979-01-01") if USE_EARTHDATA else None,       # monthly sea-ice maps
-        verbose=False)
+        verbose=True)                  # one line per file: present / downloaded / failed (False: summary only)
     failed = obs["_failed"]
     print(f"{len(obs) - 1 - len(failed)} files available, {len(failed)} failed", *sorted(failed)[:8],
           "..." if len(failed) > 8 else "", "(run again to retry; details in obs['_failed'])" if failed else "")
