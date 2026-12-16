@@ -68,6 +68,9 @@ REPO_FILES = {
     "Global_POC_Database_2026-08-14.csv": ("34aa5a03-14e4-4201-a153-81b6b45bd77c", 12026995, "poc", "poc"),
     # RAPID 26.5°N transports, monthly AMOC time series (amoc_depth_1m, Sv)
     "RAPID_transports_v2024-2.nc": ("52769ce4-e99d-4a0b-a6f0-ba6a88bbe54b", None, "amoc", "amoc"),
+    # air-sea CO2 flux products: Chau et al. (2022) CMEMS-LSCE-FFNN (pre-processed) and Takahashi et al. (2009)
+    "dataset_CO2_Chauetal2020.nc": ("4cd78e07-fcfa-4c50-86df-ab4fd05ad7bd", 645726264, "co2", "co2"),
+    "CO2flux2018Takahashi2009.txt": ("7d5502fc-a976-4316-b40d-6aa6ad1cae2c", 151457, "co2", "co2"),
 }
 #: MAREDAT group -> file name
 MAREDAT_FILES = {
@@ -79,7 +82,7 @@ MAREDAT_FILES = {
     "Diatoms": "MarEDat20120716Diatoms.nc",
     "Coccolithophores": "MarEDat20130523Coccolithophores.nc",
 }
-REPO_GROUPS = ("npp", "chl", "arctic_npp", "amoc", "maredat", "poc")
+REPO_GROUPS = ("npp", "chl", "arctic_npp", "amoc", "co2", "maredat", "poc")
 #: RAPID file of the repository (pp.open_rapid)
 RAPID_FILE = "RAPID_transports_v2024-2.nc"
 
@@ -93,6 +96,8 @@ _NAMES = {
     "NPP_ARRIGO_2003_2018_reg.npy": "npp_arctic_lewis2020", "NPP_CMEMS_2003_2018_reg.npy": "npp_arctic_cmems",
     "Global_POC_Database_2026-08-14.csv": "poc_database",
     "RAPID_transports_v2024-2.nc": "rapid_transports",
+    "dataset_CO2_Chauetal2020.nc": "co2flux_chau2022",
+    "CO2flux2018Takahashi2009.txt": "co2flux_takahashi2009",
     **{f: f"maredat_{g.lower()}" for g, f in MAREDAT_FILES.items()},
 }
 _DESCRIPTIONS = {
@@ -108,6 +113,8 @@ _DESCRIPTIONS = {
     "npp_arctic_cmems": "Arctic NPP, CMEMS OC-CCI global product, mean 2003-2018, 0.25 deg",
     "poc_database": "global particulate organic carbon database (CSV, point data)",
     "rapid_transports": "RAPID-MOCHA 26.5N transports v2024.2, monthly AMOC in depth space (amoc_depth_1m, Sv)",
+    "co2flux_chau2022": "Chau et al. (2022) CMEMS-LSCE-FFNN surface pCO2 and air-sea CO2 flux (pre-processed)",
+    "co2flux_takahashi2009": "Takahashi et al. (2009) climatological air-sea CO2 flux, reference year 2000, 4x5 deg",
     **{f"maredat_{g.lower()}": f"MAREDAT {g} biomass and abundance, monthly, 1 deg, 33 depths" for g in MAREDAT_FILES},
 }
 _CITATIONS = {
@@ -120,6 +127,9 @@ _CITATIONS = {
                             "doi:10.1126/science.aay8380; Lewis, K. M., Mitchell, B. G., van Dijken, G. L. and "
                             "Arrigo, K. R. (2020), JGR Oceans, doi:10.1029/2019JC015706",
     "npp_arctic_cmems": "Copernicus Marine product OCEANCOLOUR_GLO_BGC_L4_MY_009_104 (OC-CCI)",
+    "co2flux_chau2022": "Chau, T. T. T., Gehlen, M. and Chevallier, F. (2022), Biogeosciences 19, 1087-1109, "
+                        "doi:10.5194/bg-19-1087-2022; Copernicus Marine MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008",
+    "co2flux_takahashi2009": "Takahashi, T. et al. (2009), Deep-Sea Res. II 56, 554-577, doi:10.1016/j.dsr2.2008.12.009",
     "rapid_transports": "Moat, B. I. et al., Atlantic meridional overturning circulation observed by the RAPID-MOCHA-"
                         "WBTS array at 26N (v2024.2), British Oceanographic Data Centre - NERC; https://rapid.ac.uk",
     "maredat": "Buitenhuis, E. T. et al. (2013), MAREDAT: towards a world atlas of MARine Ecosystem DATa, ESSD 5, "
@@ -145,14 +155,16 @@ def repo_path(filename):
     return os.path.join(REPO_DIR, REPO_FILES[filename][2], filename)
 
 
-def repo_sources(groups=("npp", "chl", "arctic_npp", "amoc"), maredat=(), poc=False, johnson_full=True):
+def repo_sources(groups=("npp", "chl", "arctic_npp", "amoc", "co2"), maredat=(), poc=False, johnson_full=True):
     """:class:`~pypisces.observations.ObsSource` entries of the data
     repository (nothing is downloaded).
 
     ``groups``: any of ``"npp"`` (CbPM and VGPM climatologies), ``"chl"``
     (Johnson et al. 2013 Southern Ocean and OC-CCI Arctic chlorophyll),
     ``"arctic_npp"`` (Lewis et al. 2020 and CMEMS Arctic NPP), ``"amoc"``
-    (RAPID 26.5°N transports, ``RAPID_transports_v2024-2.nc``).
+    (RAPID 26.5°N transports, ``RAPID_transports_v2024-2.nc``), ``"co2"``
+    (air-sea CO2 flux: Chau et al. 2022 pre-processed, 646 MB, and
+    Takahashi et al. 2009).
     ``maredat``: MAREDAT groups (keys of :data:`MAREDAT_FILES`, or True for
     all; 0.8-2 GB per file). ``poc``: the POC database (CSV).
     ``johnson_full=False`` leaves out the 1/12° Johnson et al. field (12 MB;

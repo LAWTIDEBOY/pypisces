@@ -70,9 +70,11 @@ observations:
   rapid:         {name: rapid_transports, description: "RAPID 26.5°N transports v2024.2 (pypisces data repository), monthly AMOC amoc_depth_1m"}
   nsidc:         {folder: nsidc, description: "NSIDC Sea Ice Index v4 (extent, area)"}
   nsidc0051:     {folder: nsidc0051, description: "NSIDC-0051 sea-ice concentration maps (Earthdata login)"}
-  chau2022:      {folder: cmems/chau2022, description: "Chau et al. (2022) pCO2 and CO2 fluxes (Copernicus Marine)"}
+  chau2022:      {name: co2flux_chau2022, description: "Chau et al. (2022) pCO2 and CO2 fluxes (pypisces data repository, pre-processed)"}
+  takahashi2009: {name: co2flux_takahashi2009, description: "Takahashi et al. (2009) annual air-sea CO2 flux, 4x5 deg (pypisces data repository)"}
+  chau2022_cmems: {folder: cmems/chau2022, description: "Chau et al. (2022) monthly files from Copernicus Marine (optional, pp.download_chau2022)"}
   altimetry:     {file: cmems/duacs_l4_0.125deg_monthly_1993-2022.nc,
-                  description: "DUACS altimetry, monthly (Copernicus Marine)"}
+                  description: "DUACS altimetry, monthly (Copernicus Marine; optional, pp.cmems_subset)"}
 
 # What pp.download_observations(**pp.download_settings()) fetches (no account needed).
 download:
@@ -87,7 +89,8 @@ download:
   phc: true                              # PHC3.0 annual + seasonal
   dfe: true                              # dissolved iron climatology (Zenodo 6994318, V2)
   # pre-processed atlases of the pypisces data repository (pp.datarepo)
-  pypisces_data: [npp, chl, arctic_npp, amoc]  # CbPM/VGPM NPP, Johnson 2013 + OC-CCI chlorophyll, Arctic NPP, RAPID
+  pypisces_data: [npp, chl, arctic_npp, amoc, co2]  # CbPM/VGPM NPP, Johnson 2013 + OC-CCI chlorophyll, Arctic NPP,
+                                         # RAPID, CO2 fluxes (Chau et al. 2022, Takahashi et al. 2009)
   maredat: [Diatoms, Microzooplankton, Mesozooplankton]   # 0.8 GB each; add Coccolithophores, Phaeocystis,
                                          # Foraminifers, Macrozooplankton (1.4-2 GB each) if needed
   poc: false                             # Global_POC_Database (CSV, point data; no reader yet)

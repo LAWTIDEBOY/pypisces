@@ -1625,8 +1625,8 @@ def test_datasets_yaml_and_status(tmp_path, monkeypatch):
         assert d["woa_variables"] == ("t", "s", "o", "n", "p", "i", "A") and d["mld"] is True
         assert d["woa_periods"] == ("annual", "seasonal", "monthly")
         st = pp.observation_status()
-        assert len(st) == 7 * 17 + 26 + 2 + 3 + 1 + 3 + 11 + 3 and (st.status == "to download").all()
-        # WOA; NSIDC; ...; MLD: 3; PHC 2 + dFe 1; data repository: 11 small files (with RAPID) + 3 MAREDAT groups
+        assert len(st) == 7 * 17 + 26 + 2 + 3 + 1 + 3 + 13 + 3 and (st.status == "to download").all()
+        # WOA; NSIDC; ...; MLD: 3; PHC 2 + dFe 1; data repository: 13 files (with RAPID, CO2 fluxes) + 3 MAREDAT groups
         assert st.set_index("name").loc["woa23_A14_01"].description == "WOA23 AOU, spring (Apr-Jun), 1.00°"
         assert o["woa_seasonal"]["n"] == [pp.obs_path(f"woa23_n{c}_01") for c in ("13", "14", "15", "16")]
         os.makedirs(os.path.dirname(pp.obs_path("woa23_p00_01")), exist_ok=True)
@@ -2460,3 +2460,44 @@ def test_section_on_obs_and_transect_comparison():
     assert list(df.index) == ["a", "zm"] and np.allclose(df["corr"].astype(float), 1.0)
     import matplotlib.pyplot as plt
     plt.close("all")
+
+
+def test_takahashi2009_and_chau_repo_file(grid, tmp_path):
+    from pypisces import synthetic as sy
+    t_path = sy.make_takahashi2009_like(tmp_path / "CO2flux2018Takahashi2009.txt")
+    t = pp.open_takahashi2009(t_path)
+    assert t.fgco2.dims == ("lat", "lon") and t.sizes["lon"] == 72 and np.isclose(float(t.lat[1] - t.lat[0]), 4.0)
+    raw = pd.read_csv(t_path, sep=r"\s+", skiprows=8)
+    row = raw.iloc[0]
+    lonw = (row.LON + 180) % 360 - 180
+    v = float(t.fgco2.sel(lat=row.LAT, lon=lonw))
+    assert np.isclose(v, -row.FLUXM2SW06, atol=1e-6)                 # sea-to-air in the file -> into the ocean
+    assert np.isclose(t.attrs["global_flux_PgC_yr"], -raw.TFLUXSW06.sum() * 1e-3)
+    assert np.isclose(float(pp.co2_flux_budget(t.fgco2).flux.sel(region="global")), t.attrs["global_flux_PgC_yr"],
+                      rtol=0.02)
+    assert np.isclose(float(pp.open_takahashi2009(t_path, positive="out_of_ocean").fgco2.sel(lat=row.LAT, lon=lonw)),
+                      row.FLUXM2SW06, atol=1e-6)
+    # Chau file of the repository: other variable names, sea-to-air sign detected
+    c_path = sy.make_chau2022_like(tmp_path / "c.nc", "2000-01", "2000-12", resolution=2.0)
+    d = xr.open_dataset(c_path).rename(fgco2="flux", spco2="pco2", latitude="lat", longitude="lon")
+    d["flux"] = -d["flux"]
+    d.to_netcdf(tmp_path / "variant.nc")
+    with pytest.warns(UserWarning, match="net global SOURCE"):
+        c = pp.open_chau2022(tmp_path / "variant.nc")
+    assert {"fgco2", "spco2"} <= set(c.data_vars)
+    c2 = pp.open_chau2022(tmp_path / "variant.nc", positive="out_of_ocean")
+    ref = pp.open_chau2022(c_path)
+    assert np.allclose(c2.fgco2.values, ref.fgco2.values, equal_nan=True)
+    assert pp.open_chau2022(sy.make_chau2022_like(tmp_path / "q.nc", "2000-01", "2000-02", resolution=0.25),
+                            ).sizes["lat"] == 180                     # "auto": 0.25° -> 1°
+    # budget table, model vs both products over the same coverage
+    diad = sy.make_diad_co2(_mesh_like(grid), start="2000-01-01", nyears=1)
+    model = pp.to_chau_units(diad.Cflx.rename(time_counter="time"), "fgco2")
+    if True:
+        tab = pp.co2_flux_budget_table(model, grid, {"Chau": ref.fgco2, "Takahashi": t.fgco2}, verbose=False)
+        assert list(tab.columns) == ["model (whole ocean)", "Chau", "model on Chau coverage", "Takahashi",
+                                     "model on Takahashi coverage"]
+        assert list(tab.index)[0] == "global" and np.isfinite(tab.values).all()
+        fig, ax = pp.plot_co2_flux_budget_bars(tab)
+        import matplotlib.pyplot as plt
+        plt.close("all")

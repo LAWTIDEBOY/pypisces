@@ -499,11 +499,13 @@ b.md(r"""
 # General assessment 3: carbonate system
 
 DIC and total alkalinity vs the GLODAPv2.2016b mapped climatology (Lauvset et al. 2016; 1°, 33 depth surfaces,
-nominal year 2002), surface pCO2 and air–sea CO2 fluxes vs Chau et al. (2022) (CMEMS-LSCE-FFNN, monthly from 1985).
+nominal year 2002); surface pCO2 and air–sea CO2 fluxes vs Chau et al. (2022) (CMEMS-LSCE-FFNN, monthly from 1985)
+and Takahashi et al. (2009) (LDEO annual climatology, reference year 2000), both from the pypisces data repository.
 """ + INTRO + r"""
 **Units.** GLODAP is in µmol/kg (alkalinity µeq/kg) and is converted to mmol/m³ (meq/m³) with the in-situ density
 (`pp.glodap_mapped_in_model_units`, cached). The model pCO2 is in µatm and the fluxes are converted to
-mol C m⁻² yr⁻¹, positive into the ocean, the convention of the product (`pp.to_chau_units`).
+mol C m⁻² yr⁻¹, positive into the ocean, the convention of both products as read by pypisces (`pp.to_chau_units`;
+the Takahashi file is sea-to-air positive and is flipped by `pp.open_takahashi2009`).
 """)
 b.code(SETUP)
 b.code(r"""
@@ -527,57 +529,101 @@ else:
     print("skipped: {var} not in the model output or GLODAP mapped not downloaded")
 """)
 b.md(r"""
-## Surface pCO2 and air–sea CO2 fluxes vs Chau et al. (2022)
+## Air–sea CO2 fluxes: model vs Chau et al. (2022) and Takahashi et al. (2009)
 
-The product is read at 1° (`coarsen=4` on the real 0.25° product; 2° here for the synthetic one). For both variables:
-maps of the mean over the common months, Taylor diagram, zonal means and the time series (global and per basin,
-interannual and seasonal), on the common months. The flux budgets (PgC/yr) are integrated globally and per basin.
+Both products come from the pypisces data repository (`pp.download_observations()`), read positive into the ocean
+(mol C m⁻² yr⁻¹). The model flux and pCO2 are converted to the same units and sign (`pp.to_chau_units`). First the
+integrated fluxes (PgC/yr) of the model and of both products, globally, by latitude band and per RECCAP2 basin, over
+the same coverage (`pp.co2_flux_budget_table`: hatched bars = model regridded on the product grid and masked where
+the product has no data; red = model over the whole ocean).
 """)
 b.code(r"""
-HAVE_CHAU = len(glob.glob(os.path.join(obs_files["chau2022"], "*.nc"))) > 0
+diad = pp.open_nemo(model_files["diad"], grid=grid)
+flux = pp.to_chau_units(diad[pp.find_model_carbon(diad, "fgco2")], "fgco2")    # mol C m-2 yr-1, + into the ocean
+pco2 = pp.to_chau_units(diad[pp.find_model_carbon(diad, "spco2")], "spco2")    # µatm
+if YEARS:
+    flux, pco2 = (v.sel(time=slice(str(YEARS[0]), str(YEARS[1]))) for v in (flux, pco2))
+HAVE_CHAU, HAVE_TAKAHASHI = have(obs_files["chau2022"]), have(obs_files["takahashi2009"])
+products = {}
 if HAVE_CHAU:
-    obs_c = pp.open_chau2022(obs_files["chau2022"], coarsen=2 if USE_SYNTHETIC else 4)
-    diad = pp.open_nemo(model_files["diad"], grid=grid)
-    flux = pp.to_chau_units(diad[pp.find_model_carbon(diad, "fgco2")], "fgco2")    # mol C m-2 yr-1, + into the ocean
-    pco2 = pp.to_chau_units(diad[pp.find_model_carbon(diad, "spco2")], "spco2")    # µatm
-    if YEARS:
-        flux, pco2 = (v.sel(time=slice(str(YEARS[0]), str(YEARS[1]))) for v in (flux, pco2))
-    # common months only
-    flux_c, fg_c = pp.periods.align_months(flux, obs_c.fgco2, "CO2 flux vs Chau et al. (2022)")
-    pco2_c, sp_c = pp.periods.align_months(pco2, obs_c.spco2, "pCO2 vs Chau et al. (2022)")
+    obs_c = pp.open_chau2022(obs_files["chau2022"], coarsen=2 if USE_SYNTHETIC else "auto")   # ~1°
+    products["Chau et al. (2022)"] = obs_c.fgco2
+if HAVE_TAKAHASHI:
+    obs_t = pp.open_takahashi2009(obs_files["takahashi2009"])
+    products["Takahashi et al. (2009)"] = obs_t.fgco2
+    print("Takahashi et al. (2009), global flux in the file:", round(obs_t.attrs["global_flux_PgC_yr"], 2), "PgC/yr")
+if products:
+    tab = pp.co2_flux_budget_table(flux, grid, products)
+    tab_b = pp.co2_flux_budget_table(flux, grid, products, verbose=False,
+                                     regions=lambda t: pp.reccap2_masks(target=t)["open_ocean"])
+    display(pd.concat([tab, tab_b]).round(2))
+    fig, axes = plt.subplots(1, 2, figsize=(18, 4.6))
+    pp.plot_co2_flux_budget_bars(tab, ax=axes[0])
+    pp.plot_co2_flux_budget_bars(tab_b, ax=axes[1], title="per RECCAP2 basin")
+    fig.tight_layout(); plt.show()
 else:
-    print("skipped: Chau et al. (2022) not downloaded (USE_CMEMS = True in the tutorial, section 1b)")
+    print("skipped: no CO2 flux product downloaded (pp.download_observations())")
+""")
+b.md(r"""
+### Takahashi et al. (2009): annual mean flux, reference year 2000
+
+LDEO climatology on 4° × 5° boxes (gas transfer of Sweeney et al. 2007). It is an annual mean climatology: the model
+mean of all its months is compared on the same boxes (maps, Taylor diagram, latitudinal distribution); no time series.
 """)
 b.code(r"""
-if HAVE_CHAU and pco2_c is not None:
-    results["Surface pCO2"] = pp.assess_field(pco2_c, sp_c.assign_attrs(units="uatm"), grid, "Surface pCO2",
-                                              units="µatm", cmap="RdYlBu_r", months=None,
-                                              obs_label="Chau et al. (2022)", model_label=MODEL_LABEL)
-    basins = pp.assessment.basin_masks(obs_c.spco2)
-    for label, sel in [("global", None)] + [(r, basins.mask(r)) for r in basins.regions]:
-        ms, os_ = pp.area_series(pco2, grid, obs_c.spco2, region=sel)
-        pp.plot_series_comparison(ms, os_, name=f"Surface pCO2, {label}", units="µatm",
-                                  obs_label="Chau et al. (2022)", model_label=MODEL_LABEL)
-        plt.show()
+if HAVE_TAKAHASHI:
+    fmean = flux.mean("time").assign_attrs(units="mol m-2 yr-1")
+    results["CO2 flux (Takahashi et al. 2009)"] = pp.assess_field(
+        fmean, obs_t.fgco2, grid, "Air-sea CO2 flux (+ into the ocean)", units="mol m-2 yr-1", cmap="RdBu_r",
+        obs_label="Takahashi et al. (2009)", model_label=MODEL_LABEL)
+""")
+b.md(r"""
+### Chau et al. (2022): monthly surface pCO2 and fluxes
+
+Maps of the mean over the common months, Taylor diagram, zonal means and time series (global and per basin,
+interannual and seasonal) on the common months; the integrated uptake (PgC/yr) per latitude band and basin.
 """)
 b.code(r"""
-if HAVE_CHAU and flux_c is not None:
-    results["Air-sea CO2 flux"] = pp.assess_field(flux_c, fg_c.assign_attrs(units="mol C m-2 yr-1"), grid,
-                                                  "Air-sea CO2 flux (+ into the ocean)", units="mol C m-2 yr-1",
-                                                  cmap="RdBu_r", obs_label="Chau et al. (2022)", model_label=MODEL_LABEL)
-    # integrated fluxes (PgC/yr): global and per basin, interannual and seasonal
-    masks = pp.reccap2_masks(target=grid, variables=("open_ocean",))["open_ocean"]
-    bm = pp.co2_flux_budget(flux, grid, regions=masks)
-    bo = pp.co2_flux_budget(obs_c.fgco2, regions=pp.assessment.basin_masks(obs_c.fgco2))
-    gm, go = pp.co2_flux_budget(flux, grid), pp.co2_flux_budget(obs_c.fgco2)
-    for r in gm.region.values:                                # global and latitude bands
-        pp.plot_series_comparison(gm.flux.sel(region=r), go.flux.sel(region=r), name=f"CO2 uptake, {r}",
-                                  units="PgC/yr", obs_label="Chau et al. (2022)", model_label=MODEL_LABEL)
-        plt.show()
-    for r in bm.region.values:
-        pp.plot_series_comparison(bm.flux.sel(region=r), bo.flux.sel(region=r), name=f"CO2 uptake, {r}",
-                                  units="PgC/yr", obs_label="Chau et al. (2022)", model_label=MODEL_LABEL)
-        plt.show()
+pco2_c = flux_c = None
+if HAVE_CHAU and "time" in obs_c.dims:
+    if "spco2" in obs_c:
+        pco2_c, sp_c = pp.periods.align_months(pco2, obs_c.spco2, "pCO2 vs Chau et al. (2022)")
+    flux_c, fg_c = pp.periods.align_months(flux, obs_c.fgco2, "CO2 flux vs Chau et al. (2022)")
+elif HAVE_CHAU:
+    print("the Chau et al. file has no time axis: time-mean comparison only")
+    flux_c, fg_c = flux.mean("time"), obs_c.fgco2
+    if "spco2" in obs_c:
+        pco2_c, sp_c = pco2.mean("time"), obs_c.spco2
+""")
+b.code(r"""
+if pco2_c is not None:
+    results["Surface pCO2 (Chau et al. 2022)"] = pp.assess_field(pco2_c, sp_c.assign_attrs(units="uatm"), grid,
+                                                                 "Surface pCO2", units="µatm", cmap="RdYlBu_r",
+                                                                 obs_label="Chau et al. (2022)", model_label=MODEL_LABEL)
+    if "time" in obs_c.dims:
+        basins = pp.assessment.basin_masks(obs_c.spco2)
+        for label, sel in [("global", None)] + [(r, basins.mask(r)) for r in basins.regions]:
+            ms, os_ = pp.area_series(pco2, grid, obs_c.spco2, region=sel)
+            pp.plot_series_comparison(ms, os_, name=f"Surface pCO2, {label}", units="µatm",
+                                      obs_label="Chau et al. (2022)", model_label=MODEL_LABEL)
+            plt.show()
+""")
+b.code(r"""
+if flux_c is not None:
+    results["CO2 flux (Chau et al. 2022)"] = pp.assess_field(flux_c, fg_c.assign_attrs(units="mol C m-2 yr-1"), grid,
+                                                             "Air-sea CO2 flux (+ into the ocean)",
+                                                             units="mol C m-2 yr-1", cmap="RdBu_r",
+                                                             obs_label="Chau et al. (2022)", model_label=MODEL_LABEL)
+    if "time" in obs_c.dims:            # integrated fluxes (PgC/yr): global, latitude bands and basins, in time
+        masks = pp.reccap2_masks(target=grid, variables=("open_ocean",))["open_ocean"]
+        bm = pp.co2_flux_budget(flux, grid, regions=masks)
+        bo = pp.co2_flux_budget(obs_c.fgco2, regions=pp.assessment.basin_masks(obs_c.fgco2))
+        gm, go = pp.co2_flux_budget(flux, grid), pp.co2_flux_budget(obs_c.fgco2)
+        for b_m, b_o in ((gm, go), (bm, bo)):
+            for r in b_m.region.values:
+                pp.plot_series_comparison(b_m.flux.sel(region=r), b_o.flux.sel(region=r), name=f"CO2 uptake, {r}",
+                                          units="PgC/yr", obs_label="Chau et al. (2022)", model_label=MODEL_LABEL)
+                plt.show()
 """)
 b.md("## Summary")
 b.code(SUMMARY)

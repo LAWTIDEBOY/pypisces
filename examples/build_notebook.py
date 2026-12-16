@@ -20,7 +20,7 @@ md(r"""
 | # | Section | Main functions |
 |---|---|---|
 | 1 | Setup and data | `model_files`, `obs_files`, `download_masks`, `synthetic.tutorial_files`, `download_natural_earth`, `data_dir` |
-| 1b | Download the observational atlases once | `observation_status`, `download_settings`, `download_observations`, `cmems_login`, `cmems_subset` |
+| 1b | Download the observational atlases once | `observation_status`, `download_settings`, `download_observations` |
 | 2 | Grid geometry | `ORCAGrid` (halo, area, volume, masks, nearest point, regions) |
 | 3 | Reading outputs | `open_nemo` |
 | 4 | Maps | `plot_map` |
@@ -37,7 +37,7 @@ md(r"""
 | 14c | SOCAT fCO2, CO2 fluxes, GLODAP bottles and mapped climatology | `open_socat`, `co2_flux`, `fco2_from_pco2`, `open_glodap`, `glodap_to_grid`, `sample_model_at`, `glodap_mapped_in_model_units` |
 | 14d | Sea-ice area and extent vs NSIDC | `sea_ice_area_extent`, `load_nsidc`, `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
 | 14h | Match-ups with scattered observations | `matchup`, `matchup_stats`, `plot_matchup` |
-| 14g | Surface pCO2 and CO2 fluxes vs Chau et al. (2022) | `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
+| 14g | Air–sea CO2 fluxes and pCO2 vs Chau et al. (2022) and Takahashi et al. (2009) | `open_chau2022`, `open_takahashi2009`, `to_chau_units`, `co2_flux_budget`, `co2_flux_budget_table`, `plot_co2_flux_budget_bars`, `compare_surface_carbon`, `map_comparison` |
 | 14f | Mixed-layer depth vs atlases | `open_mld_deboyer`, `open_mld_sallee`, `find_model_mld`, `mixed_layer_depth`, `compare_mld`, `plot_mld_maps`, `plot_mld_zonal`, `plot_mld_seasonal` |
 | 14e | Sea-ice concentration maps (NSIDC-0051) | `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `model_on_nsidc0051`, `nsidc0051_area_extent`, `plot_nsidc0051` |
 | 14i | Temperature and salinity vs PHC3.0 (Arctic, seasons) | `open_phc`, `RegularRegridder`, `compare` |
@@ -45,7 +45,7 @@ md(r"""
 | 14k | Satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Southern Ocean, Arctic) | `open_npp_satellite`, `open_npp_arctic`, `open_chl_johnson2013`, `open_chl_occci_arctic`, `model_npp`, `model_surface_chl`, `npp_total` |
 | 14l | Plankton biomass vs MAREDAT (match-ups, bars by depth layer) | `open_maredat`, `maredat_inventory`, `maredat_to_model_units`, `maredat_points`, `matchup`, `maredat_layer_stats`, `plot_maredat_layers` |
 | 14m | AMOC: stream function (online `zomsfatl` / offline from v), profile and maximum at 26.5°N vs RAPID | `atlantic_mask`, `moc_offline`, `open_moc`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |
-| 14b | Currents on U/V points vs altimetry | `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
+| 14b | Currents on U/V points vs altimetry (optional Copernicus Marine file) | `geo_currents`, `geostrophic_from_ssh`, `open_altimetry`, `regrid_vectors`, `vector_stats`, `kinetic_energy`, `plot_currents` |
 | 15 | Composing figures | `ax=` / `fig=` on every plot, `get_fig_ax` |
 | 16 | Large datasets | dask, reusing weights, saving masks |
 
@@ -146,20 +146,20 @@ missing.
 | GLODAPv3 merged product | ~1.5 million bottle samples 1972–2023 (DIC, TA, nutrients, O2...), point data |
 | GLODAPv2.2016b mapped (optional) | 1° climatology on 33 depth surfaces (EMODnet ERDDAP mirror) |
 | NSIDC Sea Ice Index v4 | Arctic / Antarctic daily extent and monthly extent and area (CSV), 1978–present |
-| Copernicus Marine (optional) | any dataset via the official toolbox, e.g. DUACS altimetry (free account) |
+| pypisces data repository | pre-processed atlases: NPP, chlorophyll, MAREDAT, RAPID, air–sea CO2 fluxes (Chau et al. 2022, Takahashi et al. 2009) |
+| Copernicus Marine (optional) | any dataset via the official toolbox, e.g. DUACS altimetry (free account; not needed for the diagnostics) |
 
 The first cell lists **every file the evaluation needs** (the `download` section of `pypisces/datasets.yaml`:
 WOA23 temperature, salinity, O2, nitrate, phosphate, silicate and AOU, annual, seasonal and monthly; SOCAT; GLODAP; NSIDC;
 MLD atlases) and whether it is already in `data/obs`. With `USE_SYNTHETIC = False` the next cell **downloads the
 missing ones**; files already present are skipped, so after the first run (about 5 GB, mostly WOA fields)
-this takes a second. Three datasets need a free account and are switched on separately:
-`USE_CMEMS = True` (Copernicus Marine: altimetry and Chau et al. 2022; run `pp.cmems_login()` once) and
-`USE_EARTHDATA = True` (NASA Earthdata: NSIDC-0051 sea-ice maps; credentials in `~/.netrc`). The sections that need
-a dataset that is not available are skipped with a message.
+this takes a second. The air–sea CO2 flux products (Chau et al. 2022, Takahashi et al. 2009) come from the pypisces
+data repository with the rest. The NSIDC-0051 sea-ice maps need a free NASA Earthdata account and are switched on
+separately with `USE_EARTHDATA = True` (credentials in `~/.netrc`). The sections that need a dataset that is not
+available are skipped with a message.
 """)
 code(r"""
 DOWNLOAD = not USE_SYNTHETIC   # your own run: fetch the observations (only the missing files)
-USE_CMEMS = False              # True: Copernicus Marine altimetry + Chau et al. (2022), after pp.cmems_login() once
 USE_EARTHDATA = False          # True: NSIDC-0051 sea-ice maps (NASA Earthdata login in ~/.netrc)
 
 # every file the evaluation needs (download section of pypisces/datasets.yaml) and whether it is already there
@@ -172,8 +172,6 @@ code(r"""
 if DOWNLOAD:
     obs = pp.download_observations(
         **pp.download_settings(),
-        cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST] if USE_CMEMS else None,   # DUACS altimetry (ugos, vgos, adt)
-        chau2022=True if USE_CMEMS else None,                                # pCO2 and CO2 fluxes
         nsidc0051=dict(start="1979-01-01") if USE_EARTHDATA else None,       # monthly sea-ice maps
         verbose=False)
     failed = obs["_failed"]
@@ -185,14 +183,20 @@ else:
 # what is available for the sections that need an account
 HAVE_ALTIMETRY = os.path.exists(obs_files["altimetry"])
 HAVE_NSIDC0051 = len(pp.nsidc0051_files("north", "monthly", obs_files["nsidc0051"])) > 0
-HAVE_CHAU = len(glob.glob(os.path.join(obs_files["chau2022"], "*.nc"))) > 0
-print("altimetry:", HAVE_ALTIMETRY, "| NSIDC-0051:", HAVE_NSIDC0051, "| Chau et al. (2022):", HAVE_CHAU)
+HAVE_CHAU = os.path.isfile(obs_files["chau2022"])
+HAVE_TAKAHASHI = os.path.isfile(obs_files["takahashi2009"])
+print("NSIDC-0051:", HAVE_NSIDC0051, "| Chau et al. (2022):", HAVE_CHAU, "| Takahashi et al. (2009):", HAVE_TAKAHASHI,
+      "| altimetry (optional):", HAVE_ALTIMETRY)
 """)
 md(r"""
-Any Copernicus Marine dataset can be subset with `pp.cmems_subset(dataset_id, variables, start_datetime,
-end_datetime, bbox=(lon_min, lon_max, lat_min, lat_max), depth=(zmin, zmax))`, opened lazily with
-`pp.cmems_open(...)`, or found with `pp.cmems_find("keyword", ...)`. These wrap `copernicusmarine.subset`,
-`open_dataset` and `describe`.
+**Optional: Copernicus Marine.** No diagnostic needs it. With a free account (`pp.cmems_login()` once, on a machine
+that can reach Copernicus Marine), any dataset can be subset with `pp.cmems_subset(dataset_id, variables,
+start_datetime, end_datetime, bbox=(lon_min, lon_max, lat_min, lat_max), depth=(zmin, zmax))`, opened lazily with
+`pp.cmems_open(...)`, or found with `pp.cmems_find("keyword", ...)` (wrappers of `copernicusmarine.subset`,
+`open_dataset` and `describe`). The altimetry of section 14b is such a dataset:
+`pp.download_observations(cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])` (into `data/obs/cmems`); the monthly Chau et
+al. files can also be fetched with `pp.download_chau2022()` and read with `pp.open_chau2022(pp.obs_dir("cmems",
+"chau2022"))`.
 """)
 
 md(r"""
@@ -991,38 +995,69 @@ print(mld_ts.attrs["long_name"], float(mld_ts.median()))
 """)
 
 md(r"""
-## 14g. Surface pCO2 and air–sea CO2 fluxes: Chau et al. (2022)
+## 14g. Air–sea CO2 fluxes: Chau et al. (2022) and Takahashi et al. (2009)
 
-The CMEMS-LSCE-FFNN product (Chau et al. 2022; Copernicus Marine `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008`,
-doi:10.48670/moi-00047): monthly 0.25° surface pCO2 (µatm) and air–sea CO2 flux (mol C m⁻² yr⁻¹, positive into the
-ocean) from 1985, plus pH, TA, DIC and Ω, with uncertainties. `download_chau2022()` gets it with the Copernicus Marine
-toolbox; `open_chau2022(coarsen=4)` joins the multi-year and near-real-time datasets at 1°. `to_chau_units` puts the
-model on the same units and sign, `co2_flux_budget` integrates the fluxes (PgC/yr) globally, by latitude band or in any
-regions, and `compare_surface_carbon` compares the fields on the product grid. Here the product is synthetic.
+Two observation-based products from the pypisces data repository (downloaded with the other files, section 1b):
+
+* **Chau et al. (2022)**, CMEMS-LSCE-FFNN (pre-processed file `dataset_CO2_Chauetal2020.nc`): monthly surface pCO2
+  (µatm) and air–sea CO2 flux (mol C m⁻² yr⁻¹) from 1985, neural-network reconstruction of SOCAT;
+* **Takahashi et al. (2009)**, LDEO climatology (`CO2flux2018Takahashi2009.txt`): annual mean flux for the reference
+  year 2000 on 4° × 5° boxes, gas transfer of Sweeney et al. (2007).
+
+Both are read **positive into the ocean** (the Takahashi file is sea-to-air positive and is flipped; the Chau reader
+finds the variables by name, standard name or units, converts them from their units and warns if the flux integrates
+to a net global source, the sign of a sea-to-air file). `to_chau_units` puts the model in the same units and sign,
+`co2_flux_budget` integrates fluxes (PgC/yr), and `co2_flux_budget_table` compares the model with both products per
+region over the same coverage (the model regridded on each product grid and masked where the product has no data).
 """)
 code(r"""
-# pp.cmems_login(); pp.download_chau2022()                   # real data: once
-obs_c = pp.open_chau2022(obs_files["chau2022"], coarsen=2)                # 2° here (the real product: coarsen=4 for 1°)
 diad = pp.open_nemo(model_files["diad"], grid=grid)
-flux = pp.to_chau_units(diad[pp.find_model_carbon(diad, "fgco2")], "fgco2")   # mol/m2/s -> mol C m-2 yr-1
+flux = pp.to_chau_units(diad[pp.find_model_carbon(diad, "fgco2")], "fgco2")   # mol/m2/s -> mol C m-2 yr-1, into ocean
 pco2 = pp.to_chau_units(diad[pp.find_model_carbon(diad, "spco2")], "spco2")
-bm, bo = pp.co2_flux_budget(flux, grid), pp.co2_flux_budget(obs_c.fgco2)
-fig, axes = pp.plot_co2_flux_budget(bm, bo)              # prints both periods; nothing plotted without overlap
-if fig is not None:                                       # mean sinks over the common months
-    common = np.intersect1d(pp.periods.year_month(bm.time.values), pp.periods.year_month(bo.time.values))
-    pick = lambda b: b.flux.isel(time=np.isin(pp.periods.year_month(b.time.values), common)).mean("time")
-    print("mean sink over the common months (PgC/yr):", pick(bm).round(2).to_pandas().to_dict(), "| product:",
-          pick(bo).round(2).to_pandas().to_dict())
+products = {}
+if HAVE_CHAU:
+    obs_c = pp.open_chau2022(obs_files["chau2022"], coarsen=2 if USE_SYNTHETIC else "auto")   # ~1° (2° here)
+    products["Chau et al. (2022)"] = obs_c.fgco2
+if HAVE_TAKAHASHI:
+    obs_t = pp.open_takahashi2009(obs_files["takahashi2009"])
+    print("Takahashi et al. (2009) global flux (file):", round(obs_t.attrs["global_flux_PgC_yr"], 2), "PgC/yr")
+    products["Takahashi et al. (2009)"] = obs_t.fgco2
+if products:
+    tab = pp.co2_flux_budget_table(flux, grid, products)                 # global and latitude bands, PgC/yr
+    display(tab.round(2))
+    tab_b = pp.co2_flux_budget_table(flux, grid, products, verbose=False,
+                                     regions=lambda t: pp.reccap2_masks(target=t)["open_ocean"])   # RECCAP2 basins
+    fig, axes = plt.subplots(1, 2, figsize=(18, 4.6))
+    pp.plot_co2_flux_budget_bars(tab, ax=axes[0])
+    pp.plot_co2_flux_budget_bars(tab_b, ax=axes[1], title="per RECCAP2 basin")
+    fig.tight_layout()
+else:
+    print("skipped: no CO2 flux product (pp.download_observations(), section 1b)")
 """)
 code(r"""
-on_c, st_c = pp.compare_surface_carbon(pco2, grid, obs_c.spco2)    # prints both periods and the common months
-if st_c is not None:
-    print(st_c.to_dataframe().round(3))
-    o_common = obs_c.spco2.sel(time=on_c.time)                         # the product over the same months
-    fig, axes = pp.plot_comparison(on_c.mean("time"), o_common.mean("time"), cmap="RdYlBu_r",
-                                   titles=("model pCO2", "Chau et al. (2022)", "model − product"), cbar_label="µatm")
-# per RECCAP2 basin
-print(pp.co2_flux_budget(flux, grid, regions=masks["open_ocean"]).flux.mean("time").round(3).to_pandas())
+# Takahashi et al. (2009): annual mean flux, model (mean of all its months) on the 4° x 5° boxes
+if HAVE_TAKAHASHI:
+    fmean = flux.mean("time").assign_attrs(units="mol m-2 yr-1")
+    fig, axes, st = pp.map_comparison(fmean, obs_t.fgco2, grid, name="Air-sea CO2 flux (+ into the ocean)",
+                                      units="mol m-2 yr-1", cmap="RdBu_r", obs_label="Takahashi et al. (2009)")
+    fig, ax, z = pp.plot_zonal_comparison(pp.on_obs_grid(fmean, grid, obs_t.fgco2), obs_t.fgco2,
+                                          name="Air-sea CO2 flux", units="mol m-2 yr-1",
+                                          obs_label="Takahashi et al. (2009)")
+""")
+code(r"""
+# Chau et al. (2022): monthly fluxes and pCO2 over the common months
+if HAVE_CHAU and "time" in obs_c.dims:
+    bm, bo = pp.co2_flux_budget(flux, grid), pp.co2_flux_budget(obs_c.fgco2)
+    fig, axes = pp.plot_co2_flux_budget(bm, bo)          # prints both periods; nothing plotted without overlap
+    on_c, st_c = pp.compare_surface_carbon(pco2, grid, obs_c.spco2) if "spco2" in obs_c else (None, None)
+    if st_c is not None:
+        print(st_c.to_dataframe().round(3))
+        o_common = obs_c.spco2.sel(time=on_c.time)                         # the product over the same months
+        fig, axes, st = pp.map_comparison(on_c.mean("time"), o_common.mean("time"), name="Surface pCO2",
+                                          units="µatm", cmap="RdYlBu_r", obs_label="Chau et al. (2022)")
+elif HAVE_CHAU:                                          # a time-mean file: maps only
+    fig, axes, st = pp.map_comparison(flux.mean("time").assign_attrs(units="mol m-2 yr-1"), obs_c.fgco2, grid,
+                                      name="Air-sea CO2 flux", cmap="RdBu_r", obs_label="Chau et al. (2022)")
 """)
 
 md(r"""
@@ -1072,7 +1107,8 @@ grid_U / grid_V files (from `depthu`/`depthv`, the file name or `nav_lon`) and a
 `geo_currents` averages the wet faces onto T points and rotates the vectors to east/north using the local
 grid directions. Altimetry gives **geostrophic** currents (CMEMS/DUACS `ugos`/`vgos`), so the like-for-like model
 quantity is `geostrophic_from_ssh` (from the model SSH on the native grid, masked within 5° of the equator);
-the model total surface current also contains Ekman flow. On the synthetic case the model has a different
+the model total surface current also contains Ekman flow. The altimetry is an optional Copernicus Marine file (end
+of section 1b): without it, the cells that compare with it are skipped. On the synthetic case the model has a different
 (and, at 2°, much weaker) eddy field than the "observations", as a real coarse model would.
 """)
 code(r"""
@@ -1650,12 +1686,13 @@ nb = nbf.v4.new_notebook(cells=cells, metadata={
 import os
 import re as _re
 
-GUARDS = [("HAVE_ALTIMETRY", r"(obs_files\[\"altimetry\"\]|\balt\b)", "altimetry (USE_CMEMS = True, section 1b)"),
+GUARDS = [("HAVE_ALTIMETRY", r"(obs_files\[\"altimetry\"\]|\balt\b)",
+           "the optional DUACS altimetry file (Copernicus Marine, see the end of section 1b)"),
           ("HAVE_NSIDC0051", r"(obs_files\[\"nsidc0051\"\]|\bobs_n\b)", "NSIDC-0051 maps (USE_EARTHDATA = True, section 1b)"),
-          ("HAVE_CHAU", r"(obs_files\[\"chau2022\"\]|\bobs_c\b)", "Chau et al. (2022) (USE_CMEMS = True, section 1b)")]
+          ("HAVE_CHAU", r"(\bobs_c\b)", "Chau et al. (2022) (data repository, section 1b)")]
 for cell in nb.cells:
     if cell.cell_type != "code" or "USE_SYNTHETIC = True" in cell.source or "HAVE_ALTIMETRY =" in cell.source \
-            or "tutorial_files" in cell.source:
+            or "tutorial_files" in cell.source or "HAVE_CHAU" in cell.source or "HAVE_TAKAHASHI" in cell.source:
         continue
     for flag, pattern, what in GUARDS:
         if _re.search(pattern, cell.source):

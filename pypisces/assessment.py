@@ -81,6 +81,8 @@ def on_obs_grid(model, grid, obs, mask=True, depth=True):
     (any time step). A model already on the observation grid is returned
     (masked) as is."""
     from .regrid import interp_depth
+    if "y" in model.dims and "x" in model.dims and "lon" not in model.coords and grid is not None:
+        model = model.assign_coords(lon=grid.lon, lat=grid.lat)              # native field without coordinates
     if _is_native(model) and not _same_grid(model, obs):
         out = _regridder(grid, np.asarray(obs["lon"].values), np.asarray(obs["lat"].values))(model)
     else:
@@ -92,6 +94,9 @@ def on_obs_grid(model, grid, obs, mask=True, depth=True):
         m = obs.notnull()
         for d in [d for d in m.dims if d not in out.dims]:
             m = m.any(d)
+        if not set(m.dims) <= set(out.dims):
+            raise ValueError(f"on_obs_grid: the model {tuple(out.dims)} is not on the observation grid "
+                             f"{tuple(obs.dims)} (a native field needs its grid=)")
         out = out.where(m)
     out.attrs = dict(model.attrs)
     return out

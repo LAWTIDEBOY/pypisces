@@ -117,7 +117,7 @@ def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_period
                         mld=True, mld_deboyer=("v2023",), mld_sallee_trends=True,
                         glodap_mapped_variables=None, glodap_mapped_source="archive",
                         phc=True, phc_periods=("annual", "seasonal"), dfe=True,
-                        pypisces_data=("npp", "chl", "arctic_npp", "amoc"), maredat=("Diatoms", "Microzooplankton",
+                        pypisces_data=("npp", "chl", "arctic_npp", "amoc", "co2"), maredat=("Diatoms", "Microzooplankton",
                                                                          "Mesozooplankton"), poc=False):
     """List of :class:`ObsSource` to download (nothing is downloaded).
 

@@ -64,7 +64,7 @@ synthetic case):
 |---|---|---|
 | `1_physics.ipynb` | potential temperature, salinity (global; Arctic on north-polar maps), mixed-layer depth, sea ice, AMOC at 26.5°N | WOA23, PHC3.0 (Arctic), de Boyer Montégut (2023), Sallée et al. (2021), NSIDC Sea Ice Index, NSIDC-0051, RAPID |
 | `2_nutrients_oxygen.ipynb` | O2, AOU, NO3, PO4, Si, NH4 (model only), dFe | WOA23, Huang et al. (2022) |
-| `3_carbonate.ipynb` | DIC, alkalinity, surface pCO2, air–sea CO2 fluxes | GLODAPv2.2016b mapped, Chau et al. (2022) |
+| `3_carbonate.ipynb` | DIC, alkalinity, surface pCO2, air–sea CO2 fluxes | GLODAPv2.2016b mapped, Chau et al. (2022), Takahashi et al. (2009) |
 | `4_ecosystem.ipynb` | surface chlorophyll a, NPP, plankton biomass | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT |
 
 For every variable (module `assessment.py`):
@@ -500,8 +500,8 @@ obs = pp.download_observations(                               # -> data/obs/
         mld=True,                                           # MLD atlases (de Boyer Montégut, Sallée et al.)
         phc=True, dfe=True,                                 # PHC3.0 T/S (annual, seasonal); dissolved iron (Huang et al. 2022)
         nsidc0051=True,                                     # NSIDC-0051 sea-ice maps (Earthdata login)
-        chau2022=True,                                      # Chau et al. (2022) pCO2 and CO2 fluxes (Copernicus Marine)
-        cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # Copernicus Marine (after pp.cmems_login())
+        pypisces_data=("npp", "chl", "arctic_npp", "amoc", "co2"),   # data repository (CO2 fluxes: Chau, Takahashi)
+        cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # optional Copernicus Marine (after pp.cmems_login())
 woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or obs["woa23_n00_01"]
 ```
 
@@ -511,13 +511,14 @@ woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or 
 | SOCAT v2026 | `socat.info/gridded_{yearly,monthly,decadal}_nc_ncei_v26` (NCEI 0315110) | gridded surface fCO2, 1° |
 | GLODAPv3 | `ncei.noaa.gov/data/oceans/ncei/ocads/data/0315582/GLODAPv3_Merged_Master_File.nc` | merged bottle data product (~1.5 M samples, 1972–2023) |
 | GLODAPv2.2016b mapped | NOAA NCEI archive `0162565/.../GLODAPv2.2016b_MappedClimatologies.tar.gz`, GEOMAR mirror (`glodap_mapped_source="erddap"`: EMODnet ERDDAP) | 1° climatology, 33 depth surfaces, all variables (optional) |
-| Chau et al. (2022) | Copernicus Marine `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008` (doi:10.48670/moi-00047): `cmems_obs-mob_glo_bgc-car_{my,nrt}_irr-i` | monthly surface pCO2, air-sea CO2 flux, pH, TA, DIC, Ω, 0.25°, 1985– |
+| Chau et al. (2022) | pypisces data repository (`dataset_CO2_Chauetal2020.nc`, pre-processed); optionally the original Copernicus Marine `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008` (doi:10.48670/moi-00047) | surface pCO2 and air-sea CO2 flux from 1985 |
+| Takahashi et al. (2009) | pypisces data repository (`CO2flux2018Takahashi2009.txt`, LDEO) | annual air-sea CO2 flux, reference year 2000, 4° × 5° |
 | MLD de Boyer Montégut | SEANOE `seanoe.org/data/00806/91774` (v2023, v2022) | monthly MLD, 0.03 kg/m³ from 10 m, 1° |
 | MLD Sallée et al. (2021) | Zenodo record 5776180: `GlobalML_Climato_1970_2018.mat` and `GlobalML_Trend_1970_2018.mat` (both by default) | MLD climatology 1970–2018 (`MLClimato.ML_depth`, 0.5°) and trends (`MLtrend.ML_depth_trend`), MATLAB |
 | NSIDC Sea Ice Index v4 | `noaadata.apps.nsidc.org/NOAA/G02135/{north,south}/{daily,monthly}/data/` | daily extent, monthly extent and area (CSV) |
 | PHC3.0 | `psc.apl.washington.edu/nonwp_projects/PHC/Data3/phc3.0_{annual,seasonal}.nc` | T and S with a high-quality Arctic, 1°, 33 WOA levels; annual, winter (MAM) and summer (JAS) |
 | Dissolved iron, Huang et al. (2022) | Zenodo record 6994318, `Monthly_dFe_V2.nc` (version 2) | monthly dFe (random forest), 31 depths, nmol/L, + annual mean |
-| Copernicus Marine | `copernicusmarine` toolbox | any dataset, e.g. DUACS altimetry (`pp.cmems.ALTIMETRY_MONTHLY`) |
+| Copernicus Marine (optional) | `copernicusmarine` toolbox | any dataset, e.g. DUACS altimetry (`pp.cmems.ALTIMETRY_MONTHLY`); not needed by any diagnostic |
 
 * Files go into one directory with `manifest.json` (URL, bytes, SHA-256, date, citation).
   **Every file is checked first and downloaded only if it is not already there**
@@ -538,7 +539,8 @@ woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or 
 * `pp.observation_catalog(...)` lists the files without downloading.
   `dry_run=True` prints the plan. `sources=[pp.ObsSource(name, url, filename)]`
   adds any other file.
-* **Copernicus Marine** (`pip install copernicusmarine`, free account):
+* **Copernicus Marine** (optional: no diagnostic needs it; `pip install copernicusmarine`, free account, a machine
+  that can reach Copernicus Marine; some HPC networks filter it):
   `pp.cmems_login()` once, then `pp.cmems_subset(dataset_id, variables,
   start_datetime, end_datetime, bbox=..., depth=...)` (skips existing files),
   `pp.cmems_open(...)` (lazy, no download), `pp.cmems_get(...)` (original
@@ -603,50 +605,57 @@ pp.glodap_mapped_in_model_units(density_kind="potential", errors=True)    # opti
   In the other direction, `pp.to_obs_units(ds.NO3, temp=T[tn], sal=T[sn])`
   with `tn, sn = pp.find_model_ts(T)` converts the model with its own density.
 
-### Surface pCO2 and air-sea CO2 fluxes: Chau et al. (2022)
+### Air-sea CO2 fluxes: Chau et al. (2022) and Takahashi et al. (2009)
 
-The CMEMS-LSCE-FFNN reconstruction (Chau et al. 2022, Biogeosciences 19,
-1087–1109; Copernicus Marine product
-`MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008`, doi:10.48670/moi-00047) maps the
-SOCAT fCO2 with neural networks. It provides monthly, 0.25°, global
-coastal + open ocean fields from 1985: `spco2` (µatm), `fgco2` (mol C m⁻² yr⁻¹,
-**positive into the ocean**, already scaled by the ice-free fraction, no
-riverine correction), `ph`, `talk`, `tco2`, `omega_ar`, `omega_ca`, each with
-`<name>_uncertainty`.
+Two observation-based products are in the pypisces data repository (group `co2`, downloaded by
+`pp.download_observations(**pp.download_settings())` into `<data>/obs/pypisces_data/co2`):
+
+* **Chau et al. (2022)**, CMEMS-LSCE-FFNN (Biogeosciences 19, 1087–1109; Copernicus Marine product
+  `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008`, doi:10.48670/moi-00047): SOCAT fCO2 mapped with neural networks,
+  surface pCO2 (µatm) and air-sea CO2 flux (mol C m⁻² yr⁻¹, positive into the ocean) from 1985, pre-processed in one
+  file (`dataset_CO2_Chauetal2020.nc`, 646 MB);
+* **Takahashi et al. (2009)**, LDEO climatology (Deep-Sea Res. II 56, 554–577; corrected version "c"): annual mean
+  air-sea CO2 flux for the reference year 2000 on 4° latitude × 5° longitude boxes, gas transfer of Sweeney et al.
+  (2007) (`CO2flux2018Takahashi2009.txt`).
 
 ```python
-pp.cmems_login()                                          # once (free Copernicus Marine account)
-pp.download_chau2022()                                    # spco2, fgco2 + uncertainties, multi-year + NRT
-pp.download_chau2022(variables="all", datasets="my")      # the 7 variables
-obs = pp.open_chau2022(coarsen=4)                         # one monthly series, 0.25° -> 1° (area-weighted)
+obs_c = pp.open_chau2022()                                # repository file; ~1° ("auto" coarsening of 0.25° data)
+obs_t = pp.open_takahashi2009()                           # Dataset fgco2, dpco2, spco2, box_flux, area (lat, lon)
+obs_t.attrs["global_flux_PgC_yr"]                         # sum of the boxes of the file (positive: ocean sink)
 diad = pp.open_nemo("ORCA2_1m_*_diad_T.nc", grid=grid)
 flux = pp.to_chau_units(diad[pp.find_model_carbon(diad, "fgco2")], "fgco2")   # e.g. Cflx mol/m2/s -> mol C m-2 yr-1
 pco2 = pp.to_chau_units(diad[pp.find_model_carbon(diad, "spco2")], "spco2")   # Pa -> µatm if needed
-bm, bo = pp.co2_flux_budget(flux, grid), pp.co2_flux_budget(obs.fgco2)        # PgC/yr: global, >30°N, tropics, <30°S
-pp.co2_flux_budget(flux, grid, regions=pp.reccap2_masks(target=grid)["open_ocean"])   # per RECCAP2 basin
+tab = pp.co2_flux_budget_table(flux, grid, {"Chau et al. (2022)": obs_c.fgco2,
+                                            "Takahashi et al. (2009)": obs_t.fgco2})   # PgC/yr, global + bands
+pp.co2_flux_budget_table(flux, grid, {...}, regions=lambda t: pp.reccap2_masks(target=t)["open_ocean"])   # basins
+pp.plot_co2_flux_budget_bars(tab)                         # grouped bars; hatched = model on the product coverage
+pp.map_comparison(flux.mean("time"), obs_t.fgco2, grid, cmap="RdBu_r")      # model / Takahashi / difference
+bm, bo = pp.co2_flux_budget(flux, grid), pp.co2_flux_budget(obs_c.fgco2)    # PgC/yr in time
 pp.plot_co2_flux_budget(bm, bo)                           # annual series and seasonal cycle per region
-on_obs, stats = pp.compare_surface_carbon(pco2, grid, obs.spco2)   # space / seasonal / interannual statistics
-pp.plot_comparison(on_obs.mean("time"), obs.spco2.mean("time"))
+on_obs, stats = pp.compare_surface_carbon(pco2, grid, obs_c.spco2)   # space / seasonal / interannual statistics
 ```
 
-* **Download** needs `pip install copernicusmarine` and `pp.cmems_login()`
-  once. Files go to `data/obs/cmems/chau2022` and are not downloaded again.
-  `open_chau2022` joins the multi-year and near-real-time datasets, keeping
-  the multi-year values where they overlap.
-* **Units and sign.** `to_chau_units` converts model pCO2 (Pa, atm → µatm)
-  and fluxes (kg C m⁻² s⁻¹ as CMIP `fgco2`, mol m⁻² s⁻¹, mmol m⁻² d⁻¹,
-  g C m⁻² yr⁻¹ → mol C m⁻² yr⁻¹). `positive="out_of_ocean"` flips an
-  outgassing-positive flux. PISCES `Cflx` is the downward minus the upward flux
-  in the versions I know (`p4zflx.F90`), but check yours.
-* **Budgets** (`co2_flux_budget`) integrate with true cell areas: ORCA areas
-  for the model, spherical cell areas for the product. Missing values count as
-  zero.
-* **Comparison** (`compare_surface_carbon`) regrids the model monthly series
-  onto the product grid over the common months. It reports bias, RMSE,
-  correlation and std ratio of the time-mean maps (`space`), of the mean
-  seasonal anomalies (`seasonal`), and of the monthly anomalies
-  (`interannual`).
-* Cite Chau et al. (2022) and the Copernicus Marine product DOI.
+* **Sign.** pypisces reads both products **positive into the ocean** (ocean sink > 0), the convention of
+  `to_chau_units` and `co2_flux_budget`. The Takahashi file is sea-to-air positive (ΔpCO2 > 0 = outgassing): it is
+  flipped (`positive="out_of_ocean"` keeps the file's sign). The Chau reader takes the sign from the attributes
+  (`standard_name`, `positive`), into the ocean otherwise, and **warns when the flux integrates to a net global
+  source**, the symptom of a sea-to-air file: then read it with `positive="out_of_ocean"`.
+* **Variables of the Chau file** are found by name (`fgco2`, `flux`, `co2flux`...; `spco2`, `pco2`...), by
+  `standard_name` or by units, and converted from their `units` attribute. A file without a time axis (a time mean)
+  is compared as a climatology.
+* **Same coverage.** `co2_flux_budget_table` gives, for each product, its integral, the integral of the model
+  regridded on the product grid and masked where the product has no data (`model on <product> coverage`), and the
+  model over the whole ocean. A dated product is compared over the common months; a climatology (Takahashi) with
+  the mean of all the model months (the reference year 2000 is printed).
+* **Units.** `to_chau_units` converts model pCO2 (Pa, atm → µatm) and fluxes (kg C m⁻² s⁻¹ as CMIP `fgco2`,
+  mol m⁻² s⁻¹, mmol m⁻² d⁻¹, g C m⁻² yr⁻¹ → mol C m⁻² yr⁻¹). PISCES `Cflx` is the downward minus the upward flux in
+  the versions I know (`p4zflx.F90`), but check yours.
+* **Budgets** (`co2_flux_budget`) integrate with true cell areas: ORCA areas for the model, spherical cell areas for
+  the products. Missing values count as zero.
+* **Optional: the original monthly Chau et al. files** from Copernicus Marine (`pp.cmems_login()` once, then
+  `pp.download_chau2022()`, into `data/obs/cmems/chau2022`; read with `pp.open_chau2022(pp.obs_dir("cmems",
+  "chau2022"))`, multi-year and near-real-time joined). Not needed by any diagnostic.
+* Cite Chau et al. (2022) and the Copernicus Marine product DOI, and Takahashi et al. (2009).
 
 ## Time periods of every comparison
 
@@ -920,7 +929,7 @@ folder of the French government drive (`pp.datarepo.REPO_FOLDER_URL`,
 https://fichiers.numerique.gouv.fr/explorer/items/8c5bd6de-162e-42df-b644-779671e1f47b)
 and `pp.download_observations(**pp.download_settings())` fetches them from
 there (not from the original providers) into `<data>/obs/pypisces_data/`
-(`npp/`, `chl/`, `amoc/`, `maredat/`). If the server answers with a web page (bot
+(`npp/`, `chl/`, `amoc/`, `co2/`, `maredat/`). If the server answers with a web page (bot
 protection on some networks), the error message gives the folder link and the
 local path where to put the file by hand.
 
@@ -933,6 +942,8 @@ local path where to put the file by hand.
 | `npp_arctic_lewis2020` | `NPP_ARRIGO_2003_2018_reg.npy` | Arctic NPP, Lewis et al. (2020a, JGR Oceans, doi:10.1029/2019JC015706; 2020b, Science, doi:10.1126/science.aay8380) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ |
 | `npp_arctic_cmems` | `NPP_CMEMS_2003_2018_reg.npy` | Arctic NPP, Copernicus Marine OC-CCI global product (OCEANCOLOUR_GLO_BGC_L4_MY_009_104) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ |
 | `maredat_<group>` | `MarEDat*.nc` | MAREDAT plankton carbon biomass and abundance (Buitenhuis et al. 2013, ESSD, doi:10.5194/essd-5-227-2013) | climatological months | 1°, 33 depths | µg C L⁻¹ |
+| `co2flux_chau2022` | `dataset_CO2_Chauetal2020.nc` | Chau et al. (2022) CMEMS-LSCE-FFNN surface pCO2 and air-sea CO2 flux, pre-processed | 1985– | | µatm, mol C m⁻² yr⁻¹ |
+| `co2flux_takahashi2009` | `CO2flux2018Takahashi2009.txt` | Takahashi et al. (2009, Deep-Sea Res. II, doi:10.1016/j.dsr2.2008.12.009) air-sea CO2 flux, LDEO (sea-to-air positive in the file) | annual climatology, reference year 2000 | 4° × 5° | mol C m⁻² yr⁻¹ |
 | `rapid_transports` | `RAPID_transports_v2024-2.nc` | RAPID-MOCHA 26.5°N transports, monthly AMOC in depth space `amoc_depth_1m` (Moat et al., rapid.ac.uk) | 2004– (v2024.2) | 26.5°N | Sv |
 | `poc_database` | `Global_POC_Database_2026-08-14.csv` | POC point data (opt-in, `poc=True`; no reader yet) | | | |
 
@@ -1342,7 +1353,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `satellite.py` | satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Johnson 2013, OC-CCI Arctic); `model_npp`, `model_surface_chl`, `npp_total` |
 | `maredat.py` | MAREDAT plankton biomass: `open_maredat`, `maredat_to_model_units`, `maredat_points`, `maredat_inventory`, `maredat_layer_stats`, `plot_maredat_layers` |
 | `amoc.py` | AMOC: `atlantic_mask`, `moc_offline`, `open_moc` (NEMO diaptr), `moc_at`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |
-| `chau2022.py` | Chau et al. (2022) pCO2/CO2 flux product: `download_chau2022`, `open_chau2022`, `to_chau_units`, `co2_flux_budget`, `compare_surface_carbon`, `plot_co2_flux_budget` |
+| `chau2022.py` | air-sea CO2 flux products: `open_chau2022` (Chau et al. 2022), `open_takahashi2009`, optional `download_chau2022` (Copernicus Marine), `to_chau_units`, `co2_flux_budget`, `co2_flux_budget_table`, `plot_co2_flux_budget_bars`, `compare_surface_carbon`, `plot_co2_flux_budget` |
 | `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup`, `points_from_grid` |
 | `periods.py` | model/observation periods: `check_overlap`, `align_months`, `month_index`, `climatology_note` |
 | `derived.py` | cache of derived datasets in `data/derived`: `cached`, `cached_model` (model time means / climatologies), `clear_derived` |

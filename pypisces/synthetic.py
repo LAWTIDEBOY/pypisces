@@ -1543,6 +1543,45 @@ def make_chau2022_like(path, start="1995-01", end="2004-12", resolution=1.0, sea
     return path
 
 
+def make_takahashi2009_like(path, seamask=None, seed=16):
+    """Write a text file in the layout of the LDEO Takahashi et al. (2009)
+    annual flux file (``CO2flux2018Takahashi2009.txt``: prose preamble, then
+    ``LAT LON DELTA_PCO2 PCO2_SW AREA_MKM2 FLUXM2SW06 FLUXGMSW06 TFLUXSW06``,
+    4 x 5° boxes, east longitudes, fluxes **sea-to-air positive**), from the
+    annual mean of the synthetic Chau et al.-like fields."""
+    import os
+    rng = np.random.default_rng(seed)
+    lat = np.arange(-76.0, 81.0, 4.0)
+    lon = np.arange(2.5, 360.0, 5.0)
+    LON, LAT = np.meshgrid(lon, lat)
+    lonw = (LON + 180) % 360 - 180
+    land = _land_from_seamask(lonw, LAT, seamask) if seamask is not None else np.zeros(LAT.shape, bool)
+    ps = np.mean([analytic_spco2(lonw, LAT, pd.Timestamp(2000, m, 15)) for m in range(1, 13)], axis=0)
+    ps = ps + 3 * rng.standard_normal(ps.shape)
+    dp = ps - 370.0
+    k = 0.065 * (1 + 0.5 * np.clip(np.abs(LAT) / 60, 0, 1))
+    f_mol = k * dp * 0.9                                     # sea-to-air positive, mol C m-2 yr-1
+    area = 6371.0 ** 2 * np.deg2rad(5.0) * (np.sin(np.deg2rad(LAT + 2)) - np.sin(np.deg2rad(LAT - 2))) * 1e-6
+    lines = ["In December 2010 our colleague pointed out a problem with the flux data for December.",
+             "(synthetic file in the layout of the LDEO Takahashi et al. 2009 climatology)", "",
+             "LAT is the latitude of the center of the designated box.  Unit is",
+             "  decimal degrees.",
+             "LON is the longitude of the center of the designated box.  Unit is",
+             "  decimal degrees all in EAST longitude.", "",
+             "LAT      LON DELTA_PCO2 PCO2_SW   AREA_MKM2  FLUXM2SW06  FLUXGMSW06    TFLUXSW06"]
+    for i in range(lat.size):
+        for j in range(lon.size):
+            if land[i, j] or abs(lat[i]) > 78:
+                continue
+            fm = f_mol[i, j]
+            lines.append(f"{lat[i]:.0f} {lon[j]:8.1f} {dp[i, j]:10.3f} {ps[i, j]:7.2f} {area[i, j]:11.6f} "
+                         f"{fm:11.6f} {fm * 12.011:11.6f} {fm * 12.011 * area[i, j]:12.7f}")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return path
+
+
 def make_diad_co2(mesh, start="1995-01-01", nyears=10, seed=15):
     """Synthetic PISCES ``diad_T``-like Dataset with ``Cflx`` (air-sea CO2
     flux, mol m-2 s-1, positive into the ocean) and ``pCO2sea`` (µatm) on
@@ -1587,7 +1626,7 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
                                                                                   # writes other files in synthetic/
     os.makedirs(d, exist_ok=True)
     p = lambda *a: os.path.join(d, *a)                                       # noqa: E731
-    stamp = p(".tutorial_files_complete_v8")           # v8: PO4/Si/NH4/DIC/Alk + WOA p, i, A (assessment)
+    stamp = p(".tutorial_files_complete_v9")           # v9: CO2 flux products of the data repository
     if overwrite or not os.path.exists(stamp):
         f = write_demo_files(d, seamask=seamask)                             # grid, ptrc, grid_T/U/V, WOA, MLD...
         mesh = xr.open_dataset(f["mesh"])
@@ -1609,6 +1648,9 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
         make_rapid_transports_like(p("pypisces_data", "amoc", "RAPID_transports_v2024-2.nc"),
                                    xr.DataArray(psi_t, dims="time", coords={"time": gv_t}))
         add_bgc_to_ptrc(p("ORCA2_1m_ptrc_T.nc"))
+        make_chau2022_like(p("pypisces_data", "co2", "dataset_CO2_Chauetal2020.nc"), "1995-01", "2004-12",
+                           seamask=seamask)
+        make_takahashi2009_like(p("pypisces_data", "co2", "CO2flux2018Takahashi2009.txt"), seamask=seamask)
         for v in "piA":
             make_woa(v, seamask=seamask).to_netcdf(p(f"woa_{v}00.nc"))
             make_woa(v, seamask=seamask, monthly=True).to_netcdf(p(f"woa_{v}_monthly.nc"))
@@ -1622,7 +1664,9 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
            "socat": p("SOCAT_like_monthly.nc"), "glodap": p("GLODAP_like.nc"), "glodap_mapped": p("glodap_mapped"),
            "mld_deboyer": p("mld_dr003_ref10m_like.nc"), "mld_sallee": p("GlobalML_Climato_like.mat"),
            "mld_sallee_trend": p("GlobalML_Trend_like.mat"),
-           "nsidc": p("nsidc"), "nsidc0051": p("nsidc0051"), "chau2022": p("chau2022"),
+           "nsidc": p("nsidc"), "nsidc0051": p("nsidc0051"),
+           "chau2022": p("pypisces_data", "co2", "dataset_CO2_Chauetal2020.nc"), "chau2022_cmems": p("chau2022"),
+           "takahashi2009": p("pypisces_data", "co2", "CO2flux2018Takahashi2009.txt"),
            "altimetry": p("cmems_like_altimetry_monthly.nc"),
            "phc_annual": p("phc3.0_annual_like.nc"), "phc_seasonal": p("phc3.0_seasonal_like.nc"),
            "dfe": p("Monthly_dFe_V2_like.nc"),

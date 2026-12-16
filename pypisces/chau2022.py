@@ -126,41 +126,227 @@ def _area_coarsen(da, factor):
     return (num / den).where(den > 0).assign_attrs(da.attrs)
 
 
-def open_chau2022(paths=None, variables=None, coarsen=None, start=None, end=None):
-    """Read the Chau et al. (2022) files as one monthly Dataset (time, lat,
-    lon), the multi-year dataset first and the near-real-time months after
-    it. ``coarsen=4`` averages 4 x 4 cells (0.25° -> 1°, area-weighted),
-    which is enough to compare with a 1° or coarser model and 16 times
-    lighter. Units and the sign convention are in the attributes."""
+#: Name of the Chau et al. product in the pypisces data repository (pre-processed, one netCDF file).
+REPO_FILE = "dataset_CO2_Chauetal2020.nc"
+_FLUX_NAMES = ("fgco2", "co2flux", "co2_flux", "flux", "fgco2_mean", "air_sea_co2_flux", "Fco2", "FCO2")
+_PCO2_NAMES = ("spco2", "pco2", "pCO2", "spco2_mean", "pco2_sw", "pCO2sw", "pco2sea")
+
+
+def _repo_file():
+    from .paths import obs_dir
+    from .datarepo import repo_path
+    return os.path.join(obs_dir(create=False), repo_path(REPO_FILE))
+
+
+def _rename_products(ds):
+    """fgco2 / spco2 names whatever the file calls them (names, standard_name, units)."""
+    ren = {}
+    have = set(ds.data_vars)
+    for target, names, std, unit_key in (
+            ("fgco2", _FLUX_NAMES, ("surface_downward_mole_flux_of_carbon_dioxide",
+                                    "surface_downward_mass_flux_of_carbon_dioxide_expressed_as_carbon",
+                                    "surface_upward_mole_flux_of_carbon_dioxide"), "m-2"),
+            ("spco2", _PCO2_NAMES, ("surface_partial_pressure_of_carbon_dioxide_in_sea_water",), "atm")):
+        if target in have:
+            continue
+        cand = [v for v in ds.data_vars if v in names or v.lower() in [n.lower() for n in names]]
+        cand += [v for v in ds.data_vars if ds[v].attrs.get("standard_name") in std and v not in cand]
+        if not cand:
+            cand = [v for v in ds.data_vars if "uncert" not in v.lower() and "err" not in v.lower()
+                    and unit_key in ds[v].attrs.get("units", "").replace(" ", "").replace("/m2", "m-2")]
+        cand = [v for v in cand if v not in ren and "uncert" not in v.lower()]
+        if cand:
+            ren[cand[0]] = target
+            if cand[0] + "_uncertainty" in ds.data_vars:
+                ren[cand[0] + "_uncertainty"] = target + "_uncertainty"
+    return ds.rename(ren)
+
+
+def _to_product_units(ds, positive):
+    """fgco2 in mol C m-2 yr-1 positive into the ocean, spco2 in µatm (from the units attributes)."""
+    for v, kind in (("fgco2", "fgco2"), ("spco2", "spco2")):
+        if v not in ds:
+            continue
+        u = ds[v].attrs.get("units", "")
+        std = ds[v].attrs.get("standard_name", "")
+        pos = positive
+        if pos is None:
+            pos = "out_of_ocean" if (kind == "fgco2" and ("upward" in std or "sea-to-air" in u.lower()
+                                                           or ds[v].attrs.get("positive", "") in ("up", "upward")))\
+                else "into_ocean"
+        try:
+            ds[v] = to_chau_units(ds[v], kind, units=u or None, positive=pos) if kind == "fgco2" else \
+                to_chau_units(ds[v], kind, units=u or None)
+        except ValueError as err:
+            warnings.warn(f"{v}: {err}; values kept as they are", stacklevel=3)
+    return ds
+
+
+def _check_sign(fg):
+    """Warn when a flux field gives a net global source (the sign is then probably sea-to-air positive)."""
+    from .diagnostics import regular_area
+    try:
+        m = fg.mean([d for d in fg.dims if d not in ("lat", "lon")]) if fg.ndim > 2 else fg
+        tot = float((m.fillna(0) * regular_area(m)).sum()) * MOLAR_MASS_C * 1e-12
+    except Exception:  # pragma: no cover
+        return None
+    if tot < 0:
+        warnings.warn(f"the CO2 flux of this file integrates to a net global SOURCE ({tot:.2f} PgC/yr) with the "
+                      "into-the-ocean sign: its convention is probably sea-to-air positive; read it with "
+                      "positive='out_of_ocean'", stacklevel=3)
+    return tot
+
+
+def open_chau2022(paths=None, variables=None, coarsen="auto", start=None, end=None, positive=None):
+    """Read the Chau et al. surface pCO2 / air-sea CO2 flux product as one
+    Dataset (``[time,] lat, lon``) with ``fgco2`` (mol C m-2 yr-1, positive
+    into the ocean) and ``spco2`` (µatm) when present.
+
+    ``paths``: default the pre-processed file of the pypisces data
+    repository (``dataset_CO2_Chauetal2020.nc``, fetched by
+    :func:`pypisces.download_observations`); else a file, a list of files or
+    a folder, e.g. the Copernicus Marine files of the optional
+    :func:`download_chau2022` (multi-year first, near-real-time months
+    after). Variables are found by name (``fgco2``, ``flux``, ``co2flux``...;
+    ``spco2``, ``pco2``...), ``standard_name`` or units, and converted from
+    their ``units`` attribute; ``positive``: "into_ocean" or
+    "out_of_ocean" to force the sign convention of the file (default: from
+    the attributes, into the ocean otherwise; a warning is printed when the
+    result is a net global source). ``coarsen``: "auto" averages the cells
+    to about 1° (area-weighted; 0.25° -> 1°, 16 times lighter), an integer
+    factor, or None."""
     if paths is None:
-        files = sorted(glob.glob(os.path.join(chau2022_dir(create=False), "*.nc")))
+        rf = _repo_file()
+        if os.path.isfile(rf):
+            files = [rf]
+        else:
+            files = sorted(glob.glob(os.path.join(chau2022_dir(create=False), "*.nc")))
     elif isinstance(paths, (str, os.PathLike)) and os.path.isdir(paths):
         files = sorted(glob.glob(os.path.join(os.fspath(paths), "*.nc")))
     else:
         files = [os.fspath(p) for p in ([paths] if isinstance(paths, (str, os.PathLike)) else paths)]
     if not files:
-        raise FileNotFoundError("no Chau et al. (2022) file: run pp.download_chau2022() first "
-                                f"(folder {chau2022_dir(create=False)})")
+        raise FileNotFoundError(f"no Chau et al. (2022) file: pp.download_observations() fetches {REPO_FILE} from the "
+                                f"pypisces data repository into {os.path.dirname(_repo_file())}")
     files.sort(key=lambda f: (0 if "_my" in os.path.basename(f) else 1, f))   # multi-year first
     parts = []
     for f in files:
-        d = _standardise(xr.open_dataset(f))
-        keep = [v for v in d.data_vars if variables is None or v in variables or v.replace("_uncertainty", "") in variables]
+        d = _rename_products(_standardise(xr.open_dataset(f)))
+        keep = [v for v in d.data_vars if (variables is None and (v.replace("_uncertainty", "") in VARIABLES))
+                or (variables is not None and (v in variables or v.replace("_uncertainty", "") in variables))]
         parts.append(d[keep])
-    ds = xr.concat(parts, dim="time", data_vars="all", join="outer") if len(parts) > 1 else parts[0]
-    ds = ds.sortby("time")
-    ds = ds.isel(time=~ds.indexes["time"].duplicated(keep="first"))
-    if start is not None or end is not None:
-        ds = ds.sel(time=slice(start, end))
+    if "time" in parts[0].dims:
+        ds = xr.concat(parts, dim="time", data_vars="all", join="outer") if len(parts) > 1 else parts[0]
+        ds = ds.sortby("time")
+        ds = ds.isel(time=~ds.indexes["time"].duplicated(keep="first"))
+        if start is not None or end is not None:
+            ds = ds.sel(time=slice(start, end))
+    else:
+        ds = parts[0]
+    ds = _to_product_units(ds, positive)
     for v in ds.data_vars:
         base = v.replace("_uncertainty", "")
         if base in VARIABLES:
             units, lname = VARIABLES[base]
             ds[v].attrs.update(units=units, long_name=lname + (" (1-sigma uncertainty)" if v != base else ""))
-    if coarsen:
+    if coarsen == "auto":
+        res = float(abs(np.diff(ds["lat"].values[:2]))[0]) if ds.sizes["lat"] > 1 else 1.0
+        coarsen = int(round(1.0 / res)) if res < 0.75 else None
+    if coarsen and coarsen > 1:
         ds = xr.Dataset({v: _area_coarsen(ds[v], coarsen) for v in ds.data_vars}, attrs=ds.attrs)
     ds.attrs.update(title="Chau et al. (2022) CMEMS-LSCE-FFNN surface carbon", citation=CITATION, doi=DOI,
-                    fgco2_sign="positive into the ocean")
+                    fgco2_sign="positive into the ocean", source_files=", ".join(os.path.basename(f) for f in files))
+    if "fgco2" in ds:
+        _check_sign(ds["fgco2"])
+    return ds
+
+
+# ------------------------------------------------------------ Takahashi et al. (2009)
+TAKAHASHI_FILE = "CO2flux2018Takahashi2009.txt"
+TAKAHASHI_CITATION = ("Takahashi, T. et al. (2009). Climatological mean and decadal change in surface ocean pCO2, and "
+                      "net sea-air CO2 flux over the global oceans. Deep-Sea Res. II 56, 554-577, "
+                      "doi:10.1016/j.dsr2.2008.12.009")
+
+
+def open_takahashi2009(path=None, positive="into_ocean"):
+    """Takahashi et al. (2009) climatological annual mean air-sea CO2 flux
+    (LDEO, reference year 2000, 4° latitude x 5° longitude boxes; corrected
+    version "c"), from the text file of the pypisces data repository
+    (``CO2flux2018Takahashi2009.txt``: columns LAT, LON (east), DELTA_PCO2,
+    PCO2_SW, AREA_MKM2, FLUXM2SW06, FLUXGMSW06, TFLUXSW06; gas transfer of
+    Sweeney et al. 2007, "SW06").
+
+    Returns a Dataset (``lat`` -76...80, ``lon`` -177.5...177.5, regular
+    4 x 5° grid, NaN where there is no box) with ``fgco2`` (mol C m-2 yr-1,
+    **positive into the ocean** like the Chau et al. product and
+    :func:`to_chau_units`; the file is sea-to-air positive, flipped here
+    unless ``positive="out_of_ocean"``), ``dpco2`` (sea - air pCO2, µatm),
+    ``spco2`` (µatm), ``box_flux`` (Tg C/yr, same sign as ``fgco2``) and the
+    box ``area`` (m2, coordinate)."""
+    import pandas as pd
+    if path is None:
+        from .paths import obs_dir
+        from .datarepo import repo_path
+        path = os.path.join(obs_dir(create=False), repo_path(TAKAHASHI_FILE))
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"{path}: pp.download_observations() fetches {TAKAHASHI_FILE} from the pypisces "
+                                "data repository")
+    rows = []
+    cols = None
+    with open(path, errors="replace") as fh:
+        for line in fh:
+            parts = line.split()
+            if not parts:
+                continue
+            if parts[0].upper() == "LAT" and len(parts) >= 6:
+                cols = [c.upper() for c in parts]
+                continue
+            if cols is None:
+                continue
+            try:
+                vals = [float(x) for x in parts]
+            except ValueError:
+                continue
+            if len(vals) == len(cols):
+                rows.append(vals)
+    if not rows:
+        raise ValueError(f"{path}: no data row after a 'LAT LON ...' header")
+    df = pd.DataFrame(rows, columns=cols)
+    pick = lambda *names: next((c for c in cols if any(c.startswith(n) for n in names)), None)   # noqa: E731
+    c_fm2 = pick("FLUXM2", "FLUX_MOL")
+    c_tf = pick("TFLUX", "BOXFLUX")
+    c_dp, c_ps, c_ar = pick("DELTA_PCO2"), pick("PCO2_SW"), pick("AREA")
+    sign = -1.0 if positive == "into_ocean" else 1.0
+    lon_e = df["LON"].to_numpy()
+    df["LONW"] = (lon_e + 180.0) % 360.0 - 180.0
+    lat_c = np.arange(df["LAT"].min(), df["LAT"].max() + 2.0, 4.0)
+    lon_c = np.arange(-177.5, 180.0, 5.0)
+    il = np.rint((df["LAT"].to_numpy() - lat_c[0]) / 4.0).astype(int)
+    jl = np.rint((df["LONW"].to_numpy() + 177.5) / 5.0).astype(int)
+
+    def grid(col, f=1.0):
+        a = np.full((lat_c.size, lon_c.size), np.nan)
+        if col is not None:
+            a[il, jl] = df[col].to_numpy() * f
+        return a
+
+    d2 = ("lat", "lon")
+    area_full = (6371e3 ** 2 * np.deg2rad(5.0) * (np.sin(np.deg2rad(lat_c + 2)) - np.sin(np.deg2rad(lat_c - 2))))
+    area = grid(c_ar, 1e12)
+    area = np.where(np.isfinite(area), area, area_full[:, None] * np.ones(lon_c.size))
+    ds = xr.Dataset({
+        "fgco2": (d2, grid(c_fm2, sign), {"units": "mol m-2 yr-1", "long_name": "air-sea CO2 flux (annual mean)",
+                                          "positive": "into the ocean" if sign < 0 else "out of the ocean"}),
+        "dpco2": (d2, grid(c_dp), {"units": "uatm", "long_name": "sea - air pCO2 difference (reference year 2000)"}),
+        "spco2": (d2, grid(c_ps), {"units": "uatm", "long_name": "surface ocean pCO2 (reference year 2000)"}),
+        "box_flux": (d2, grid(c_tf, sign), {"units": "TgC/yr", "long_name": "air-sea CO2 flux integrated over the box"}),
+    }, coords={"lat": lat_c, "lon": lon_c, "area": (d2, area, {"units": "m2"})},
+        attrs={"title": "Takahashi et al. (2009) climatological air-sea CO2 flux, reference year 2000",
+               "citation": TAKAHASHI_CITATION, "grid": "4° latitude x 5° longitude boxes",
+               "gas_transfer": "Sweeney et al. (2007) (SW06 columns)",
+               "fgco2_sign": "positive into the ocean" if sign < 0 else "positive out of the ocean",
+               "global_flux_PgC_yr": float(np.nansum(grid(c_tf, sign))) * 1e-3 if c_tf else np.nan,
+               "source_file": os.path.basename(path)})
     return ds
 
 
@@ -352,3 +538,88 @@ def plot_co2_flux_budget(model=None, obs=None, regions=None, model_label="model"
             a.grid(alpha=0.3)
     axes[0][0].legend(fontsize=8)
     return fig, axes
+
+
+# ----------------------------------------------------------- several products
+def co2_flux_budget_table(flux, grid, products, regions=None, verbose=True):
+    """Mean air-sea CO2 flux (PgC/yr, positive = ocean sink) of the model and
+    of observation-based products, per region, over the same coverage.
+
+    ``flux``: model flux (mol C m-2 yr-1, positive into the ocean,
+    :func:`to_chau_units`), native ORCA ([time,] y, x). ``products``:
+    ``{name: fgco2}`` regular-grid fields with or without a time axis (e.g.
+    ``{"Chau et al. (2022)": chau.fgco2, "Takahashi et al. (2009)":
+    taka.fgco2}``). For a product with a time axis, both are averaged over
+    their common months (all months when there is none, with a message);
+    a climatology is compared with the model mean of all its months.
+    ``regions``: None (global and latitude bands), or a RECCAP2-like
+    :class:`~pypisces.RegionMask` factory ``lambda target: mask`` (e.g.
+    ``lambda t: pp.reccap2_masks(target=t)["open_ocean"]``).
+
+    Returns a DataFrame (rows: regions) with, per product, ``<name>``, the
+    model on the product grid and coverage ``model on <name> coverage``,
+    and ``model (whole ocean)``."""
+    import pandas as pd
+    from .assessment import on_obs_grid
+    from .periods import align_months
+    whole = flux.mean("time") if "time" in flux.dims else flux
+    cols = {}
+    rmask_model = regions(grid) if regions is not None else None
+    cols["model (whole ocean)"] = co2_flux_budget(whole, grid, regions=rmask_model).flux.to_pandas()
+    for name, fg in products.items():
+        m = flux
+        if "time" in fg.dims and "time" in flux.dims:
+            m_c, o_c = align_months(flux, fg, f"CO2 flux vs {name}", verbose=verbose)
+            if m_c is None:
+                if verbose:
+                    print(f"[{name}] no common month: climatological means of both records")
+                m, o = flux.mean("time"), fg.mean("time")
+            else:
+                m, o = m_c.mean("time"), o_c.mean("time")
+        else:
+            o = fg.mean("time") if "time" in fg.dims else fg
+            m = flux.mean("time") if "time" in flux.dims else flux
+            if verbose:
+                note = fg.attrs.get("title", "")
+                print(f"[{name}] climatology{(' (' + note + ')') if note else ''}: model mean of all its months")
+        o = o.compute()
+        on = on_obs_grid(m, grid, o).compute()
+        rm = regions(o) if regions is not None else None
+        cols[name] = co2_flux_budget(o, regions=rm).flux.to_pandas()
+        cols[f"model on {name} coverage"] = co2_flux_budget(on.where(o.notnull()), regions=rm).flux.to_pandas()
+    df = pd.DataFrame(cols)
+    df.index.name = "region"
+    return df
+
+
+def plot_co2_flux_budget_bars(table, ax=None, title="Mean air-sea CO2 flux (positive: ocean sink)",
+                              colors=None):
+    """Grouped bars of :func:`co2_flux_budget_table` (PgC/yr per region)."""
+    import matplotlib.pyplot as plt
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(max(7, 1.6 * len(table) * max(1, len(table.columns) / 3)), 4.6))
+    else:
+        fig = ax.figure
+    n = len(table.columns)
+    x = np.arange(len(table))
+    w = 0.8 / n
+    pal = list(colors or ("tab:blue", "tab:orange", "tab:green", "tab:purple", "tab:brown", "tab:olive"))
+    prod = [c for c in table.columns if not c.startswith("model")]
+    pcol = {p: pal[i % len(pal)] for i, p in enumerate(prod)}
+    for k, c in enumerate(table.columns):
+        if c == "model (whole ocean)":
+            col, hatch, alpha = "tab:red", None, 0.9
+        elif c.startswith("model on "):
+            col, hatch, alpha = pcol.get(c[len("model on "):].replace(" coverage", ""), "0.5"), "//", 0.45
+        else:
+            col, hatch, alpha = pcol[c], None, 0.9
+        ax.bar(x - 0.4 + w * (k + 0.5), table[c].values, w, label=c, color=col, edgecolor="k", lw=0.5, hatch=hatch,
+               alpha=alpha)
+    ax.axhline(0, color="k", lw=0.8)
+    ax.set_xticks(x)
+    ax.set_xticklabels(table.index, rotation=15, ha="right")
+    ax.set_ylabel("PgC/yr")
+    ax.set_title(title)
+    ax.legend(fontsize=8, ncol=2)
+    ax.grid(alpha=0.3, axis="y")
+    return fig, ax
