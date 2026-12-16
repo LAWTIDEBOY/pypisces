@@ -381,6 +381,9 @@ def to_chau_units(da, kind="fgco2", units=None, positive="into_ocean"):
     your PISCES version (``p4zflx.F90``) before comparing fluxes.
     """
     u = (units or da.attrs.get("units", "")).replace(" ", "").replace("^", "").replace("**", "").lower()
+    u = u.replace(".", "").replace("·", "").replace("{", "").replace("}", "").replace("year", "yr")
+    u = u.replace("per", "/").replace("mol(c)", "molc").replace("molco2", "mol").replace("gramsc", "gc")
+    u = u.replace("m2", "m-2") if ("/m2" not in u and "m-2" not in u and "m2" in u) else u
     if kind == "spco2":
         if u in ("pa",):
             f = PA_TO_UATM
@@ -398,7 +401,10 @@ def to_chau_units(da, kind="fgco2", units=None, positive="into_ocean"):
         "mol/m2/s1": SECONDS_PER_YEAR,
         "mmolm-2d-1": 365.25e-3, "mmol/m2/d": 365.25e-3, "mmol/m2/day": 365.25e-3,
         "gcm-2yr-1": 1 / 12.011, "gc/m2/yr": 1 / 12.011,
-        "molm-2yr-1": 1.0, "mol/m2/yr": 1.0, "molcm-2yr-1": 1.0,
+        "molm-2yr-1": 1.0, "mol/m2/yr": 1.0, "molcm-2yr-1": 1.0, "molc/m2/yr": 1.0, "mol/m2/a": 1.0,
+        "molm-2a-1": 1.0, "molcm-2a-1": 1.0,
+        "molm-2d-1": 365.25, "mol/m2/d": 365.25, "mmolm-2s-1": SECONDS_PER_YEAR * 1e-3,
+        "gcm-2d-1": 365.25 / 12.011, "gc/m2/d": 365.25 / 12.011, "mgcm-2d-1": 365.25e-3 / 12.011,
     }
     if u not in table:
         raise ValueError(f"unknown flux units {u!r}: pass units= (e.g. 'mol/m2/s', 'kg m-2 s-1')")
