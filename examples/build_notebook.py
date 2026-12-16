@@ -118,7 +118,8 @@ else:
     MESH = "/path/to/mesh_mask.nc"                # often shared by several runs (None: in RUN)
 
 print("data folder:", pp.data_dir())              # checked first: everything below is read from / written to it
-display(pp.mask_status())                         # region masks already there (nothing downloaded yet)
+with pd.option_context("display.max_colwidth", None):       # region masks already there (nothing downloaded yet)
+    display(pp.mask_status())
 
 model_files = pp.model_files(RUN, CONFIG, FREQ, mesh=MESH)   # NEMO output patterns (pypisces/datasets.yaml)
 obs_files = pp.obs_files()                        # downloaded observations in data/obs (section 1b)
@@ -129,7 +130,10 @@ except Exception as err:
     print("Natural Earth not available:", err)
 if USE_SYNTHETIC:                                 # same keys, synthetic files in data/synthetic/tutorial
     model_files, obs_files = synthetic.tutorial_files(seamask=xr.open_dataset(mask_files["reccap2"]).seamask)
-pd.Series(model_files, name="model files").to_frame()
+files_table = pd.Series(model_files, name="model files").to_frame()
+with pd.option_context("display.max_colwidth", None):          # full paths, no "..." truncation
+    display(files_table.style.set_properties(**{"text-align": "left", "white-space": "pre-wrap"})
+            .set_table_styles([{"selector": "th", "props": [("text-align", "left")]}]))
 """)
 md(r"""
 ## 1b. Download the observational atlases once
@@ -165,8 +169,10 @@ USE_EARTHDATA = False          # True: NSIDC-0051 sea-ice maps (NASA Earthdata l
 # every file the evaluation needs (download section of pypisces/datasets.yaml) and whether it is already there
 status = pp.observation_status()
 print(status.status.value_counts().to_dict())
-with pd.option_context("display.max_rows", None, "display.max_colwidth", 60):
-    display(status[["group", "name", "description", "file", "status", "size_MB"]])
+with pd.option_context("display.max_rows", None, "display.max_colwidth", None):   # full names and paths
+    display(status[["group", "name", "description", "file", "status", "size_MB"]].style
+            .set_properties(**{"text-align": "left"})
+            .set_table_styles([{"selector": "th", "props": [("text-align", "left")]}]))
 """)
 code(r"""
 if DOWNLOAD:

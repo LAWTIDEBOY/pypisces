@@ -102,7 +102,11 @@ def have(path):
 
 
 results = {}                                      # statistics of every variable (summary table at the end)
-print("model:", model_files["mesh"], "| data folder:", pp.data_dir())
+print("data folder:", pp.data_dir())
+with pd.option_context("display.max_colwidth", None):          # model files, full paths
+    display(pd.Series(model_files, name="model files").to_frame().style
+            .set_properties(**{"text-align": "left"})
+            .set_table_styles([{"selector": "th", "props": [("text-align", "left")]}]))
 """
 
 SUMMARY = r"""
