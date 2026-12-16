@@ -222,7 +222,8 @@ def list_repo_folder(folder_id, check_certificate=None, timeout=60, retries=3):
     from . import observations as ob
     check = ob.CHECK_CERTIFICATE if check_certificate is None else check_certificate
     ctx = None if check else ssl._create_unverified_context()
-    url, out = REPO_API.format(id=REPO_FOLDERS.get(folder_id, folder_id)), []
+    fid = REPO_FOLDERS.get(folder_id, folder_id)
+    url, out = REPO_API.format(id=fid), []
     while url:
         for attempt in range(retries):
             try:
@@ -234,7 +235,7 @@ def list_repo_folder(folder_id, check_certificate=None, timeout=60, retries=3):
             except Exception as err:  # network errors: retry
                 if attempt == retries - 1:
                     raise ob.DownloadError(f"cannot list the repository folder {folder_id} ({err}); folder: "
-                                           "https://fichiers.numerique.gouv.fr/explorer/items/" f"{folder_id}") from err
+                                           f"https://fichiers.numerique.gouv.fr/explorer/items/{fid}") from err
                 time.sleep(2 ** attempt)
         for it in page.get("results", []):
             if it.get("type") == "file" and it.get("upload_state", "ready") == "ready":
