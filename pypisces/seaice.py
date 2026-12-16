@@ -328,19 +328,19 @@ def plot_sea_ice(model=None, obs=None, variables=("extent", "area"), hemispheres
     models = model if isinstance(model, dict) else ({model_label: model} if model is not None else {})
     rows = [(h, v) for h in hemispheres for v in variables
             if (obs is not None and v in obs) or any(v in m for m in models.values())]
+    disjoint = False
     if obs is not None and models:
         from .periods import check_overlap
         ov = [v for v in variables if v in obs]
-        if ov and all(check_overlap(m, obs[ov[0]], f"sea ice, {name}", verbose=True).size == 0
-                      for name, m in models.items()):
-            return None, None                            # warning printed: nothing plotted
+        disjoint = bool(ov) and all(check_overlap(m, obs[ov[0]], f"sea ice, {name}", verbose=True).size == 0
+                                    for name, m in models.items())   # warned: still plotted, own periods
         fig = fig or plt.figure(figsize=figsize or (18, 3.6 * len(rows)))
         axes = np.array(fig.subplots(len(rows), 3, gridspec_kw={"width_ratios": [2.2, 1, 1.6]}, squeeze=False))
     else:
         axes = np.atleast_2d(axes)
         fig = fig or axes.flat[0].figure
     mcols = plt.get_cmap("tab10")
-    if clim_period is None and models:
+    if clim_period is None and models and not disjoint:
         # observed climatology and anomalies over the model period (common period), so that a
         # long-term trend in the observations does not offset the comparison
         tt = np.concatenate([m[k].time.values for m in models.values() for k in variables if k in m])
@@ -388,8 +388,8 @@ def plot_sea_ice(model=None, obs=None, variables=("extent", "area"), hemispheres
             a.grid(alpha=0.3)
         a_ts.legend(fontsize=8, loc="upper right")
         a_sc.legend(fontsize=7, loc="best")
-        # zoom the time axes on the model period when both are shown
-        if models and obs is not None:
+        # zoom the time axes on the model period when both are shown (not when they do not overlap)
+        if models and obs is not None and not disjoint:
             t0 = min(m[v].time.values.min() for m in models.values() if v in m)
             t1 = max(m[v].time.values.max() for m in models.values() if v in m)
             pad = np.timedelta64(365, "D")

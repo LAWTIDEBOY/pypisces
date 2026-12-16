@@ -668,12 +668,19 @@ mismatch is visible:
 ```
 
 * **Dated observations** (GLODAP bottles, SOCAT, Chau et al. 2022, NSIDC,
-  NSIDC-0051 maps, altimetry, any `matchup`) are compared month by month, on
-  the same year and month. With no month in common, a `WARNING` is printed and
-  nothing is computed or plotted (`compare_sea_ice` returns None,
-  `compare_surface_carbon` `(None, None)`, `plot_sea_ice` /
-  `plot_co2_flux_budget` / `plot_matchup` draw nothing, `matchup` matches no
-  point, `sample_model_at` returns NaN).
+  NSIDC-0051 maps, altimetry, RAPID, any `matchup`) are compared month by month, on
+  the same year and month. With no month in common, a `NoOverlapWarning`
+  (`pp.periods.NoOverlapWarning`, shown at every comparison) is raised, and:
+  * **time series are still plotted**, each record over its own period
+    (`plot_series_comparison`, `plot_co2_flux_budget`, `plot_sea_ice`,
+    `plot_amoc_timeseries`): interannual panel over both records, seasonal cycle
+    of each record over its own years, seasonal-cycle statistics in the title
+    (correlation and mean bias of the two cycles);
+  * statistics over common months and point-by-point comparisons are not
+    computed (`compare_sea_ice` returns None, `compare_surface_carbon`
+    `(None, None)`, `align_months` `(None, None)`, `matchup` matches no point,
+    `sample_model_at` returns NaN, `plot_matchup` draws nothing).
+  To silence it: `warnings.filterwarnings("ignore", category=pp.periods.NoOverlapWarning)`.
 * **Climatologies** (WOA, MLD atlases, GLODAP mapped): the model period
   averaged is printed with the years the climatology represents, when the
   file says so (`pp.periods.climatology_note`).

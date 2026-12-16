@@ -456,7 +456,11 @@ def plot_series_comparison(model, obs, name=None, units=None, model_label="Model
         a1.plot(model.time, rep.values, color="k", lw=1.0, ls="--", label=f"{obs_label} (climatology, repeated)")
         a1.text(0.01, 0.02, f"{obs_label}: climatology only (no interannual series)", transform=a1.transAxes,
                 ha="left", va="bottom", color="0.4", fontsize=8)
-    if xlim == "model" and "time" in model.dims and model.sizes["time"] > 1:
+    disjoint = "time" in model.dims and "time" in obs.dims and not stats.get("n_months")
+    if disjoint:                                       # no common month: both whole records, each own cycle
+        a1.text(0.01, 0.97, "no common month: each record over its own period", transform=a1.transAxes,
+                ha="left", va="top", color="tab:red", fontsize=8)
+    if xlim == "model" and "time" in model.dims and model.sizes["time"] > 1 and not disjoint:
         t = pd.DatetimeIndex(model.time.values)
         a1.set_xlim(t.min() - pd.Timedelta(days=365), t.max() + pd.Timedelta(days=365))
     elif isinstance(xlim, (tuple, list)):
@@ -486,7 +490,7 @@ def plot_series_comparison(model, obs, name=None, units=None, model_label="Model
         a2.plot(mon, mean, color=c, lw=1.8, marker="o", ms=3, label=lab)
         if std is not None:
             a2.fill_between(mon, mean - std, mean + std, color=c, alpha=0.12)
-    if "month" in obs.dims or "month" in model.dims:
+    if True:                                           # seasonal-cycle statistics (also without common months)
         mc, _ = _cycle(model, yrs)
         oc, _ = _cycle(obs, yrs)
         ok = np.isfinite(mc) & np.isfinite(oc)
@@ -495,7 +499,9 @@ def plot_series_comparison(model, obs, name=None, units=None, model_label="Model
             stats.setdefault("seasonal_bias", float(np.mean(mc[ok] - oc[ok])))
     a2.set_xticks(mon)
     a2.set_xticklabels(list("JFMAMJJASOND"))
-    a2.set_title("Seasonal cycle" + (f" ({min(yrs)}-{max(yrs)})" if yrs else ""))
+    a2.set_title("Seasonal cycle" + (f" ({min(yrs)}-{max(yrs)})" if yrs else
+                                     (" (each over its own period)" if "time" in model.dims and "time" in obs.dims
+                                      else "")))
     a2.grid(alpha=0.3)
     a2.legend(fontsize=8)
     nice = {"bias": "bias", "rmse": "RMSE", "corr": "r", "corr_anomalies": "r (anomalies)",

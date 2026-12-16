@@ -6,9 +6,12 @@ overlap, and say so, so that every comparison states what was compared.
     [GLODAP bottles] model: 2000-01 – 2008-12 (108 steps) | observations: 1972-03 – 2023-11 (1.2e+05 values)
                      | common: 2000-01 – 2008-12 (96 months)
 
-and, when there is no common month, a WARNING line; the caller then skips
-the comparison (nothing computed, nothing plotted).
+and, when there is no common month, a :class:`NoOverlapWarning`: the caller
+then skips the statistics of the common months, but time series are still
+plotted, each over its own period (seasonal cycles over each own record).
 """
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -62,13 +65,28 @@ def describe_period(x, unit="steps"):
     return f"{_fmt(k.min())} – {_fmt(k.max())} ({count})"
 
 
+class NoOverlapWarning(UserWarning):
+    """Model and observations share no month: statistics over common months are
+    not computed; time series are still drawn, each over its own period."""
+
+
+warnings.simplefilter("always", NoOverlapWarning)       # shown at every comparison, not once per session
+
+
+def no_overlap(model, obs):
+    """True when both have dates and share no month."""
+    c = check_overlap(model, obs, verbose=False)
+    return c is not None and c.size == 0
+
+
 def check_overlap(model, obs, label="comparison", verbose=True):
     """Common months (year * 12 + month - 1 keys, sorted) of the model and the
     observations, printing both periods and the common one. ``model``,
     ``obs``: objects with a ``time`` coordinate, or arrays of times.
 
-    Returns an empty array when they share no month, after printing a
-    WARNING: callers then skip the comparison. Returns None when either side
+    Returns an empty array when they share no month, after a
+    :class:`NoOverlapWarning`: callers then skip the statistics of the
+    common months but still plot the time series. Returns None when either side
     has no dates (climatology): the comparison is by calendar month only,
     which is printed too."""
     tm, to = time_values(model), time_values(obs)
@@ -86,8 +104,9 @@ def check_overlap(model, obs, label="comparison", verbose=True):
             print(f"[{label}] model: {pm} | observations: {po} | common: {_fmt(common.min())} – "
                   f"{_fmt(common.max())} ({common.size} months)")
         else:
-            print(f"WARNING [{label}]: model ({pm}) and observations ({po}) have no month in common: "
-                  "nothing compared, nothing plotted.")
+            warnings.warn(f"[{label}] model ({pm}) and observations ({po}) have no month in common: no statistics "
+                          "over common months; the time series are plotted each over its own period",
+                          NoOverlapWarning, stacklevel=2)
     return common
 
 

@@ -590,9 +590,16 @@ interannual and seasonal) on the common months; the integrated uptake (PgC/yr) p
 b.code(r"""
 pco2_c = flux_c = None
 if HAVE_CHAU and "time" in obs_c.dims:
+    # maps over the common months; with no common month (warning), the mean of each record instead,
+    # and the time series below are still drawn, each over its own period
     if "spco2" in obs_c:
         pco2_c, sp_c = pp.periods.align_months(pco2, obs_c.spco2, "pCO2 vs Chau et al. (2022)")
+        if pco2_c is None:
+            pco2_c, sp_c = pco2.mean("time"), obs_c.spco2.mean("time")
     flux_c, fg_c = pp.periods.align_months(flux, obs_c.fgco2, "CO2 flux vs Chau et al. (2022)")
+    if flux_c is None:
+        print("maps: mean of each record (different periods)")
+        flux_c, fg_c = flux.mean("time"), obs_c.fgco2.mean("time")
 elif HAVE_CHAU:
     print("the Chau et al. file has no time axis: time-mean comparison only")
     flux_c, fg_c = flux.mean("time"), obs_c.fgco2

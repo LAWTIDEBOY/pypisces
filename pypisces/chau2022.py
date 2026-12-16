@@ -511,13 +511,14 @@ def plot_co2_flux_budget(model=None, obs=None, regions=None, model_label="model"
                          axes=None, figsize=None, annual=True):
     """Time series (annual means) and mean seasonal cycle of the
     integrated CO2 flux (PgC/yr) from :func:`co2_flux_budget`, for each
-    region, model against the product. Returns ``(fig, axes)``; with no
-    month in common, a WARNING and ``(None, None)``."""
+    region, model against the product. Returns ``(fig, axes)``. With no
+    month in common, a :class:`~pypisces.periods.NoOverlapWarning` and both
+    are still drawn, each over its own period (seasonal cycles over each
+    own record)."""
     import matplotlib.pyplot as plt
     if model is not None and obs is not None:
         from .periods import check_overlap
-        if check_overlap(model, obs, "CO2 flux budget").size == 0:
-            return None, None                          # warning printed: nothing plotted
+        check_overlap(model, obs, "CO2 flux budget")    # prints the periods; warns if no common month
     ref = model if model is not None else obs
     regs = list(ref["region"].values) if regions is None else list(regions)
     if axes is None:

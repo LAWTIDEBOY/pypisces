@@ -1948,9 +1948,9 @@ def test_time_matching_same_year_month_and_no_overlap(capsys):
     assert np.isnan(mu["model"].values[3]) and mu["reason"].values[3] == "no model time"
     assert "[test] model: 2000-01 – 2001-12" in capsys.readouterr().out
     late = df.assign(time=obs_t + pd.DateOffset(years=50))
-    mu2 = pp.matchup(model, None, "lon", "lat", time="time", obs="v", data=late, label="late")
-    out = capsys.readouterr().out
-    assert mu2.attrs["n_matched"] == 0 and "WARNING [late]" in out and "no month in common" in out
+    with pytest.warns(pp.periods.NoOverlapWarning, match=r"\[late\].*no month in common"):
+        mu2 = pp.matchup(model, None, "lon", "lat", time="time", obs="v", data=late, label="late")
+    assert mu2.attrs["n_matched"] == 0
     assert pp.plot_matchup(mu2) is None and "nothing plotted" in capsys.readouterr().out
     # gridded observations as points; align_months
     soc = model.where(model.lon < 3).isel(time=slice(5, 30))
@@ -1958,7 +1958,8 @@ def test_time_matching_same_year_month_and_no_overlap(capsys):
     assert list(pts.columns) == ["lon", "lat", "time", "fco2"] and len(pts) == 19 * 3 * lat.size
     a, b = pp.periods.align_months(model, soc.assign_coords(time=soc.time + np.timedelta64(3, "D")), "align")
     assert a.sizes["time"] == b.sizes["time"] == 19 and (a.time == b.time).all()
-    a, b = pp.periods.align_months(model, soc.assign_coords(time=soc.time + np.timedelta64(400 * 30, "D")), "x")
+    with pytest.warns(pp.periods.NoOverlapWarning):
+        a, b = pp.periods.align_months(model, soc.assign_coords(time=soc.time + np.timedelta64(400 * 30, "D")), "x")
     assert a is None and b is None
 
 
@@ -1968,8 +1969,10 @@ def test_sample_model_at_same_month(grid, ds, capsys):
                            time=[t[0], np.datetime64("1900-01-15")], label="bottles")
     assert np.isfinite(m.values[0]) and np.isnan(m.values[1])                # outside the run: NaN
     assert "[bottles]" in capsys.readouterr().out
-    m = pp.sample_model_at(ds.NO3, grid, [-150.0], [0.0], [10.0], time=[np.datetime64("1900-01-15")], label="old")
-    assert np.isnan(m.values).all() and "WARNING [old]" in capsys.readouterr().out
+    with pytest.warns(pp.periods.NoOverlapWarning, match=r"\[old\]"):
+        m = pp.sample_model_at(ds.NO3, grid, [-150.0], [0.0], [10.0], time=[np.datetime64("1900-01-15")],
+                               label="old")
+    assert np.isnan(m.values).all()
 
 
 def test_phc_reader(tmp_path, capsys):
@@ -2501,3 +2504,34 @@ def test_takahashi2009_and_chau_repo_file(grid, tmp_path):
         fig, ax = pp.plot_co2_flux_budget_bars(tab)
         import matplotlib.pyplot as plt
         plt.close("all")
+
+
+def test_time_series_plotted_without_overlap():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    tm = pd.date_range("1995-01-15", periods=36, freq="MS")
+    to = pd.date_range("2010-01-15", periods=48, freq="MS")
+    cyc = lambda t: np.sin(2 * np.pi * (t.month - 1) / 12)                                   # noqa: E731
+    m = xr.DataArray(10 + cyc(tm), dims="time", coords={"time": tm})
+    o = xr.DataArray(12 + cyc(to), dims="time", coords={"time": to})
+    with pytest.warns(pp.periods.NoOverlapWarning, match="no month in common"):
+        fig, (a1, a2), st = pp.plot_series_comparison(m, o)
+    assert len(a1.get_lines()) >= 4 and len(a2.get_lines()) == 2              # both records, both cycles
+    lo, hi = a1.get_xlim()                                                     # x-axis spans both records
+    assert lo <= matplotlib.dates.date2num(tm[0]) and hi >= matplotlib.dates.date2num(to[-1])
+    assert "n_months" not in st and st["seasonal_corr"] > 0.99 and np.isclose(st["seasonal_bias"], -2.0)
+    # CO2 budgets and sea ice: still drawn
+    reg = ["global"]
+    bm = xr.Dataset({"flux": m.expand_dims(region=reg)})
+    bo = xr.Dataset({"flux": o.expand_dims(region=reg)})
+    with pytest.warns(pp.periods.NoOverlapWarning):
+        fig, axes = pp.plot_co2_flux_budget(bm, bo)
+    assert fig is not None and len(axes[0][0].get_lines()) >= 2          # model, product (+ zero line)
+    hemi = ["north", "south"]
+    si_m = xr.Dataset({"extent": m.expand_dims(hemisphere=hemi), "area": m.expand_dims(hemisphere=hemi)})
+    si_o = xr.Dataset({"extent": o.expand_dims(hemisphere=hemi), "area": o.expand_dims(hemisphere=hemi)})
+    with pytest.warns(pp.periods.NoOverlapWarning):
+        fig, axes = pp.plot_sea_ice({"model": si_m}, si_o, variables=("extent",))
+    assert fig is not None and len(axes[0][0].get_lines()) >= 2
+    plt.close("all")
