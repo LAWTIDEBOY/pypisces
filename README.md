@@ -345,6 +345,88 @@ pp.plot_comparison(model.sel(depth=0), woa.sel(depth=0))
 pp.plot_comparison(model.mean("lon"), woa.mean("lon"))    # zonal-mean model/obs/bias
 ```
 
+## Maps, sections, profiles and time series
+
+Every plot function draws on the native ORCA grid or on regular grids, alone or in a subplot (`ax=`), and returns
+`(fig, ax, ...)`; lazy inputs are computed once (`pp.compute_once`).
+
+| plot | function | input |
+|---|---|---|
+| map (true cell footprint on the native grid, any cartopy projection) | `plot_map(da, cmap=, vmin=, vmax=, central_longitude=, polar="north"/"south", lat_limit=)` | 2-D field (y, x) or (lat, lon) |
+| model / observations / model − observations | `plot_comparison(model, obs)` | two fields on the same grid |
+| section (depth against distance, latitude or longitude) | `plot_section(sec, x="lat", contours=[...])` | `section`, `zonal_section`, `meridional_section` |
+| zonal / meridional mean | `plot_zonal_mean`, `plot_meridional_mean` | `zonal_mean`, `meridional_mean` |
+| profiles, with envelopes | `plot_profile([p1, p2], labels=, envelopes=[(q10, q90)])` | `profile`, `horizontal_stat` |
+| Hovmöller (depth–time, latitude–time) | `plot_hovmoller(hov, y="depth"/"lat")` | `hovmoller`, `lat_time_hovmoller` |
+| time series | `plot_timeseries(ts)` | `volume_mean`, `horizontal_mean`... |
+| regions (categorical map) | `plot_regions(mask)`, `RegionMask.plot()` | any `RegionMask` |
+| current arrows | `plot_currents(uv, polar=, key=)` | `geo_currents`, altimetry |
+
+```python
+pp.plot_map(clim.isel(depth=0), cmap="viridis", title="Surface NO3")
+pp.plot_map(clim.isel(depth=0), polar="north", lat_limit=60)          # polar stereographic map
+sec = pp.section(clim, grid, [(-30, -70), (-30, 65)])                  # any polyline (great circles)
+pp.plot_section(sec, x="lat", contours=[5, 10, 20, 30])
+pp.plot_section(pp.zonal_section(clim, grid, lat=0), x="lon")          # along a latitude
+pp.plot_zonal_mean(pp.zonal_mean(clim, grid, dlat=1))
+pp.plot_hovmoller(pp.hovmoller(no3, grid, region=box), depth_max=500)
+pp.plot_timeseries(pp.volume_mean(no3, grid, zmax=100))
+```
+
+Map details (land from Natural Earth or the model mask, "no data" in white, seams, resolution of the coastlines) are
+in *Notes and caveats*; figure sizes, fonts and grids in *Figure style*.
+
+## Operations on the ORCA grid
+
+`pp.ORCAGrid.from_meshmask("mesh_mask.nc")` reads the mesh mask once (periodic halo removed, land-processor
+elimination repaired) and holds what every operation needs: positions (`lon`, `lat`; U/V/F points), cell areas
+`e1t·e2t` (`grid.area`), level thicknesses with partial steps (`e3t`), volumes (`grid.volume`), the 3-D mask
+(`tmask`), the bathymetry (`grid.bathymetry`) and a k-d tree on the sphere (`grid.nearest(lon, lat)`).
+`pp.open_nemo(files, grid=grid)` gives every field the standard dims `time, depth, y, x`, with land masked.
+
+| operation | functions | weights |
+|---|---|---|
+| surface (horizontal) mean or any statistic, per level | `horizontal_mean`, `horizontal_stat(da, grid, stat, region=)` | cell area |
+| volume, over a layer | `volume_mean`, `volume_stat(da, grid, stat, zmin=, zmax=, region=)` | cell volume (partial cells cut at `zmin`/`zmax`) |
+| vertical, per water column (layer mean, integral, max...) | `vertical_mean(da, grid, zmin, zmax)`, `vertical_stat` | thickness |
+| zonal / meridional bands | `zonal_mean`, `zonal_stat(dlat=)`, `meridional_mean`, `meridional_stat(dlon=)` | area, binned by each cell's own latitude/longitude |
+| time | `climatology`, `anomaly`, `annual_mean`, `time_stat` | none |
+| boxes and basins | `grid.region_mask(lon_min, lon_max, lat_min, lat_max)` (dateline-safe), `grid.load_basins("subbasins.nc")` | |
+| sections | `section(da, grid, points)`, `zonal_section(da, grid, lat)`, `meridional_section(da, grid, lon)` | nearest cell or inverse distance |
+| profiles, Hovmöller | `profile(da, grid, lon=, lat=)`, `hovmoller`, `lat_time_hovmoller` | |
+| regridding | `RegularRegridder(grid, lon=, lat=)` (weights built once), `regrid_to_regular(da, grid, dlon, dlat)`, `regrid_like(da, grid, obs)` | land-aware IDW or nearest; optional xESMF |
+| vertical interpolation | `interp_depth(da, depths)`, `WOA_DEPTHS` | linear between levels |
+| units | `convert_units`, `to_mol_m3`, `to_model_units`, `to_obs_units`, `seawater_density` | TEOS-10 density |
+
+```python
+grid = pp.ORCAGrid.from_meshmask("mesh_mask.nc")
+o2 = pp.to_mol_m3(ds.O2)                                    # mol/m3 whatever the output units
+pp.volume_stat(o2, grid, "integral")                        # global inventory, mol
+pp.vertical_stat(o2, grid, "integral", zmin=200, zmax=1000) # mol/m2 in the 200-1000 m layer, per column
+pp.horizontal_stat(ds.NO3, grid, ["mean", "q10", "q90"])    # area-weighted profiles
+pp.zonal_mean(ds.NO3.mean("time"), grid, dlat=2, region=grid.region_mask(-70, 20, -40, 70))
+on_1deg = pp.regrid_to_regular(ds.NO3.mean("time"), grid, dlon=1, dlat=1)
+```
+
+The `stat=` names (mean, integral, std, quantiles...) are listed in *Statistics*; regions in *Regional masks*.
+
+## World Ocean Atlas: regridding, units and statistics
+
+```python
+woa = pp.to_model_units(pp.open_woa("woa23_n00_01", "n"),          # µmol/kg -> mmol/m3, density from WOA T/S
+                        temp=pp.open_woa("woa23_t00_01", "t"), sal=pp.open_woa("woa23_s00_01", "s"))
+woa = pp.woa_in_model_units("n", "00", "01")              # the same, computed once and cached
+model = pp.regrid_like(clim, grid, woa)                   # horizontal + vertical (WOA levels) + WOA mask
+stats = pp.compare(model, woa)                            # bias, rmse, corr, std_ratio per depth
+pp.plot_comparison(model.sel(depth=0), woa.sel(depth=0))
+pp.map_comparison(clim, woa, grid, depth=100)             # model, WOA and difference at 100 m, statistics
+```
+
+WOA23 annual (`00`), seasonal (`13`–`16`) and monthly (`01`–`12`) fields of temperature, salinity, O2, AOU, NO3, PO4
+and Si are downloaded once (*Observational data: download once*). Compare in the model units (volume
+concentrations): `to_model_units` multiplies by the seawater density of each cell. The assessment notebooks add
+Taylor diagrams, basin profiles and transects (*General assessment notebooks*).
+
 ## Large and multi-file datasets (dask)
 
 `open_nemo` opens a glob pattern or a list of files with
@@ -564,7 +646,7 @@ woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or 
   files), `pp.cmems_find("duacs", "l4")` (search dataset IDs).
 * Cite the data sources (the citation strings are in the manifest).
 
-### SOCAT, CO2 fluxes and GLODAP
+## SOCAT fCO2, bulk CO2 fluxes and GLODAP bottles
 
 ```python
 soc = pp.open_socat("socat_v2026_monthly")                # lat/lon/time, fco2 (µatm)
@@ -589,7 +671,7 @@ flags (`secondary_qc=True` for the secondary-QC flag). `to_model_units`
 converts the bottle values (µmol/kg) to the model units, with the density of
 each sample when `temperature` and `salinity` are given.
 
-### GLODAPv2.2016b mapped climatology in model units
+## GLODAPv2.2016b mapped climatology in model units
 
 The GLODAPv2.2016b mapped climatology (Lauvset et al. 2016, 1°, 33 depth
 surfaces) holds TCO2 and pH normalised to 2002, pre-industrial TCO2
@@ -622,7 +704,7 @@ pp.glodap_mapped_in_model_units(density_kind="potential", errors=True)    # opti
   In the other direction, `pp.to_obs_units(ds.NO3, temp=T[tn], sal=T[sn])`
   with `tn, sn = pp.find_model_ts(T)` converts the model with its own density.
 
-### Air-sea CO2 fluxes: Chau et al. (2022) and Takahashi et al. (2009)
+## Air-sea CO2 fluxes: Chau et al. (2022) and Takahashi et al. (2009)
 
 Two observation-based products are in the pypisces data repository (group `co2`, downloaded by
 `pp.download_observations(**pp.download_settings())` into `<data>/obs/pypisces_data/co2`):
@@ -1035,6 +1117,10 @@ local path where to put the file by hand.
 | `co2flux_takahashi2009` | `CO2flux2018Takahashi2009.txt` | Takahashi et al. (2009, Deep-Sea Res. II, doi:10.1016/j.dsr2.2008.12.009) air-sea CO2 flux, LDEO (sea-to-air positive in the file) | annual climatology, reference year 2000 | 4° × 5° | mol C m⁻² yr⁻¹ |
 | `rapid_transports` | `RAPID_transports_v2024-2.nc` | RAPID-MOCHA 26.5°N transports, monthly AMOC in depth space `amoc_depth_1m` (Moat et al., rapid.ac.uk) | 2004– (v2024.2) | 26.5°N | Sv |
 | `poc_database` | `Global_POC_Database_2026-08-14.csv` | global POC flux database: sediment traps and 234Th (`pp.open_poc_flux`) | dated measurements | points | mg C m⁻² d⁻¹ |
+
+## Satellite NPP, chlorophyll and MAREDAT plankton biomass
+
+Products of the pypisces data repository (see *Pre-processed atlases of the pypisces data repository*):
 
 ```python
 cbpm = pp.open_npp_satellite("cbpm")              # (month, lat, lon), mg C m-2 d-1
