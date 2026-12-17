@@ -427,6 +427,26 @@ and Si are downloaded once (*Observational data: download once*). Compare in the
 concentrations): `to_model_units` multiplies by the seawater density of each cell. The assessment notebooks add
 Taylor diagrams, basin profiles and transects (*General assessment notebooks*).
 
+## Temperature and salinity vs PHC3.0
+
+```python
+phc = pp.open_phc("annual")                       # Dataset temp, salt (depth, lat, lon); prints the variables used
+phs = pp.open_phc("seasonal")                     # + season: "winter (MAM)", "summer (JAS)"
+rg = pp.RegularRegridder(grid, lon=phc.lon, lat=phc.lat)
+t_on = pp.interp_depth(rg(T[tn].mean("time")), phc.depth.values).where(phc.temp.notnull())
+pp.compare(t_on, phc.temp, region=phc.lat >= 65)  # Arctic statistics per depth
+```
+
+PHC3.0 (Steele et al. 2001, updated) is WOA with a better Arctic Ocean. The
+variable names and the kind of temperature are not documented on the download
+page: `open_phc` finds temperature and salinity by name, `standard_name` or
+`long_name` (`temp=`, `salt=` to force them), masks fill values (≤ −90), wraps
+longitudes to [−180, 180) and labels the temperature as potential temperature
+unless the file says "in situ" (`temp.attrs["temp_kind"]`, used by
+`to_teos10`). Compare each season with the model mean of the same months
+(`pp.phc.PHC_SEASON_MONTHS`). Cite Steele, Morley and Ermold (2001), J. Climate
+14, 2079–2087.
+
 ## Large and multi-file datasets (dask)
 
 `open_nemo` opens a glob pattern or a list of files with
@@ -1050,26 +1070,6 @@ climatology on each atlas grid (`--from-ts` to compute the MLD from T/S,
   Montégut et al. (2004), JGR 109, C12003; Sallée et al. (2021), Nature 591,
   592–598.
 
-## Temperature and salinity vs PHC3.0
-
-```python
-phc = pp.open_phc("annual")                       # Dataset temp, salt (depth, lat, lon); prints the variables used
-phs = pp.open_phc("seasonal")                     # + season: "winter (MAM)", "summer (JAS)"
-rg = pp.RegularRegridder(grid, lon=phc.lon, lat=phc.lat)
-t_on = pp.interp_depth(rg(T[tn].mean("time")), phc.depth.values).where(phc.temp.notnull())
-pp.compare(t_on, phc.temp, region=phc.lat >= 65)  # Arctic statistics per depth
-```
-
-PHC3.0 (Steele et al. 2001, updated) is WOA with a better Arctic Ocean. The
-variable names and the kind of temperature are not documented on the download
-page: `open_phc` finds temperature and salinity by name, `standard_name` or
-`long_name` (`temp=`, `salt=` to force them), masks fill values (≤ −90), wraps
-longitudes to [−180, 180) and labels the temperature as potential temperature
-unless the file says "in situ" (`temp.attrs["temp_kind"]`, used by
-`to_teos10`). Compare each season with the model mean of the same months
-(`pp.phc.PHC_SEASON_MONTHS`). Cite Steele, Morley and Ermold (2001), J. Climate
-14, 2079–2087.
-
 ## Dissolved iron vs Huang et al. (2022)
 
 ```python
@@ -1275,93 +1275,112 @@ a custom DataArray, or unweighted (`None`). The diagram (`TaylorDiagram`
 class, usable on its own with `add_sample`) shows a quarter circle, or a half
 circle when a negative correlation occurs.
 
-## Regional masks
+## Regional masks: selecting, masking and statistics per region
+
+Every regionalisation is a `pp.RegionMask` on the target grid (the ORCA grid, or a regular observation grid):
+an integer code per cell, the region names, and diagnostics for all regions in one pass. The masks available are
+described on their own pages: *RECCAP2-ocean regions*, *MEOW and PPOW*, *WWF Arctic marine ecoregions*; any other
+gridded mask or polygon file can be used (below).
 
 ```python
-# RECCAP2-ocean (1° netCDF, downloaded from GitHub if path=None)
-reg  = pp.reccap2_masks(target=grid)                      # data/masks/, downloaded the first time
-# -> dict: open_ocean (5 basins), atlantic, pacific, indian, arctic, southern (biomes), coast
-sub  = pp.reccap2_subregions(target=grid)                 # 29 biomes, e.g. "Pacific/PEQU-E"
-sub.plot()
-
+sub = pp.reccap2_subregions(target=grid)                  # any RegionMask (see the following pages)
+sub.plot()                                                # categorical map (polar="north" for polar maps)
 no3_eqpac = sub.where(clim, "PEQU-E")                     # mask data (NaN outside)
 m = sub.mask("PEQU-E", "PEQU-W")                          # boolean mask (union), usable as region=...
-prof = sub.mean(clim, grid)                               # mean profile of every biome: dims (region, depth)
+pp.horizontal_mean(clim, grid, region=m)                  # any diagnostic on one region
+prof = sub.mean(clim, grid)                               # mean profile of every region: dims (region, depth)
 spread = sub.stat(clim, grid, ["std", "q10", "q90"])      # any statistic, all regions at once
 pp.plot_profile([prof.sel(region=r) for r in ["Pacific/PEQU-E", "Southern/SO ICE"]], labels=[...])
-ts   = reg["open_ocean"].volume_mean(no3, grid, zmax=100) # (region, time)
-inv  = reg["open_ocean"].total(pp.to_mol_m3(ds.O2), grid) # mol per basin (units read from the file)
-zm   = sub.apply(pp.zonal_stat, clim, grid, regions=["Atlantic/NA SPSS"], stat="max")  # any diagnostic, per region
-pp.horizontal_mean(clim, grid, region=reg["coast"].mask())                 # coastal ocean only
-
-# same regions on the WOA grid -> model/obs profiles and statistics per biome
-sub_obs = pp.reccap2_subregions(target=woa)
-prof_obs = sub_obs.stat(woa, None, ["mean", "std"])       # cos(lat)-weighted on the regular grid
-pp.compare(model, woa, region=sub_obs.mask("PEQU-E"))
-
-# MEOW and PPOW: one shapefile, data/masks/meow_ppow/ (UNEP-WCMC WCMC036, 269 features, attribute TYPE)
-prov = pp.ppow_masks(grid, level="province")             # 37 pelagic provinces
-biom = pp.ppow_masks(grid, level="biome")                # 7 pelagic biomes
-eco  = pp.meow_masks(grid, level="ecoregion")            # 232 coastal ecoregions (shelf)
-arc  = pp.meow_masks(grid, realm="Arctic")               # 19 Arctic ecoregions
-both = pp.meow_ppow_masks(None, grid, level="province")  # MEOW and PPOW together (coast + open ocean)
-pp.meow_ppow_masks("my_regions.shp", grid, level="province")    # any other shapefile / GeoJSON / GeoPackage
-prov.to_netcdf("ppow_on_orca.nc"); prov = pp.RegionMask.from_netcdf("ppow_on_orca.nc", grid)
+ts  = sub.volume_mean(no3, grid, zmax=100)                # (region, time)
+inv = sub.total(pp.to_mol_m3(ds.O2), grid)                # mol per region (units read from the file)
+zm  = sub.apply(pp.zonal_stat, clim, grid, regions=["Atlantic/NA SPSS"], stat="max")  # any diagnostic, per region
+big = sub.merge({"Equatorial Pacific": ["PEQU-E", "PEQU-W"]})   # group regions
+sub.to_netcdf("regions_on_orca.nc"); sub = pp.RegionMask.from_netcdf("regions_on_orca.nc", grid)
 
 # any other mask
-rm = pp.RegionMask.from_regular(my_int_mask_da, grid, names={1: "A", 2: "B"})
-geoms, props = pp.read_polygons("my_regions.geojson")
+rm = pp.RegionMask.from_regular(my_int_mask_da, grid, names={1: "A", 2: "B"})   # gridded integer mask
+geoms, props = pp.read_polygons("my_regions.geojson")                            # GeoJSON, shapefile, GeoPackage
 rm = pp.RegionMask.from_polygons(geoms, [p["name"] for p in props], grid)
+grid.region_mask(lon_min=120, lon_max=-70, lat_min=-5, lat_max=5)                # lon/lat box (dateline-safe)
+grid.load_basins("subbasins.nc")                                                 # NEMO sub-basin file
 ```
 
 How the masks are mapped:
-* **Gridded masks** (RECCAP2): each ORCA cell takes the code of the 1° cell that
+* **Gridded masks** (RECCAP2): each ORCA cell takes the code of the mask cell that
   contains its centre. Model ocean cells that fall on the mask's land (the
   coastlines differ) take the nearest region within ~1.5 cells
   (`fill_coast=True`). The `coast` flag is never extended.
-* **Polygons** (MEOW/PPOW): point-in-polygon test of each cell centre (shapely,
+* **Polygons** (MEOW/PPOW, WWF): point-in-polygon test of each cell centre (shapely,
   dateline-safe). `fill_coast` is on for PPOW and off for MEOW, which
   would otherwise push the shelf ecoregions (to 200 m) offshore. Where polygons
   overlap, the first one in the file wins.
 * Regions are referenced by code or name (case-insensitive, unique
   sub-string accepted: `"PEQU-E"` → `"Pacific/PEQU-E"`).
-* The v20221025 RECCAP2 file has no names for its 10 Arctic sub-regions: they
-  are "Arctic 1…10" unless you pass `names={"arctic": {1: "...", ...}}`.
-* Data licences: RECCAP2 masks come from the RECCAP2-ocean shared-resources
-  repository; MEOW/PPOW is under the UNEP-WCMC General Data License (contact
-  UNEP-WCMC for commercial use). Cite Spalding et al. (2007, 2012) and
-  Fay & McKinley (2014).
+* Region maps draw the ocean that belongs to no region in light blue, distinct from land.
 
-## Polar maps and the MEOW Arctic realm
+## RECCAP2-ocean regions
+
+The RECCAP2-ocean masks (1° netCDF from the RECCAP2-ocean shared-resources repository, downloaded into `data/masks/`
+the first time): the five open-ocean basins, the Fay & McKinley (2014) biomes of each basin and a coastal flag.
 
 ```python
-pp.plot_map(clim.isel(depth=0), polar="north", lat_limit=50)      # also polar="south"
-arctic = pp.meow_masks(grid, level="ecoregion", realm="Arctic")  # MEOW features (downloaded once): 19 ecoregions
-arctic.plot(polar="north", lat_limit=45)                         # categorical polar map
-arctic.stat(clim, grid, ["mean", "std"])                          # any statistic per ecoregion
+reg = pp.reccap2_masks(target=grid)                       # dict: open_ocean (5 basins), atlantic, pacific, indian,
+                                                          # arctic, southern (biomes), coast
+sub = pp.reccap2_subregions(target=grid)                  # 29 biomes in one mask, e.g. "Pacific/PEQU-E"
+sub.plot()
+ts  = reg["open_ocean"].volume_mean(no3, grid, zmax=100)  # (region, time)
+pp.horizontal_mean(clim, grid, region=reg["coast"].mask())    # coastal ocean only
+
+# same regions on the WOA grid -> model/obs profiles and statistics per biome
+sub_obs = pp.reccap2_subregions(target=woa)
+prof_obs = sub_obs.stat(woa, None, ["mean", "std"])       # cos(lat)-weighted on the regular grid
+pp.compare(model, woa, region=sub_obs.mask("PEQU-E"))
+```
+
+* The v20221025 file has no names for its 10 Arctic sub-regions: they
+  are "Arctic 1…10" unless you pass `names={"arctic": {1: "...", ...}}`.
+* The assessment notebooks use the `open_ocean` basins for Taylor diagrams and basin profiles.
+* Cite Fay & McKinley (2014) and the RECCAP2-ocean project.
+
+## MEOW and PPOW: coastal ecoregions, pelagic provinces, Arctic realm
+
+MEOW (Marine Ecoregions of the World, Spalding et al. 2007) and PPOW (Pelagic Provinces of the World, Spalding et
+al. 2012) are one UNEP-WCMC shapefile (WCMC036, 232 MEOW + 37 PPOW features, attribute `TYPE`), downloaded once into
+`data/masks/meow_ppow/`.
+
+```python
+prov = pp.ppow_masks(grid, level="province")             # 37 pelagic provinces
+biom = pp.ppow_masks(grid, level="biome")                # 7 pelagic biomes
+eco  = pp.meow_masks(grid, level="ecoregion")            # 232 coastal ecoregions (shelf)
+both = pp.meow_ppow_masks(None, grid, level="province")  # MEOW and PPOW together (coast + open ocean)
+pp.meow_ppow_masks("my_regions.shp", grid, level="province")    # any other shapefile / GeoJSON / GeoPackage
+
+# the MEOW Arctic realm: 19 Arctic ecoregions
+arctic = pp.meow_masks(grid, level="ecoregion", realm="Arctic")
+arctic.plot(polar="north", lat_limit=45)                  # categorical polar map
+arctic.stat(clim, grid, ["mean", "std"])                  # any statistic per ecoregion
 pp.plot_map(arctic.where(clim.isel(depth=0)), polar="north")
 ```
 
-MEOW and PPOW are one UNEP-WCMC shapefile in `data/masks/meow_ppow/` (232 MEOW +
-37 PPOW features). In that layer the MEOW polygons stop at the shelf edge (the PPOW
-provinces cover the ocean beyond), so on a 1-2° grid only a thin coastal fringe
-falls inside them. `meow_masks` therefore gives the ocean cells within 370 km
-(200 nautical miles, the original MEOW extent) of the coast the nearest
-ecoregion (`offshore_km=`; 0 for the cells inside the polygons only). The coast
-is the model land plus the MEOW polygons far from it (small islands). Any shapefile already in that folder is used, whatever its
-name (copy it there by hand if the server is unreachable); nothing is downloaded
-when it is there. The download shows a progress line; polygons are simplified
-on the server to 0.01° (~1 km) to keep it small (`pp.download_meow_ppow(simplify=None)`
-for full resolution). The reader
-accepts the UNEP-WCMC and the original WWF/TNC attribute names (`PROVINC` or
-`PROVINCE`, with or without `TYPE`, any CRS) and needs no geopandas; `realm=`,
-`province=`, `kind=` and `select=` filter the polygons. MEOW polygons extend about
-200 nautical miles offshore, so deep basins such as the central Arctic belong to
-no ecoregion; region maps draw that ocean in light blue, distinct from land.
-On azimuthal projections the cells are drawn in projected coordinates, so there
-are no wrap-around artefacts at the pole or along the tripolar fold.
+* **Offshore extent.** In the UNEP-WCMC layer the MEOW polygons stop at the shelf edge (the PPOW
+  provinces cover the ocean beyond), so on a 1-2° grid only a thin coastal fringe
+  falls inside them. `meow_masks` therefore gives the ocean cells within 370 km
+  (200 nautical miles, the original MEOW extent) of the coast the nearest
+  ecoregion (`offshore_km=`; 0 for the cells inside the polygons only). The coast
+  is the model land plus the MEOW polygons far from it (small islands). Deep basins such as the central Arctic
+  belong to no ecoregion: use the *WWF Arctic marine ecoregions* for them.
+* **Files.** Any shapefile already in `data/masks/meow_ppow/` is used, whatever its
+  name (copy it there by hand if the server is unreachable); nothing is downloaded
+  when it is there. The download shows a progress line; polygons are simplified
+  on the server to 0.01° (~1 km) to keep it small (`pp.download_meow_ppow(simplify=None)`
+  for full resolution).
+* **Reader.** It accepts the UNEP-WCMC and the original WWF/TNC attribute names (`PROVINC` or
+  `PROVINCE`, with or without `TYPE`, any CRS) and needs no geopandas; `realm=`,
+  `province=`, `kind=` and `select=` filter the polygons.
+* MEOW/PPOW is under the UNEP-WCMC General Data License (contact UNEP-WCMC for commercial use). Cite Spalding et
+  al. (2007, 2012).
 
-### WWF Arctic marine ecoregions (central basins included)
+## WWF Arctic marine ecoregions (central basins included)
 
 A second WWF regionalisation (`data/masks/WWF_Arctic.geojson`, shipped with the repository, 27 regions, fields `name`,
 `Unique_ID`, `Realm`) covers the whole Arctic Ocean: the shelf ecoregions plus
@@ -1475,6 +1494,24 @@ modes), `rmse`, `crmse`, `bias`, `mae`, `std`, `std_ref`. Colours: error relativ
 the multi-model median of each row (Gleckler et al. 2008; blue = better), the rank
 (ties share a rank), or values normalised per row. Points without temporal
 variability in the observations are left out of `time_local`.
+
+## Polar maps
+
+Every map can be drawn on a polar stereographic projection with `polar="north"` or `"south"` (`lat_limit=` sets
+the edge of the map):
+
+```python
+pp.plot_map(clim.isel(depth=0), polar="north", lat_limit=50)      # also polar="south"
+pp.map_comparison(clim, woa, grid, depth=0, polar="north")        # model / observations / difference
+arctic.plot(polar="north", lat_limit=45)                         # any RegionMask (categorical map)
+pp.plot_currents(geo.mean("time"), polar="north", lat_limit=60, key=0.02)   # arrows
+pp.plot_sea_ice_edge(ice.siconc.sel(time="2000-09"), grid, "north")         # 15 % ice edge
+pp.plot_nsidc0051(clim.siconc_mean.sel(month=9))                 # native NSIDC polar stereographic grid
+```
+
+On azimuthal projections the native ORCA cells are drawn in projected coordinates, so the map is continuous
+across the pole and the tripolar north fold, without wrap-around artefacts. Very distorted cells near the north fold
+may still show small artefacts: plot the regridded field (`regrid_to_regular`) for publication maps of the Arctic.
 
 ## Figure style
 
