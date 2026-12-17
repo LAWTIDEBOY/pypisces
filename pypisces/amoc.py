@@ -342,15 +342,16 @@ def plot_moc(psi, ax=None, lat_range=(-34, 70), depth_max=None, levels=None, tit
         levels = np.arange(-top, top + step / 2, step)
     lat2, z2 = np.meshgrid(p.lat.values, p.depth.values)
     cf = ax.contourf(lat2, z2, p.values, levels=levels, cmap=cmap, extend="both")
-    cs = ax.contour(lat2, z2, p.values, levels=levels[::2], colors="k", linewidths=0.5)
-    ax.clabel(cs, fmt="%g", fontsize=7)
+    ax.grid(False)
+    cs = ax.contour(lat2, z2, p.values, levels=levels[::2], colors="k", linewidths=0.8)
+    ax.clabel(cs, fmt="%g", fontsize="x-small")
     if mark_lat is not None:
-        ax.axvline(mark_lat, color="k", ls="--", lw=1)
+        ax.axvline(mark_lat, color="k", ls="--", lw=1.5)
     ax.set_ylim(depth_max or float(p.depth.max()), 0)
     ax.set_xlabel("latitude [°N]")
     ax.set_ylabel("depth [m]")
     fig.colorbar(cf, ax=ax, label="Sv")
-    ax.set_title(title or psi.attrs.get("long_name", "overturning stream function"), fontsize=10)
+    ax.set_title(title or psi.attrs.get("long_name", "overturning stream function"), fontsize="medium")
     return fig, ax
 
 
@@ -370,12 +371,12 @@ def plot_moc_profile(psis, lat=RAPID_LAT, ax=None, depth_max=None, title=None):
         if "time" in prof.dims and prof.sizes["time"] > 1:
             s = prof.std("time")
             ax.fill_betweenx(m.depth, m - s, m + s, color=line.get_color(), alpha=0.2, lw=0)
-    ax.axvline(0, color="0.5", lw=0.8)
+    ax.axvline(0, color="0.5", lw=1.2)
     ax.set_ylim(depth_max or float(m.depth.max()), 0)
     ax.set_xlabel("ψ [Sv]")
     ax.set_ylabel("depth [m]")
-    ax.legend(fontsize=8)
-    ax.set_title(title or f"Overturning at {lat}°N", fontsize=10)
+    ax.legend(fontsize="small")
+    ax.set_title(title or f"Overturning at {lat}°N", fontsize="medium")
     return fig, ax
 
 
@@ -392,17 +393,17 @@ def plot_amoc_timeseries(series, obs=None, ax=None, annual=True, title=None, lab
         series = {series.attrs.get("source", "model"): series}
     for k, s in series.items():
         s = s.compute() if hasattr(s.data, "dask") else s
-        line, = ax.plot(s.time, s, lw=0.8, alpha=0.6, label=f"{k} (monthly)")
+        line, = ax.plot(s.time, s, lw=1.2, alpha=0.6, label=f"{k} (monthly)")
         if annual and s.sizes.get("time", 0) >= 12:
             a = s.resample(time="YS").mean()
-            ax.plot(a.time + pd.Timedelta(days=182), a, "-o", ms=3, lw=2, color=line.get_color(),
+            ax.plot(a.time + pd.Timedelta(days=182), a, "-o", ms=5, lw=2.6, color=line.get_color(),
                     label=f"{k} (annual)")
         if obs is not None:
             check_overlap(s, obs, label=f"{label} {k} vs RAPID")
     if obs is not None:
-        ax.plot(obs.time, obs, color="k", lw=0.8, label="RAPID 26.5°N (monthly)")
+        ax.plot(obs.time, obs, color="k", lw=1.2, label="RAPID 26.5°N (monthly)")
     ax.set_ylabel(f"{label} [Sv]")
     ax.grid(alpha=0.3)
-    ax.legend(fontsize=8, ncol=2)
-    ax.set_title(title or f"{label} maximum at {RAPID_LAT}°N", fontsize=10)
+    ax.legend(fontsize="small", ncol=2)
+    ax.set_title(title or f"{label} maximum at {RAPID_LAT}°N", fontsize="medium")
     return fig, ax

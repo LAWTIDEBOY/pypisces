@@ -586,7 +586,7 @@ def plot_nsidc0051(da, hemisphere=None, ax=None, fig=None, figsize=(7, 7), cmap=
     m = ax.pcolormesh(xe, ye, np.ma.masked_invalid(da.values), transform=proj, cmap=cmap, vmin=vmin, vmax=vmax,
                       shading="flat", **kwargs)
     if edge is not None and np.isfinite(da.values).any():
-        ax.contour(x, y, np.ma.masked_invalid(da.values), levels=[edge], colors="tab:red", linewidths=1.2,
+        ax.contour(x, y, np.ma.masked_invalid(da.values), levels=[edge], colors="tab:red", linewidths=1.6,
                    transform=proj)       # land/missing masked: the edge does not follow the coast
     ax.set_extent([xe.min(), xe.max(), ye.min(), ye.max()], crs=proj)
     from .plotting import add_land_and_coastlines, MAP_DEFAULTS
@@ -602,9 +602,9 @@ def plot_nsidc0051(da, hemisphere=None, ax=None, fig=None, figsize=(7, 7), cmap=
         ax.pcolormesh(xe, ye, np.ma.masked_where(~lm, np.ones(lm.shape)), cmap=ListedColormap([col]),
                       transform=proj, shading="flat", zorder=1.4)
     add_land_and_coastlines(ax, land=None, coastlines=coastlines, extent_deg=80, land_color=land_color,
-                            coast_kwargs=dict(linewidth=0.4), land_mask_drawn=lm is not None and lm.any(),
+                            coast_kwargs=dict(linewidth=0.6), land_mask_drawn=lm is not None and lm.any(),
                             land_zorder=1.5)
-    ax.gridlines(linewidth=0.3, color="0.5", alpha=0.6)
+    ax.gridlines(linewidth=0.5, color="0.5", alpha=0.6)
     if colorbar:
         plt.colorbar(m, ax=ax, shrink=0.75, label=da.attrs.get("long_name", da.name or ""))
     if title:

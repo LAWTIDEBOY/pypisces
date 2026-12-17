@@ -539,20 +539,20 @@ def plot_poc_flux_matchup(mu, title=None, axes=None, fig=None, zref=100.0):
     bins = np.array([0, 50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 4000, 6000])
     zb = pd.cut(ok.depth, bins)
     med = ok.groupby(zb, observed=True)[["obs", "model", "depth"]].median()
-    ax.plot(med.obs, med.depth, "k-o", lw=2, ms=4, label="median obs")
-    ax.plot(med.model, med.depth, "-o", c="darkred", lw=2, ms=4, label="median model")
+    ax.plot(med.obs, med.depth, "k-o", lw=2.6, ms=6, label="median obs")
+    ax.plot(med.model, med.depth, "-o", c="darkred", lw=2.6, ms=6, label="median model")
     zz = np.geomspace(zref, max(ok.depth.max(), zref * 1.1), 50)
     for col, c in (("obs", "k"), ("model", "darkred")):
         mb = martin_b(ok.depth, ok[col], zref)
         if np.isfinite(mb["b"]):
-            ax.plot(mb["f_ref"] * (zz / zref) ** -mb["b"], zz, "--", c=c, lw=1, label=f"Martin fit {col}: b = {mb['b']:.2f}")
+            ax.plot(mb["f_ref"] * (zz / zref) ** -mb["b"], zz, "--", c=c, lw=1.5, label=f"Martin fit {col}: b = {mb['b']:.2f}")
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.invert_yaxis()
     ax.set_xlabel("POC flux [mg C m⁻² d⁻¹]")
     ax.set_ylabel("Depth [m]")
     ax.set_title("Flux profiles at the matched points")
-    ax.legend(fontsize=8, loc="lower right")
+    ax.legend(fontsize="small", loc="lower right", markerscale=3)
     ax = axes[2]
     lr = np.log10(ok.model / ok.obs)
     lbins = [0, 150, 500, 1500, 7000]
@@ -573,14 +573,14 @@ def plot_poc_flux_matchup(mu, title=None, axes=None, fig=None, zref=100.0):
                 b.set_facecolor(colors[i % 10])
                 b.set_alpha(0.6)
             ax.plot([], [], "s", c=colors[i % 10], label=f"{k} (n = {int(sel.sum())})")
-    ax.axhline(0, c="k", lw=0.8)
+    ax.axhline(0, c="k", lw=1.2)
     for y in (np.log10(2), -np.log10(2)):
-        ax.axhline(y, c="k", lw=0.6, ls=":")
+        ax.axhline(y, c="k", lw=1.0, ls=":")
     ax.set_xticks(range(len(labels)))
     ax.set_xticklabels(labels)
     ax.set_ylabel("log10(model / obs)")
     ax.set_title("Model/obs ratio by depth (dotted: factor 2)")
-    ax.legend(fontsize=8)
+    ax.legend(fontsize="small")
     fig.tight_layout()
     return fig, axes, stats
 
@@ -600,15 +600,15 @@ def plot_poc_flux_map(mu, ax=None, fig=None, title=None, vmax=1.0, s=14):
     ok = mu[(mu["reason"] == "") & (mu["obs"] > 0) & (mu["model"] > 0)].copy()
     rej = mu[mu["reason"] != ""]
     if len(rej):
-        ax.scatter(rej.lon, rej.lat, marker="x", s=8, c="0.6", lw=0.6, transform=ccrs.PlateCarree(),
+        ax.scatter(rej.lon, rej.lat, marker="x", s=8, c="0.6", lw=1.0, transform=ccrs.PlateCarree(),
                    label=f"not matched ({len(rej)})")
     sc = None
     if len(ok):
         ok["lr"] = np.log10(ok.model / ok.obs)
         p = ok.groupby([ok.lon.round(1), ok.lat.round(1)])["lr"].mean().reset_index()
         sc = ax.scatter(p.lon, p.lat, c=p.lr, s=s, cmap="RdBu_r", vmin=-vmax, vmax=vmax, edgecolors="k",
-                        linewidths=0.2, transform=ccrs.PlateCarree(), label=f"matched ({len(ok)})", zorder=3)
+                        linewidths=0.3, transform=ccrs.PlateCarree(), label=f"matched ({len(ok)})", zorder=3)
         plt.colorbar(sc, ax=ax, shrink=0.7, label="log10(model / obs), mean per position")
-    ax.legend(loc="lower left", fontsize=8)
+    ax.legend(loc="lower left", fontsize="small", markerscale=1.5)
     ax.set_title(title or "POC flux measurements and model/obs ratio")
     return fig, ax

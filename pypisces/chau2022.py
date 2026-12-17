@@ -533,17 +533,17 @@ def plot_co2_flux_budget(model=None, obs=None, regions=None, model_label="model"
             s = data["flux"].sel(region=r)
             ts = s.groupby("time.year").mean("time") if annual else s
             x = ts["year"].values if annual else ts["time"].values
-            row[0].plot(x, ts.values, color=col, lw=2 if lab == model_label else 1.5, label=lab)
-            row[1].plot(range(1, 13), s.groupby("time.month").mean("time").values, color=col, marker="o", ms=3)
-        row[0].set_title(f"{r}: {'annual ' if annual else ''}air-sea CO2 flux (positive: sink)", fontsize=10)
+            row[0].plot(x, ts.values, color=col, lw=2.6 if lab == model_label else 1.5, label=lab)
+            row[1].plot(range(1, 13), s.groupby("time.month").mean("time").values, color=col, marker="o", ms=5)
+        row[0].set_title(f"{r}: {'annual ' if annual else ''}air-sea CO2 flux (positive: sink)", fontsize="medium")
         row[0].set_ylabel("PgC/yr")
-        row[1].set_title("mean seasonal cycle", fontsize=10)
+        row[1].set_title("mean seasonal cycle", fontsize="medium")
         row[1].set_xticks(range(1, 13))
         row[1].set_xticklabels(list("JFMAMJJASOND"))
         for a in row:
-            a.axhline(0, color="0.6", lw=0.6)
+            a.axhline(0, color="0.6", lw=1.0)
             a.grid(alpha=0.3)
-    axes[0][0].legend(fontsize=8)
+    axes[0][0].legend(fontsize="small")
     return fig, axes
 
 
@@ -620,13 +620,13 @@ def plot_co2_flux_budget_bars(table, ax=None, title="Mean air-sea CO2 flux (posi
             col, hatch, alpha = pcol.get(c[len("model on "):].replace(" coverage", ""), "0.5"), "//", 0.45
         else:
             col, hatch, alpha = pcol[c], None, 0.9
-        ax.bar(x - 0.4 + w * (k + 0.5), table[c].values, w, label=c, color=col, edgecolor="k", lw=0.5, hatch=hatch,
+        ax.bar(x - 0.4 + w * (k + 0.5), table[c].values, w, label=c, color=col, edgecolor="k", lw=0.9, hatch=hatch,
                alpha=alpha)
-    ax.axhline(0, color="k", lw=0.8)
+    ax.axhline(0, color="k", lw=1.2)
     ax.set_xticks(x)
     ax.set_xticklabels(table.index, rotation=15, ha="right")
     ax.set_ylabel("PgC/yr")
     ax.set_title(title)
-    ax.legend(fontsize=8, ncol=2)
+    ax.legend(fontsize="small", ncol=2)
     ax.grid(alpha=0.3, axis="y")
     return fig, ax

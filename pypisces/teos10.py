@@ -294,7 +294,7 @@ def plot_ts(data, labels=None, weights=None, kind="scatter", color_by=None, ax=N
                 Hs = np.nan_to_num(H)
                 lev = np.nanpercentile(H, [50, 90]) if np.isfinite(H).any() else None
                 if lev is not None:
-                    ax.contour(xc, yc, Hs, levels=sorted(set(lev)), colors=[col], linewidths=1.2)
+                    ax.contour(xc, yc, Hs, levels=sorted(set(lev)), colors=[col], linewidths=1.6)
                     ax.plot([], [], color=col, label=lab)
         else:
             raise ValueError("kind must be 'scatter' or 'hist'")
@@ -306,17 +306,17 @@ def plot_ts(data, labels=None, weights=None, kind="scatter", color_by=None, ax=N
         lo, hi = np.nanmin(sig), np.nanmax(sig)
         step = 0.5 if hi - lo > 3 else 0.2 if hi - lo > 1 else 0.05
         sigma_levels = np.arange(np.ceil(lo / step) * step, hi, step)
-    cs = ax.contour(sg, tg, sig, levels=sigma_levels, colors="0.35", linewidths=0.6, linestyles="--")
-    ax.clabel(cs, fontsize=7, fmt="%g")
+    cs = ax.contour(sg, tg, sig, levels=sigma_levels, colors="0.35", linewidths=0.9, linestyles="--")
+    ax.clabel(cs, fontsize="x-small", fmt="%g")
     sym = {0: "0", 1000: "1", 2000: "2", 3000: "3", 4000: "4"}.get(p_ref, f"_{{{p_ref}}}")
-    ax.plot([], [], ls="--", color="0.35", lw=0.6, label=rf"$\sigma_{sym}$ [kg m$^{{-3}}$]")
+    ax.plot([], [], ls="--", color="0.35", lw=1.0, label=rf"$\sigma_{sym}$ [kg m$^{{-3}}$]")
 
     # freezing lines
     if freezing:
         sline = np.linspace(max(xlim[0], 0), xlim[1], 200)
         for p in freezing_pressures:
             tf = gsw.CT_freezing(sline, p, saturation_fraction)
-            ax.plot(sline, tf, color="tab:blue", lw=1.2, ls="-" if p == 0 else ":",
+            ax.plot(sline, tf, color="tab:blue", lw=1.8, ls="-" if p == 0 else ":",
                     label=rf"$\Theta_f$ (p = {p:g} dbar)")
         ax.fill_between(sline, ylim[0], gsw.CT_freezing(sline, min(freezing_pressures), saturation_fraction),
                         color="tab:blue", alpha=0.08, lw=0)
@@ -338,7 +338,7 @@ def plot_ts(data, labels=None, weights=None, kind="scatter", color_by=None, ax=N
     handles, labs = ax.get_legend_handles_labels()
     rank = {lab: k for k, lab in enumerate(labels) if lab}
     pairs = sorted(zip(handles, labs), key=lambda hl: rank.get(hl[1], len(rank)))   # datasets in input order
-    ax.legend(*zip(*pairs), loc="upper left", fontsize=8, markerscale=4, framealpha=0.85)
+    ax.legend(*zip(*pairs), loc="upper left", fontsize="small", markerscale=4, framealpha=0.85)
     ax.set_title(title or r"$\Theta$–$S_A$ diagram (TEOS-10)")
     ax.grid(alpha=0.2)
     return fig, ax

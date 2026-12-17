@@ -76,6 +76,8 @@ from pypisces import synthetic
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)   # all-NaN slices over land
 plt.rcParams.update({"figure.dpi": 80})
+# figure style (applied by pypisces at import: 13 pt text, 2 pt lines, ticks, grids); for talks or dense panels:
+# pp.set_style(scale=1.2)        # or 0.85; pp.set_style("matplotlib") for the matplotlib defaults
 print("pypisces", pp.__version__)
 """)
 md(r"""
@@ -859,7 +861,7 @@ if ok.any():
 if ok.any():
     fig, axes = plt.subplots(1, 3, figsize=(21, 5))
     axes[0].hexbin(gl_no3.where(ok), m_at.where(ok), gridsize=60, mincnt=1, bins="log", cmap="viridis")
-    axes[0].plot([0, 45], [0, 45], "k--", lw=0.8); axes[0].set_xlabel("GLODAP NO3 [mmol/m³]"); axes[0].set_ylabel("model NO3 [mmol/m³]")
+    axes[0].plot([0, 45], [0, 45], "k--", lw=1.2); axes[0].set_xlabel("GLODAP NO3 [mmol/m³]"); axes[0].set_ylabel("model NO3 [mmol/m³]")
     axes[0].set_title("Model vs GLODAP bottles")
     grd = pp.glodap_to_grid(gl, "nitrate", dlon=2, dlat=2)
     pp.plot_map(grd.sel(depth=1000, method="nearest"), ax=axes[1], title="GLODAP NO3 binned at 1000 m (2°)")
@@ -1349,14 +1351,14 @@ code(r"""
 fig, axes = plt.subplots(1, 3, figsize=(19, 4.5))
 for k, (m, o) in ann.items():
     axes[0].plot(o.lat, o.mean("lon"), label=k)
-axes[0].plot(m.lat, ann["CbPM"][0].mean("lon"), "k", lw=2, label="model")
+axes[0].plot(m.lat, ann["CbPM"][0].mean("lon"), "k", lw=2.6, label="model")
 axes[0].set_xlabel("latitude"); axes[0].set_ylabel("NPP [mg C m-2 d-1]"); axes[0].set_title("Zonal mean, annual"); axes[0].legend()
 for ax, (hemi, sl) in zip(axes[1:], (("north of 30°N", slice(30, 90)), ("south of 30°S", slice(-90, -30)))):
     w = np.cos(np.deg2rad(npp_on.lat.sel(lat=sl)))
     for k, o in sat.items():
         ax.plot(o.month, o.sel(lat=sl).weighted(w).mean(("lat", "lon")), "-o", ms=3, label=k)
     mm = npp_on.sel(lat=sl).where(sat["CbPM"].sel(lat=sl).notnull())
-    ax.plot(mm.month, mm.weighted(w).mean(("lat", "lon")), "k-o", ms=3, lw=2, label="model")
+    ax.plot(mm.month, mm.weighted(w).mean(("lat", "lon")), "k-o", ms=3, lw=2.6, label="model")
     ax.set_title(f"Seasonal cycle, {hemi}"); ax.set_xticks(range(1, 13)); ax.legend()
 fig.tight_layout()
 """)
@@ -1777,7 +1779,7 @@ fig, axes = plt.subplots(1, 3, figsize=(20, 4))
 pp.plot_timeseries(o2_inv, ax=axes[0], title="O2 inventory 0–1000 m [Pmol]")
 for r in no3_basins.region.values:
     axes[1].plot(no3_basins.time, no3_basins.sel(region=r), label=str(r))
-axes[1].set_title("NO3 0–100 m by basin [mmol/m3]"); axes[1].legend(fontsize=7)
+axes[1].set_title("NO3 0–100 m by basin [mmol/m3]"); axes[1].legend(fontsize="x-small")
 pp.plot_map(no3_clim_1deg.isel(depth=0).sel(month=1), ax=axes[2], title="NO3 surface, January (1° climatology)")
 fig.tight_layout()
 """)

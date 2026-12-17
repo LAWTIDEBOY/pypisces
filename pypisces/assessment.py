@@ -221,7 +221,7 @@ def map_comparison(model, obs, grid=None, depth=None, month=None, name=None, uni
     lg = "log10 " if log else ""
     fig.suptitle(title or (f"{name}{' at ' + where if where else ''}{when} [{units}]: {lg}bias {_fmt(st['bias'])}, "
                            f"{lg}RMSE {_fmt(st['rmse'])}, r = {_fmt(st['corr'])}, std ratio {_fmt(st.get('std_ratio', np.nan))}"
-                           f" (n = {st['n']})"), fontsize=12)
+                           f" (n = {st['n']})"), fontsize="large")
     return fig, axes, st
 
 
@@ -266,7 +266,7 @@ def plot_basin_profiles(model, obs, regions=None, depth_max=None, name=None, uni
     for ax, r in zip(axes, regs):
         for v, lab, c in (("obs", obs_label, "k"), ("model", model_label, "tab:red")):
             p = pr[v].sel(region=r)
-            ax.plot(p.values, p.depth.values, color=c, lw=1.8 if v == "model" else 1.4,
+            ax.plot(p.values, p.depth.values, color=c, lw=2.5 if v == "model" else 1.4,
                     ls="-" if v == "model" else "--", label=lab)
         ax.set_title(str(r).split("/")[-1])
         ax.set_xlabel(units)
@@ -279,7 +279,7 @@ def plot_basin_profiles(model, obs, regions=None, depth_max=None, name=None, uni
     if depth_max is not None:
         axes[0].set_ylim(depth_max, 0)
     axes[0].set_ylabel("depth [m]")
-    axes[0].legend(fontsize=8)
+    axes[0].legend(fontsize="small")
     fig.suptitle(title or f"{name or model.attrs.get('long_name') or model.name}: mean profile per ocean "
                           "(RECCAP2 basins, common points)")
     fig.tight_layout()
@@ -341,8 +341,8 @@ def plot_zonal_comparison(model, obs, depth=None, months=None, name=None, units=
         z = z.compute()
         out[lab or "mean"] = z
         c = colors[k % 10] if months else "tab:red"
-        ax.plot(z.lat, z.model, color=c, lw=1.8, label=f"{model_label} {lab}".strip())
-        ax.plot(z.lat, z.obs, color=c if months else "k", lw=1.4, ls="--", label=f"{obs_label} {lab}".strip())
+        ax.plot(z.lat, z.model, color=c, lw=2.5, label=f"{model_label} {lab}".strip())
+        ax.plot(z.lat, z.obs, color=c if months else "k", lw=2.0, ls="--", label=f"{obs_label} {lab}".strip())
     units = units if units is not None else model.attrs.get("units", "")
     ax.set_xlabel("latitude")
     ax.set_ylabel(units)
@@ -351,7 +351,7 @@ def plot_zonal_comparison(model, obs, depth=None, months=None, name=None, units=
     if xlim:
         ax.set_xlim(*xlim)
     ax.grid(alpha=0.3)
-    ax.legend(fontsize=8, ncol=2 if months else 1)
+    ax.legend(fontsize="small", ncol=2 if months else 1)
     where = f" at {float(model['depth'].sel(depth=depth, method='nearest')):.0f} m" if (
         depth is not None and "depth" in model.dims) else ""
     ax.set_title(title or f"{name or model.attrs.get('long_name') or model.name}{where}: zonal mean (common points)")
@@ -426,17 +426,17 @@ def plot_series_comparison(model, obs, name=None, units=None, model_label="Model
     name = name or model.attrs.get("long_name") or model.name or "series"
     stats = {}
     if "time" in model.dims:
-        a1.plot(model.time, model, color="tab:red", lw=0.7, alpha=0.6)
+        a1.plot(model.time, model, color="tab:red", lw=1.1, alpha=0.6)
         if annual and model.sizes["time"] >= 12:
             ya = model.groupby("time.year").mean()
-            a1.plot(pd.to_datetime([f"{y}-07-01" for y in ya.year.values]), ya, color="tab:red", lw=2.2,
-                    marker="o", ms=3, label=f"{model_label} (annual)")
+            a1.plot(pd.to_datetime([f"{y}-07-01" for y in ya.year.values]), ya, color="tab:red", lw=2.8,
+                    marker="o", ms=5, label=f"{model_label} (annual)")
     if "time" in obs.dims:
-        a1.plot(obs.time, obs, color="k", lw=0.7, alpha=0.6)
+        a1.plot(obs.time, obs, color="k", lw=1.1, alpha=0.6)
         if annual and obs.sizes["time"] >= 12:
             yo = obs.groupby("time.year").mean()
-            a1.plot(pd.to_datetime([f"{y}-07-01" for y in yo.year.values]), yo, color="k", lw=2.2, marker="o",
-                    ms=3, label=f"{obs_label} (annual)")
+            a1.plot(pd.to_datetime([f"{y}-07-01" for y in yo.year.values]), yo, color="k", lw=2.8, marker="o",
+                    ms=5, label=f"{obs_label} (annual)")
         if "time" in model.dims:
             check_overlap(model, obs, f"{name}: {model_label} vs {obs_label}", verbose=True)
             mi = pd.DatetimeIndex(model.time.values).to_period("M")
@@ -453,13 +453,13 @@ def plot_series_comparison(model, obs, name=None, units=None, model_label="Model
                              corr_anomalies=float(am.corr(ao)) if len(common) > 12 else np.nan)
     elif "month" in obs.dims and "time" in model.dims:          # climatology: repeated over the model years
         rep = obs.sel(month=model["time"].dt.month.values)
-        a1.plot(model.time, rep.values, color="k", lw=1.0, ls="--", label=f"{obs_label} (climatology, repeated)")
+        a1.plot(model.time, rep.values, color="k", lw=1.5, ls="--", label=f"{obs_label} (climatology, repeated)")
         a1.text(0.01, 0.02, f"{obs_label}: climatology only (no interannual series)", transform=a1.transAxes,
-                ha="left", va="bottom", color="0.4", fontsize=8)
+                ha="left", va="bottom", color="0.4", fontsize="small")
     disjoint = "time" in model.dims and "time" in obs.dims and not stats.get("n_months")
     if disjoint:                                       # no common month: both whole records, each own cycle
         a1.text(0.01, 0.97, "no common month: each record over its own period", transform=a1.transAxes,
-                ha="left", va="top", color="tab:red", fontsize=8)
+                ha="left", va="top", color="tab:red", fontsize="small")
     if xlim == "model" and "time" in model.dims and model.sizes["time"] > 1 and not disjoint:
         t = pd.DatetimeIndex(model.time.values)
         a1.set_xlim(t.min() - pd.Timedelta(days=365), t.max() + pd.Timedelta(days=365))
@@ -467,7 +467,7 @@ def plot_series_comparison(model, obs, name=None, units=None, model_label="Model
         a1.set_xlim(pd.Timestamp(xlim[0]), pd.Timestamp(xlim[1]))
     a1.set_ylabel(units)
     a1.grid(alpha=0.3)
-    a1.legend(fontsize=8)
+    a1.legend(fontsize="small")
     a1.set_title("Interannual: monthly values (thin) and annual means")
 
     def _cycle(da, common_years=None):
@@ -487,7 +487,7 @@ def plot_series_comparison(model, obs, name=None, units=None, model_label="Model
     mon = np.arange(1, 13)
     for da, lab, c in ((model, model_label, "tab:red"), (obs, obs_label, "k")):
         mean, std = _cycle(da, yrs)
-        a2.plot(mon, mean, color=c, lw=1.8, marker="o", ms=3, label=lab)
+        a2.plot(mon, mean, color=c, lw=2.5, marker="o", ms=5, label=lab)
         if std is not None:
             a2.fill_between(mon, mean - std, mean + std, color=c, alpha=0.12)
     if True:                                           # seasonal-cycle statistics (also without common months)
@@ -503,7 +503,7 @@ def plot_series_comparison(model, obs, name=None, units=None, model_label="Model
                                      (" (each over its own period)" if "time" in model.dims and "time" in obs.dims
                                       else "")))
     a2.grid(alpha=0.3)
-    a2.legend(fontsize=8)
+    a2.legend(fontsize="small")
     nice = {"bias": "bias", "rmse": "RMSE", "corr": "r", "corr_anomalies": "r (anomalies)",
             "seasonal_corr": "r (seasonal cycle)", "seasonal_bias": "mean bias (seasonal cycle)"}
     txt = ", ".join(f"{nice.get(k, k)} {_fmt(v)}" for k, v in stats.items() if k != "n_months")
@@ -679,6 +679,7 @@ def transect_comparison(model, obs, path=None, name=None, units=None, grid=None,
         for r, (z0, z1) in enumerate(rows):
             ax = fig.add_subplot(gs[r, k], sharey=axes[0][r] if axes else None)
             pm = ax.pcolormesh(x, z, vals, cmap=cm, vmin=lim[0], vmax=lim[1], shading="nearest")
+            ax.grid(False)
             ax.set_facecolor("0.6")                               # below the sea floor / no data
             ax.set_ylim(z1, z0)
             if r < len(rows) - 1:

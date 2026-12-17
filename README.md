@@ -1376,6 +1376,22 @@ the multi-model median of each row (Gleckler et al. 2008; blue = better), the ra
 (ties share a rank), or values normalised per row. Points without temporal
 variability in the observations are left out of `time_local`.
 
+## Figure style
+
+pypisces sets readable defaults when it is imported (`pp.PLOT_STYLE`, matplotlib rcParams): 13 pt text (titles 14,
+tick labels 12, legends 11), 2 pt lines, thicker axes, longer and thicker ticks, and a light dashed grid on x–y plots
+(maps, colour bars, sections, Hovmöller and heat maps keep none). Hard-coded sizes in the plots are relative
+("small", "medium"...), so they follow the style.
+
+```python
+pp.set_style(scale=1.2)            # larger text, lines and ticks (talks); 0.85 for dense multi-panel figures
+pp.set_style(grid=False)           # no grid
+pp.set_style(axes__titlesize=16)   # any rcParam ("." written "__")
+pp.set_style("matplotlib")         # back to the matplotlib defaults
+```
+
+`PYPISCES_STYLE=matplotlib` in the environment keeps the matplotlib defaults at import.
+
 ## Single figures or subplots
 
 Every plot function creates its own figure when called alone, or draws into an
@@ -1446,7 +1462,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `nsidc0051.py` | NSIDC-0051 v2 maps: `download_nsidc0051`, `open_nsidc0051`, `nsidc0051_climatology`, `nsidc0051_area_extent`, `model_on_nsidc0051`, `plot_nsidc0051` |
 | `seaice.py` | `sea_ice_area_extent`, NSIDC readers (`open_nsidc_daily`, `open_nsidc_monthly`, `load_nsidc`), `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
 | `naturalearth.py` | Natural Earth land/coastlines used when on disk; `download_natural_earth` |
-| `plotting.py` | all plots (incl. `plot_regions`); `MAP_DEFAULTS` to configure coastlines/land/seam; `compute_once` |
+| `plotting.py` | all plots (incl. `plot_regions`); `set_style` / `STYLE` (figure style); `MAP_DEFAULTS` to configure coastlines/land/seam; `compute_once` |
 | `synthetic.py` | synthetic test cases: simple or tripolar ORCA2-like grids (real coastlines from a sea mask), ptrc_T/grid_T, annual and monthly WOA-like files |
 
 ## Notes and caveats

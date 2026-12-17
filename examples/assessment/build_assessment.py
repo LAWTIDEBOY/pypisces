@@ -68,6 +68,8 @@ from pypisces import synthetic
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 %matplotlib inline
 plt.rcParams["figure.dpi"] = 72                  # keeps the notebooks small; raise it for sharper figures
+# figure style (applied by pypisces at import: 13 pt text, 2 pt lines, ticks, grids); for talks or dense panels:
+# pp.set_style(scale=1.2)        # or 0.85; pp.set_style("matplotlib") for the matplotlib defaults
 
 MACHINE = pp.machine_config()                     # known machine (sxioga, sxest): its run and mesh mask
 USE_SYNTHETIC = MACHINE is None                   # True: synthetic test case; False: your own run

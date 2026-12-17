@@ -114,16 +114,16 @@ class TaylorDiagram:
         c = np.array([0, 0.2, 0.4, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99, 1.0])
         if negative:
             c = np.concatenate([-c[:0:-1], c])
-        ax.set_thetagrids(np.degrees(np.arccos(c)), labels=[f"{v:g}" for v in c], fontsize=8)
+        ax.set_thetagrids(np.degrees(np.arccos(c)), labels=[f"{v:g}" for v in c], fontsize="small")
         ax.grid(alpha=0.35, ls=":")
-        ax.tick_params(axis="y", labelsize=8)
+        ax.tick_params(axis="y", labelsize="small")
         ylab = "Normalized standard deviation" if normalized else f"Standard deviation {units}".strip()
-        ax.set_xlabel(ylab, fontsize=10, labelpad=18)
-        ax.text(np.radians(45 if not negative else 90), self.smax * 1.12, "Correlation", fontsize=10,
+        ax.set_xlabel(ylab, fontsize="medium", labelpad=18)
+        ax.text(np.radians(45 if not negative else 90), self.smax * 1.12, "Correlation", fontsize="medium",
                 ha="center", va="center", rotation=-45 if not negative else 0)
         # reference point and arc
         t = np.linspace(0, tmax, 200)
-        ax.plot(t, np.full_like(t, std_ref), "k--", lw=0.8)
+        ax.plot(t, np.full_like(t, std_ref), "k--", lw=1.2)
         ax.plot([0], [std_ref], "k*", ms=13, label=ref_label, zorder=10, clip_on=False)
         self.add_rms_contours(rms_levels)
         if title:
@@ -138,19 +138,19 @@ class TaylorDiagram:
         rms = np.sqrt(self.std_ref**2 + r**2 - 2 * self.std_ref * r * np.cos(t))
         if levels is None:
             levels = np.arange(0.25, 2.0, 0.25) * self.std_ref
-        cs = ax.contour(t, r, rms, levels=levels, colors=color, linewidths=0.7, alpha=0.7)
-        ax.clabel(cs, fontsize=7, fmt="%.2g")
-        ax.plot([], [], color=color, lw=0.7, label="centred RMS diff.")
+        cs = ax.contour(t, r, rms, levels=levels, colors=color, linewidths=1.0, alpha=0.7)
+        ax.clabel(cs, fontsize="small", fmt="%.2g")
+        ax.plot([], [], color=color, lw=1.1, label="centred RMS diff.")
         return cs
 
-    def add_sample(self, std, corr, label=None, marker="o", color=None, size=9, annotate=None, **kwargs):
+    def add_sample(self, std, corr, label=None, marker="o", color=None, size=11, annotate=None, **kwargs):
         """Add a model point (std in the same units as ``std_ref``)."""
         std, corr = float(std), float(corr)
         theta = np.arccos(np.clip(corr, -1, 1))
         (line,) = self.ax.plot(theta, std, marker=marker, ms=size, ls="", color=color, label=label,
                                mec="k", mew=0.5, clip_on=False, zorder=11, **kwargs)
         if annotate:
-            self.ax.annotate(annotate, (theta, std), xytext=(5, 5), textcoords="offset points", fontsize=8)
+            self.ax.annotate(annotate, (theta, std), xytext=(5, 5), textcoords="offset points", fontsize="small")
         if std > self.smax:
             self.ax.set_rlim(0, std * 1.1)
         self.samples.append(line)
@@ -167,9 +167,9 @@ class TaylorDiagram:
         else:
             n = len(self.ax.get_legend_handles_labels()[0])
             kwargs.setdefault("loc", "upper center")
-            kwargs.setdefault("bbox_to_anchor", (0.5, -0.12))
+            kwargs.setdefault("bbox_to_anchor", (0.5, -0.17))
             kwargs.setdefault("ncol", min(3, max(1, (n + 3) // 4)))
-        kwargs.setdefault("fontsize", 8)
+        kwargs.setdefault("fontsize", "medium")
         kwargs.setdefault("numpoints", 1)
         return self.ax.legend(**kwargs)
 

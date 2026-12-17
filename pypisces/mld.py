@@ -656,20 +656,20 @@ def plot_mld_zonal(model_on, atlases, label="model", ax=None, fig=None, figsize=
             if m is not None:
                 o = o.where(m.notnull())
                 if first:
-                    a.plot(getattr(m, op)("month").mean("lon"), m["lat"], color="k", lw=2, label=label)
+                    a.plot(getattr(m, op)("month").mean("lon"), m["lat"], color="k", lw=2.6, label=label)
                     first = False
-            a.plot(getattr(o, op)("month").mean("lon"), o["lat"], color=colors[(i + 1) % len(colors)], lw=1.5,
+            a.plot(getattr(o, op)("month").mean("lon"), o["lat"], color=colors[(i + 1) % len(colors)], lw=2.2,
                    label=name)
         a.set_xscale("log")
         from matplotlib.ticker import ScalarFormatter
         a.xaxis.set_major_formatter(ScalarFormatter())
         a.xaxis.set_minor_formatter(ScalarFormatter())
-        a.tick_params(axis="x", which="minor", labelsize=7)
+        a.tick_params(axis="x", which="minor", labelsize="x-small")
         a.set_xlabel("zonal-mean MLD [m]")
         a.set_ylabel("latitude [°N]")
         a.set_title(title)
         a.grid(alpha=0.3)
-        a.legend(fontsize=8)
+        a.legend(fontsize="small")
     return fig, ax
 
 
@@ -729,12 +729,12 @@ def plot_mld_seasonal(model_on, atlases, regions=None, label="model", axes=None,
             o = at["mld"].where(mod.notnull()) if mod is not None else at["mld"]
             wk = w.where(mk)
             ov = (o * wk).sum(("lat", "lon")) / (wk * o.notnull()).sum(("lat", "lon"))
-            a.plot(o["month"], ov, marker="o", ms=3, color=colors[(i + 1) % len(colors)], label=name)
+            a.plot(o["month"], ov, marker="o", ms=5, color=colors[(i + 1) % len(colors)], label=name)
             if mod is not None and not drawn:
                 mv = (mod * wk).sum(("lat", "lon")) / (wk * mod.notnull()).sum(("lat", "lon"))
-                a.plot(mod["month"], mv, color="k", lw=2, label=label)
+                a.plot(mod["month"], mv, color="k", lw=2.6, label=label)
                 drawn = True
-        a.set_title(r, fontsize=10)
+        a.set_title(r, fontsize="medium")
         a.set_xticks(range(1, 13))
         a.set_xticklabels(list("JFMAMJJASOND"))
         a.invert_yaxis()
@@ -742,5 +742,5 @@ def plot_mld_seasonal(model_on, atlases, regions=None, label="model", axes=None,
         a.grid(alpha=0.3)
     for a in axl[n:]:
         a.set_visible(False)
-    axl[0].legend(fontsize=8)
+    axl[0].legend(fontsize="small")
     return fig, axes

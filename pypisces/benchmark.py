@@ -193,7 +193,7 @@ def _labels(values):
 
 
 def plot_benchmark(score, color="relative", rows=None, cols=None, annotate=True, fmt="{:.2f}", ax=None, fig=None,
-                   cmap=None, vmax=None, title=None, figsize=None, fontsize=8, group_lines=True, colorbar=True):
+                   cmap=None, vmax=None, title=None, figsize=None, fontsize="small", group_lines=True, colorbar=True):
     """Heat map (portrait plot) of benchmark scores.
 
     Parameters
@@ -241,7 +241,10 @@ def plot_benchmark(score, color="relative", rows=None, cols=None, annotate=True,
     nr, nc = st.shape
     figsize = figsize or (3.0 + 0.75 * nc, 1.6 + 0.3 * nr)
     fig, ax = get_fig_ax(ax, fig, figsize)
+    from matplotlib.font_manager import FontProperties
+    fontsize = FontProperties(size=fontsize).get_size_in_points()    # "small", 9... -> points
     im = ax.imshow(ct.values, cmap=cmap, vmin=vmin, vmax=vmax, aspect="auto", interpolation="nearest")
+    ax.grid(False, which="major")
     colv = list(st["col"].values)
     ax.set_xticks(range(nc))
     ax.set_xticklabels([str(v[-1]) if isinstance(v, tuple) else str(v) for v in colv], rotation=40, ha="left",
@@ -256,18 +259,19 @@ def plot_benchmark(score, color="relative", rows=None, cols=None, annotate=True,
                 if np.isfinite(v):
                     cv = ct.values[i, j]
                     dark = np.isfinite(cv) and abs((cv - vmin) / (vmax - vmin) - 0.5) > 0.35
-                    ax.text(j, i, fmt.format(v), ha="center", va="center", fontsize=fontsize - 1,
+                    txt = fmt.format(v) if abs(v) < 1e3 else f"{v:.1e}".replace("e+0", "e").replace("e+", "e")
+                    ax.text(j, i, txt, ha="center", va="center", fontsize=fontsize - 1,
                             color="white" if dark else "black")
     if group_lines:
         rowv = list(st["row"].values)
         if len(rows) > 1:
             for i in range(1, nr):
                 if rowv[i][0] != rowv[i - 1][0]:
-                    ax.axhline(i - 0.5, color="k", lw=1.2)
+                    ax.axhline(i - 0.5, color="k", lw=1.8)
         if len(cols) > 1:  # vertical separators and a header per group (e.g. per mode)
             starts = [0] + [j for j in range(1, nc) if colv[j][0] != colv[j - 1][0]]
             for j in starts[1:]:
-                ax.axvline(j - 0.5, color="k", lw=1.5)
+                ax.axvline(j - 0.5, color="k", lw=2.2)
             for k, j0 in enumerate(starts):
                 j1 = starts[k + 1] if k + 1 < len(starts) else nc
                 # header below the matrix (the top holds the model names)
@@ -276,7 +280,7 @@ def plot_benchmark(score, color="relative", rows=None, cols=None, annotate=True,
                             fontweight="bold", annotation_clip=False)
     ax.set_xticks(np.arange(-0.5, nc), minor=True)
     ax.set_yticks(np.arange(-0.5, nr), minor=True)
-    ax.grid(which="minor", color="white", lw=0.8)
+    ax.grid(which="minor", color="white", lw=1.2, ls="-", alpha=1)
     ax.tick_params(which="minor", length=0)
     if colorbar:
         fig.colorbar(im, ax=ax, shrink=min(1.0, 10 / max(nr, 1) + 0.3), pad=0.02, label=clabel)

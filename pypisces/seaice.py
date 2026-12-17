@@ -352,17 +352,17 @@ def plot_sea_ice(model=None, obs=None, variables=("extent", "area"), hemispheres
             o = obs[v].sel(hemisphere=h)
             if obs_daily and v == "extent" and "extent_daily" in obs:
                 od = obs["extent_daily"].sel(hemisphere=h)
-                a_ts.plot(od["time_daily"].values, od.values, color="0.75", lw=0.5, label=f"{obs_label} daily")
-            a_ts.plot(o.time.values, o.values, color=colors[1], lw=1.2, label=f"{obs_label} monthly")
+                a_ts.plot(od["time_daily"].values, od.values, color="0.75", lw=0.9, label=f"{obs_label} daily")
+            a_ts.plot(o.time.values, o.values, color=colors[1], lw=1.8, label=f"{obs_label} monthly")
             oc = o.sel(time=slice(*clim_period)) if clim_period else o
             g = oc.groupby("time.month")
             mean, sd, lo, hi = g.mean(), g.std(), g.min(), g.max()
             mo = mean.month.values
             a_sc.fill_between(mo, lo, hi, color="0.85", label=f"{obs_label} min–max")
             a_sc.fill_between(mo, mean - sd, mean + sd, color="0.6", alpha=0.6, label=f"{obs_label} ±1σ")
-            a_sc.plot(mo, mean, color=colors[1], lw=1.5, label=f"{obs_label} mean")
+            a_sc.plot(mo, mean, color=colors[1], lw=2.2, label=f"{obs_label} mean")
             an = o.groupby("time.month") - mean
-            a_an.plot(an.time.values, an.values, color=colors[1], lw=1, label=obs_label)
+            a_an.plot(an.time.values, an.values, color=colors[1], lw=1.5, label=obs_label)
             if clim_period:
                 a_sc.set_title(f"mean seasonal cycle ({clim_period[0][:4]}–{clim_period[1][:4]})")
         for k, (lab, mds) in enumerate(models.items()):
@@ -370,11 +370,11 @@ def plot_sea_ice(model=None, obs=None, variables=("extent", "area"), hemispheres
                 continue
             col = colors[0] if len(models) == 1 else mcols(k)
             s = mds[v].sel(hemisphere=h)
-            a_ts.plot(s.time.values, s.values, color=col, lw=1.4, label=lab)
+            a_ts.plot(s.time.values, s.values, color=col, lw=2.0, label=lab)
             gm = s.groupby("time.month")
-            a_sc.plot(gm.mean().month, gm.mean(), color=col, lw=2, marker="o", ms=3, label=lab)
+            a_sc.plot(gm.mean().month, gm.mean(), color=col, lw=2.6, marker="o", ms=5, label=lab)
             an = s.groupby("time.month") - gm.mean()
-            a_an.plot(an.time.values, an.values, color=col, lw=1.2, label=lab)
+            a_an.plot(an.time.values, an.values, color=col, lw=1.8, label=lab)
         units = "10⁶ km²"
         a_ts.set_title(title)
         a_ts.set_ylabel(f"{v} [{units}]")
@@ -383,11 +383,11 @@ def plot_sea_ice(model=None, obs=None, variables=("extent", "area"), hemispheres
         a_sc.set_xticks(range(1, 13))
         a_sc.set_xticklabels(list("JFMAMJJASOND"))
         a_an.set_title("anomalies")
-        a_an.axhline(0, color="0.5", lw=0.6)
+        a_an.axhline(0, color="0.5", lw=1.0)
         for a in (a_ts, a_sc, a_an):
             a.grid(alpha=0.3)
-        a_ts.legend(fontsize=8, loc="upper right")
-        a_sc.legend(fontsize=7, loc="best")
+        a_ts.legend(fontsize="small", loc="upper right")
+        a_sc.legend(fontsize="small", loc="best", markerscale=2)
         # zoom the time axes on the model period when both are shown (not when they do not overlap)
         if models and obs is not None and not disjoint:
             t0 = min(m[v].time.values.min() for m in models.values() if v in m)
@@ -425,7 +425,7 @@ def plot_sea_ice_edge(conc, grid=None, hemisphere="north", ax=None, fig=None, th
         vals = np.concatenate([vals, vals[:, :1]], 1)
         xyz = ax.projection.transform_points(ccrs.PlateCarree(), lon, lat)
         ax.contour(xyz[..., 0], xyz[..., 1], np.ma.masked_invalid(vals), levels=[threshold], colors=[color],
-                   linewidths=1.4, linestyles=ls, transform=ax.projection, zorder=6)
+                   linewidths=1.8, linestyles=ls, transform=ax.projection, zorder=6)
 
     _edge(c, edge_color, "-")
     if obs_edge is not None:

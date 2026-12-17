@@ -2676,3 +2676,18 @@ def test_poc_flux_matchup_in_space_and_time():
     assert st.loc["all", "n"] == 2
     b = pp.martin_b([100, 200, 400, 800], [10 * (x / 100) ** -0.86 for x in (100, 200, 400, 800)])
     assert np.isclose(b["b"], 0.86) and np.isclose(b["f_ref"], 10)
+
+
+def test_plot_style():
+    import matplotlib as mpl
+    pp.set_style()
+    assert mpl.rcParams["font.size"] == pp.PLOT_STYLE["font.size"] and mpl.rcParams["axes.grid"]
+    pp.set_style(scale=1.5, grid=False)
+    assert mpl.rcParams["lines.linewidth"] == 1.5 * pp.PLOT_STYLE["lines.linewidth"] and not mpl.rcParams["axes.grid"]
+    pp.set_style("matplotlib")
+    assert mpl.rcParams["font.size"] == 10 and mpl.rcParams["lines.linewidth"] == 1.5
+    pp.set_style(axes__titlesize=20)
+    assert mpl.rcParams["axes.titlesize"] == 20
+    with pytest.raises(ValueError):
+        pp.set_style("seaborn")
+    pp.set_style()

@@ -146,7 +146,7 @@ def add_land(ax, color="0.8", scale="auto", zorder=1, extent_deg=None):
     return s
 
 
-def add_coastlines(ax, linewidth=0.5, color="k", scale="auto", zorder=2, extent_deg=None):
+def add_coastlines(ax, linewidth=0.8, color="k", scale="auto", zorder=2, extent_deg=None):
     """Add Natural Earth coastlines if available on disk; returns the scale
     used, or None."""
     s = choose_scale("coastline", extent_deg, scale)

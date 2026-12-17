@@ -409,7 +409,7 @@ def _fmt_p(p):
 
 def plot_matchup(data=None, model=None, obs=None, log=False, color_by=None, kind="auto", ax=None, fig=None,
                  figsize=(6.2, 6), units=None, title=None, regression="rma", ratio_lines=(2,), cmap=None,
-                 gridsize=60, stats_loc="upper left", s=8, alpha=0.6, label_obs="observations", label_model="model",
+                 gridsize=60, stats_loc="upper left", s=12, alpha=0.6, label_obs="observations", label_model="model",
                  **scatter_kwargs):
     """Model-vs-observation scatter plot with statistics.
 
@@ -470,18 +470,18 @@ def plot_matchup(data=None, model=None, obs=None, log=False, color_by=None, kind
             pad = 0.04 * (hi - lo if hi > lo else 1)
             lo, hi = lo - pad, hi + pad
         line = np.geomspace(lo, hi, 50) if log else np.linspace(lo, hi, 50)
-        ax.plot(line, line, color="k", lw=1, label="1:1")
+        ax.plot(line, line, color="k", lw=1.5, label="1:1")
         if log:
             ax.set_xscale("log")
             ax.set_yscale("log")
             for f in ratio_lines or ():
-                ax.plot(line, line * f, color="0.4", lw=0.8, ls="--")
-                ax.plot(line, line / f, color="0.4", lw=0.8, ls="--", label=f"factor {f:g}" if f == ratio_lines[0] else None)
+                ax.plot(line, line * f, color="0.4", lw=1.2, ls="--")
+                ax.plot(line, line / f, color="0.4", lw=1.2, ls="--", label=f"factor {f:g}" if f == ratio_lines[0] else None)
         if regression and np.isfinite(st.get("slope", np.nan)):
             a, b = (st["rma_slope"], st["rma_intercept"]) if regression == "rma" else (st["slope"], st["intercept"])
             xx = np.log10(line) if log else line
             yy = a * xx + b
-            ax.plot(line, 10 ** yy if log else yy, color="tab:red", lw=1.5, label=f"{regression.upper()} fit")
+            ax.plot(line, 10 ** yy if log else yy, color="tab:red", lw=2.2, label=f"{regression.upper()} fit")
         ax.set_xlim(lo, hi)
         ax.set_ylim(lo, hi)
     ax.set_aspect("equal", adjustable="box")
@@ -503,9 +503,9 @@ def plot_matchup(data=None, model=None, obs=None, log=False, color_by=None, kind
         lines.append(f"{regression.upper()}: {sp}y = {a:.2f} {sp}x {b:+.2g}")
     ax.text(0.03 if "left" in stats_loc else 0.97, 0.97 if "upper" in stats_loc else 0.03, "\n".join(lines),
             transform=ax.transAxes, ha="left" if "left" in stats_loc else "right",
-            va="top" if "upper" in stats_loc else "bottom", fontsize=8.5,
+            va="top" if "upper" in stats_loc else "bottom", fontsize="small",
             bbox=dict(boxstyle="round", fc="white", ec="0.7", alpha=0.85))
-    ax.legend(loc="lower right" if "upper" in stats_loc else "upper right", fontsize=8)
+    ax.legend(loc="lower right" if "upper" in stats_loc else "upper right", fontsize="small")
     ax.grid(alpha=0.25, which="both")
     if title:
         ax.set_title(title)

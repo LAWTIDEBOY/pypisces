@@ -19,6 +19,68 @@ except ImportError:  # pragma: no cover
     ccrs = None
 
 
+#: Readable defaults for every pypisces figure (matplotlib rcParams), applied
+#: when pypisces is imported: larger fonts, thicker lines and axes, longer
+#: ticks, light dashed grids. :func:`set_style` changes or removes them.
+STYLE = {
+    "font.size": 13, "axes.titlesize": 14, "axes.labelsize": 13, "figure.titlesize": 15,
+    "xtick.labelsize": 12, "ytick.labelsize": 12, "legend.fontsize": 11, "legend.title_fontsize": 11,
+    "lines.linewidth": 2.0, "lines.markersize": 6, "patch.linewidth": 1.2, "hatch.linewidth": 1.2,
+    "axes.linewidth": 1.3, "axes.titlepad": 8, "axes.labelpad": 5,
+    "xtick.major.size": 6, "ytick.major.size": 6, "xtick.minor.size": 3.5, "ytick.minor.size": 3.5,
+    "xtick.major.width": 1.3, "ytick.major.width": 1.3, "xtick.minor.width": 1.0, "ytick.minor.width": 1.0,
+    "xtick.major.pad": 5, "ytick.major.pad": 5,
+    "grid.linewidth": 0.9, "grid.linestyle": "--", "grid.color": "0.55", "grid.alpha": 0.45,
+    "legend.frameon": True, "legend.framealpha": 0.85, "legend.handlelength": 2.4,
+    "errorbar.capsize": 3, "contour.linewidth": 1.2,
+}
+#: rcParams set by the style that also scale with ``scale`` (sizes in points)
+_SCALED = ("font.size", "axes.titlesize", "axes.labelsize", "figure.titlesize", "xtick.labelsize", "ytick.labelsize",
+           "legend.fontsize", "legend.title_fontsize", "lines.linewidth", "lines.markersize", "axes.linewidth",
+           "xtick.major.size", "ytick.major.size", "xtick.minor.size", "ytick.minor.size", "xtick.major.width",
+           "ytick.major.width", "xtick.minor.width", "ytick.minor.width", "grid.linewidth", "patch.linewidth",
+           "contour.linewidth")
+_MPL_DEFAULTS = {}
+
+
+def set_style(style="pypisces", scale=1.0, grid=True, **rc):
+    """Style of the figures (matplotlib rcParams, for the whole session).
+
+    * ``style="pypisces"`` (applied at import): :data:`STYLE`, i.e. 13 pt
+      text, 2 pt lines, longer and thicker ticks; ``grid=True`` also draws a
+      light dashed grid on every x-y plot (maps, colour bars and Taylor
+      diagrams keep their own);
+    * ``style="matplotlib"`` (or None/False): back to the matplotlib values;
+    * ``scale``: multiplies the font sizes, line widths and tick sizes, e.g.
+      1.2 for talks, 0.85 for dense multi-panel figures;
+    * ``rc``: other rcParams, with "." written "__" (``axes__titlesize=16``).
+
+    Import pypisces with the environment variable ``PYPISCES_STYLE=matplotlib``
+    to keep the matplotlib defaults.
+    """
+    import matplotlib as mpl
+    if not _MPL_DEFAULTS:
+        _MPL_DEFAULTS.update({k: mpl.rcParams[k] for k in list(STYLE) + ["axes.grid", "axes.grid.which"]})
+    if style in (None, False, "matplotlib", "default", "none"):
+        mpl.rcParams.update(_MPL_DEFAULTS)
+    elif style == "pypisces":
+        new = {k: (v * scale if k in _SCALED else v) for k, v in STYLE.items()}
+        new.update({"axes.grid": bool(grid), "axes.grid.which": "major"})
+        mpl.rcParams.update(new)
+    else:
+        raise ValueError("style must be 'pypisces' or 'matplotlib'")
+    mpl.rcParams.update({k.replace("__", "."): v for k, v in rc.items()})
+
+
+def _no_grid(ax):
+    """Remove the style grid from axes that are not x-y plots (maps, colour
+    bars, polar axes)."""
+    try:
+        ax.grid(False)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _replace_axes(ax, fig, projection):
     spec = ax.get_subplotspec()
     pos = ax.get_position()
@@ -101,7 +163,7 @@ def add_land_and_coastlines(ax, land=None, coastlines=None, extent_deg=None, lan
     color = MAP_DEFAULTS["land_color"] if land_color is None else land_color
     scale = MAP_DEFAULTS.get("scale", "auto") if scale is None else scale
     background = MAP_DEFAULTS.get("background", "white") if background is None else background
-    ckw = dict(linewidth=0.5)
+    ckw = dict(linewidth=0.8)
     ckw.update(coast_kwargs or {})
     ax.set_facecolor(background)              # "no data" cells
     land_scale = coast_scale = None
@@ -414,7 +476,7 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
                             below_surface=_below_surface(da))
     if gridlines:
         gkw = dict(xlocs=np.arange(-180, 180, 30 if polar else 60)) if (polar or azimuthal) else {}
-        ax.gridlines(linewidth=0.3, color="0.5", alpha=0.6, draw_labels=False, **gkw)
+        ax.gridlines(linewidth=0.5, color="0.5", alpha=0.6, draw_labels=False, **gkw)
     if extent is not None:
         ax.set_extent(extent, crs=ccrs.PlateCarree())
     else:
@@ -518,9 +580,10 @@ def plot_depth_section(da, x=None, ax=None, fig=None, cmap="viridis", vmin=None,
         pm = ax.contourf(xv, z, data, levels=lev, extend=extend, **kw)
     else:
         pm = ax.pcolormesh(xv, z, data, shading="auto", rasterized=True, **kw)
+    ax.grid(False)                                   # filled field: no grid across the colours
     if contours is not None:
-        cs = ax.contour(xv, z, data, levels=contours, colors="k", linewidths=0.6)
-        ax.clabel(cs, fontsize=7, fmt="%g")
+        cs = ax.contour(xv, z, data, levels=contours, colors="k", linewidths=0.9)
+        ax.clabel(cs, fontsize="x-small", fmt="%g")
     ax.set_facecolor(land_color)
     if x == "time":
         _format_time_axis(ax, xv)
@@ -584,6 +647,7 @@ def plot_hovmoller(da, y="depth", **kwargs):
     tv = _time_axis(da["time"].values)
     pm = ax.pcolormesh(tv, da[y].values, np.ma.masked_invalid(da.values), shading="auto", vmin=vmin, vmax=vmax,
                        **kwargs)
+    ax.grid(False)
     _format_time_axis(ax, tv)
     fig.colorbar(pm, ax=ax, label=_label(da, cbar_label))
     ax.set_ylabel({"lat": "Latitude [°N]", "lon": "Longitude [°E]"}.get(y, y))
@@ -722,7 +786,7 @@ def plot_comparison(model, obs, cmap="viridis", bias_cmap="RdBu_r", vmin=None, v
 
 
 # ------------------------------------------------------------------ regions
-def plot_regions(rmask, ax=None, fig=None, labels=True, cmap="tab20", fontsize=7, colorbar=None, title=None,
+def plot_regions(rmask, ax=None, fig=None, labels=True, cmap="tab20", fontsize="x-small", colorbar=None, title=None,
                  ocean_color="#e6f0f7", **kwargs):
     """Categorical map of a :class:`pypisces.regions.RegionMask`.
 

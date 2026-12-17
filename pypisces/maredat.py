@@ -290,7 +290,7 @@ def plot_maredat_layers(df, stat="median", ax=None, log=False, title=None, color
     import matplotlib.transforms as mtransforms
     trans = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
     for xi, n in zip(x, df["n"]):
-        ax.text(xi, 0.97, f"n={n}", ha="center", va="top", fontsize=8, transform=trans)
+        ax.text(xi, 0.97, f"n={n}", ha="center", va="top", fontsize="small", transform=trans)
     ax.set_xticks(x)
     ax.set_xticklabels(df.index)
     ax.set_ylabel(f"{stat} biomass [{df.attrs.get('units', 'mmol C m-3')}]")
@@ -303,7 +303,7 @@ def plot_maredat_layers(df, stat="median", ax=None, log=False, title=None, color
     else:
         ax.set_ylim(0, top * 1.12)
     note = f"\n({tracer} holds all nanophytoplankton: upper bound)" if rel == "part of" else ""
-    ax.set_title(title or f"{g}: model vs MAREDAT{note}", fontsize=10)
-    ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=2, frameon=False)
+    ax.set_title(title or f"{g}: model vs MAREDAT{note}", fontsize="medium")
+    ax.legend(fontsize="small", loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=2, frameon=False)
     ax.grid(axis="y", alpha=0.3)
     return fig, ax
