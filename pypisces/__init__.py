@@ -92,11 +92,15 @@ from .chau2022 import (
     download_chau2022, open_chau2022, to_chau_units, find_model_carbon, co2_flux_budget, compare_surface_carbon,
     plot_co2_flux_budget, open_takahashi2009, co2_flux_budget_table, plot_co2_flux_budget_bars,
 )
+from .pocflux import (
+    open_poc_flux, model_poc_flux, poc_flux_matchup, poc_flux_stats, martin_b, plot_poc_flux_matchup,
+    plot_poc_flux_map, pisces_goc_sinking,
+)
 from .mld import (
     open_mld_deboyer, open_mld_sallee, open_mld_sallee_trend, open_mld_atlases, mixed_layer_depth, find_model_mld, compare_mld,
     model_mld_climatology, mld_on_atlas, plot_mld_maps, plot_mld_zonal, plot_mld_seasonal, mat_inventory,
 )
-from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, matchup as matchups
+from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, pocflux, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.37.2"
+__version__ = "0.38.0"

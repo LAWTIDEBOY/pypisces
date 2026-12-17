@@ -181,7 +181,7 @@ def matchup(model, grid=None, lon=None, lat=None, depth=None, time=None, obs=Non
 
     # ---- time index
     tdim = "time" if "time" in base.dims else "month" if "month" in base.dims else None
-    model_time = np.full(n, np.datetime64("NaT"), "datetime64[ns]")
+    model_time = np.full(n, np.datetime64("NaT", "ns"), "datetime64[ns]")
     if tdim is None:
         tidx = np.zeros(n, int)
     else:
@@ -220,7 +220,7 @@ def matchup(model, grid=None, lon=None, lat=None, depth=None, time=None, obs=Non
                 bad = tidx < 0
             reason[bad & (reason == "")] = "no model time"
             tidx = np.where(bad, -1, tidx)
-            model_time = np.where(tidx >= 0, mt[np.clip(tidx, 0, None)], np.datetime64("NaT"))
+            model_time = np.where(tidx >= 0, mt[np.clip(tidx, 0, None)], np.datetime64("NaT", "ns"))
 
     # ---- vertical index and weights
     has_z = "depth" in base.dims

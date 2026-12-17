@@ -51,6 +51,7 @@ md(r"""
 | 4k | Satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Southern Ocean, Arctic) | `open_npp_satellite`, `open_npp_arctic`, `open_chl_johnson2013`, `open_chl_occci_arctic`, `model_npp`, `model_surface_chl`, `npp_total` |
 | 4l | Plankton biomass vs MAREDAT (match-ups, bars by depth layer) | `open_maredat`, `maredat_inventory`, `maredat_to_model_units`, `maredat_points`, `matchup`, `maredat_layer_stats`, `plot_maredat_layers` |
 | 4m | AMOC: stream function (online `zomsfatl` / offline from v), profile and maximum at 26.5°N vs RAPID | `atlantic_mask`, `moc_offline`, `open_moc`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |
+| 4n | Vertical POC fluxes vs the global POC flux database (traps, 234Th), match-ups in space and time | `open_poc_flux`, `model_poc_flux` (online `EXPC` / offline POC, GOC and sinking speeds), `pisces_goc_sinking`, `poc_flux_matchup`, `poc_flux_stats`, `martin_b`, `plot_poc_flux_matchup`, `plot_poc_flux_map` |
 | **5** | **Composing figures** | `ax=` / `fig=` on every plot, `get_fig_ax` |
 | **6** | **Large datasets** | dask, reusing weights, saving masks |
 
@@ -758,6 +759,8 @@ tsm = pp.to_teos10(T[TEMP], T[SAL])
 Am = {"NO3": model_on_obs(ds["NO3"], obs_m["NO3"]),
      "O2":  model_on_obs(ds["O2"], obs_m["O2"]),
      "Θ":   model_on_obs(tsm.CT, obs_m["Θ"]), "S_A": model_on_obs(tsm.SA, obs_m["S_A"])}
+Am = {k: v.compute() for k, v in Am.items()}
+del wm, tsm, tso, t_m, s_m          # the full monthly atlases and T/S fields are no longer needed (memory)
 # Models B, C and D are SYNTHETIC: degraded copies of model A (shifted seasonal cycle, bias + noise, zonal mean),
 # only to show how the heat map ranks models. Put your own simulations here instead.
 rng = np.random.default_rng(0)
@@ -1552,6 +1555,96 @@ if rapid is not None:
         rows["RAPID (common months)"] = {"row latitude": 26.5, "mean [Sv]": float(common.mean()),
                                          "std monthly [Sv]": float(common.std())}
 pd.DataFrame(rows).T.round(2)
+""")
+
+md(r"""
+### 4n. Vertical POC fluxes: sediment traps and 234Th
+
+The **global POC flux database** of the pypisces data repository (`Global_POC_Database_2026-08-14.csv`, group `poc`,
+downloaded in section 1b) gathers sediment-trap and 234Th-derived fluxes of particulate organic carbon, converted to
+mg C m⁻² d⁻¹. `pp.open_poc_flux` reads it as a table: position, depth, flux, deployment window of the traps
+(`date_start`, `date_end`; `time` = middle of the window), and `kind` ("sediment trap", "thorium", "other").
+""")
+code(r"""
+poc_obs = pp.open_poc_flux(obs_files["poc"])          # mg C m-2 d-1
+display(poc_obs.groupby("kind").agg(n=("poc_flux", "size"), depth_min=("depth", "min"), depth_max=("depth", "max"),
+                                    first=("time", "min"), last=("time", "max"), median_flux=("poc_flux", "median")))
+poc_obs.head(3)
+""")
+md(r"""
+**Model fluxes.** Two ways, both in mg C m⁻² d⁻¹ on the model levels:
+
+* **online**: the 3-D sinking flux written by PISCES (`EXPC`, "export of carbon particles", in `diad_T`; CMIP
+  `expc`), converted from its units (mol m⁻² s⁻¹). With only `EPC100` (export at 100 m, 2-D), the field has no depth
+  and is compared with the measurements within 25 m of 100 m;
+* **offline**: rebuilt from the concentrations of small (`POC`) and big (`GOC`) particles of `ptrc_T` and the PISCES
+  sinking speeds, F = ws_POC · POC + ws_GOC · GOC. Defaults: namelist_pisces_ref (`pp.pocflux.PISCES_SINKING`:
+  `wsbio` = 2 m/d, `wsbio2` = 50 m/d, `wsbio2max` = 50 m/d, `wsbio2scale` = 5000 m); pass your values
+  (`ws_poc=`, `ws_goc=`, `ws_goc_max=`, and `mld=`, `heup=` when the GOC speed increases with depth below them, as in
+  `p4zsink`). With constant speeds the monthly mean flux is exact (it is linear in the concentrations).
+
+`pp.model_poc_flux(ds, diad, method="auto")` searches the datasets in turn (online first). Here both are available:
+""")
+code(r"""
+poc_fluxes = {}
+for method in ("online", "offline"):
+    try:                                                              # EXPC: diad_T (here in the synthetic ptrc file)
+        poc_fluxes[method] = pp.model_poc_flux(ds, diad, method=method, **({"components": True} if method == "offline" else {}))
+        print(method, ":", poc_fluxes[method].attrs["method"])
+    except KeyError as err:
+        print(method, "flux not available:", err)
+
+curves = {}
+if "online" in poc_fluxes:
+    curves[poc_fluxes["online"].attrs["method"]] = poc_fluxes["online"]
+if "offline" in poc_fluxes:
+    off = poc_fluxes["offline"]
+    curves.update({"offline, total": off.poc_flux, "offline, GOC": off.flux_goc, "offline, POC": off.flux_poc})
+fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+for lab, f in curves.items():
+    if "depth" not in f.dims:
+        continue
+    prof = pp.horizontal_stat(f.mean("time"), grid, "median")
+    axes[0].plot(prof, prof.depth, *(("k--",) if lab.startswith("online") else ()), label=lab, zorder=3)
+axes[0].set_xscale("log"); axes[0].set_ylim(5000, 0); axes[0].legend()
+axes[0].set_xlabel("POC flux [mg C m⁻² d⁻¹]"); axes[0].set_ylabel("Depth [m]"); axes[0].set_title("Global median profiles")
+z = np.arange(0, 5001, 50.0)
+axes[1].plot(pp.pisces_goc_sinking(z), z, label="namelist_pisces_ref (constant 50 m/d)")
+axes[1].plot(pp.pisces_goc_sinking(z, ws_goc=30, ws_goc_max=200, mld=50), z, label="wsbio2 30, wsbio2max 200, MLD 50 m")
+axes[1].set_ylim(5000, 0); axes[1].legend(); axes[1].set_xlabel("ws_GOC [m/d]"); axes[1].set_title("GOC sinking speed");
+""")
+md(r"""
+**Match-ups in space and time** (`pp.poc_flux_matchup`): each measurement is paired with the nearest wet model cell, the
+model is interpolated to its depth, and taken **in the same year and month**. A trap deployment is compared with the
+model averaged over every month of its deployment window, weighted by the days of the window in each month; all the
+months must be in the run (otherwise "no model time"; windows longer than 24 months are rejected). The periods are
+printed. Measurements below the model sea floor are rejected.
+
+Fluxes span four orders of magnitude, so the statistics use log10 values (`pp.poc_flux_stats`: per kind and depth
+layer, geometric-mean ratio model/obs, fraction within a factor 2, and the Martin et al. 1987 exponent b,
+F = F₁₀₀ (z/100)^−b, fitted below 100 m on the observations and on the model at the same points).
+""")
+code(r"""
+flux_main = poc_fluxes["online"] if "online" in poc_fluxes else poc_fluxes["offline"].poc_flux
+mu_poc = pp.poc_flux_matchup(flux_main, grid, poc_obs)          # time="window": same year and month(s)
+fig, axes, poc_stats = pp.plot_poc_flux_matchup(mu_poc)
+plt.show()
+pp.plot_poc_flux_map(mu_poc)
+poc_stats.round(2)
+""")
+md(r"""
+Options: `time="month"` (the month of the middle of the window only) or `time="climatology"` (the model monthly
+climatology, same calendar month whatever the year: for runs that do not cover the measurements; less strict). The
+offline flux is matched the same way; `poc_flux_stats(mu, by="ocean")` groups by ocean basin.
+""")
+code(r"""
+tables = {f"{flux_main.attrs['method']}, same year and month": pp.poc_flux_stats(mu_poc, layers=None)}
+if "online" in poc_fluxes and "offline" in poc_fluxes:
+    mu_off = pp.poc_flux_matchup(poc_fluxes["offline"].poc_flux, grid, poc_obs, label="POC flux (offline)")
+    tables["offline, same year and month"] = pp.poc_flux_stats(mu_off, layers=None)
+mu_clim = pp.poc_flux_matchup(flux_main, grid, poc_obs, time="climatology", label="POC flux (climatology)")
+tables[f"{flux_main.attrs['method']}, climatology"] = pp.poc_flux_stats(mu_clim, layers=None)
+pd.concat(tables).round(2)
 """)
 
 md(r"""

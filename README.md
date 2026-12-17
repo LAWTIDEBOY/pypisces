@@ -65,7 +65,7 @@ synthetic case):
 | `1_physics.ipynb` | potential temperature, salinity (global; Arctic on north-polar maps), mixed-layer depth, sea ice, AMOC at 26.5°N | WOA23, PHC3.0 (Arctic), de Boyer Montégut (2023), Sallée et al. (2021), NSIDC Sea Ice Index, NSIDC-0051, RAPID |
 | `2_nutrients_oxygen.ipynb` | O2, AOU, NO3, PO4, Si, NH4 (model only), dFe | WOA23, Huang et al. (2022) |
 | `3_carbonate.ipynb` | DIC, alkalinity, surface pCO2, air–sea CO2 fluxes | GLODAPv2.2016b mapped, Chau et al. (2022), Takahashi et al. (2009) |
-| `4_ecosystem.ipynb` | surface chlorophyll a, NPP, plankton biomass | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT |
+| `4_ecosystem.ipynb` | surface chlorophyll a, NPP, plankton biomass, vertical POC fluxes (online `EXPC` and offline from POC/GOC) | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT, global POC flux database (match-ups in space and time) |
 
 For every variable (module `assessment.py`):
 
@@ -501,6 +501,7 @@ obs = pp.download_observations(                               # -> data/obs/
         phc=True, dfe=True,                                 # PHC3.0 T/S (annual, seasonal); dissolved iron (Huang et al. 2022)
         nsidc0051=True,                                     # NSIDC-0051 monthly sea-ice maps (data repository)
         pypisces_data=("npp", "chl", "arctic_npp", "amoc", "co2"),   # data repository (CO2 fluxes: Chau, Takahashi)
+        poc=True,                                           # global POC flux database (data repository, 12 MB)
         cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # optional Copernicus Marine (after pp.cmems_login())
 woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or obs["woa23_n00_01"]
 ```
@@ -737,6 +738,49 @@ saves the figure, every pair (CSV) and the statistics.
   fit, and the statistics box. It works as its own figure or in an existing
   `ax`.
 
+## Vertical POC fluxes: traps and 234Th, match-ups in space and time
+
+The **global POC flux database** of the pypisces data repository (`Global_POC_Database_2026-08-14.csv`, group `poc`,
+12 MB, downloaded by `pp.download_observations(**pp.download_settings())`) gathers sediment-trap and 234Th-derived
+fluxes of particulate organic carbon, in mg C m⁻² d⁻¹ (column `POC_converted`).
+
+```python
+obs = pp.open_poc_flux()                                   # DataFrame: lon, lat, depth, poc_flux, time, date_start,
+                                                           # date_end (trap deployment), kind (sediment trap, thorium)
+flux = pp.model_poc_flux(ptrc, diad, method="online")      # EXPC (diad_T, mol m-2 s-1) -> mg C m-2 d-1, 3-D
+flux = pp.model_poc_flux(ptrc, method="offline")           # ws_POC * POC + ws_GOC * GOC (PISCES sinking speeds)
+mu = pp.poc_flux_matchup(flux, grid, obs)                  # same place and depth, same year and month(s)
+fig, axes, stats = pp.plot_poc_flux_matchup(mu)            # log-log scatter, profiles + Martin b, ratio by depth/kind
+pp.plot_poc_flux_map(mu)                                   # log10(model/obs) at each position, unmatched in grey
+pp.poc_flux_stats(mu, by="ocean")                          # log10 statistics per group and depth layer
+pp.martin_b(depth, flux)                                   # Martin et al. (1987) exponent b, F = F100 (z/100)^-b
+```
+
+* **Model flux, online.** The 3-D sinking flux written by the model: PISCES `EXPC` ("export of carbon particles",
+  `diad_T`), CMIP `expc`, converted from its `units` (mol, mmol, g, mg... C per m² per s, d or yr). With only
+  `EPC100` (export at 100 m) the field is 2-D and compared with the measurements within 25 m of 100 m.
+* **Model flux, offline.** F = ws_POC · POC + ws_GOC · GOC at the T levels, from the `ptrc_T` concentrations (any
+  concentration units) and the PISCES sinking speeds (`pp.pocflux.PISCES_SINKING`, defaults of namelist_pisces_ref:
+  `wsbio` = 2 m/d for POC; `wsbio2` = 50 m/d for GOC, increasing below max(MLD, euphotic depth) by
+  `(wsbio2max − wsbio2) (z − zmax) / wsbio2scale` when `wsbio2max` > `wsbio2`, as in `p4zsink`:
+  `pp.pisces_goc_sinking`). Set them from your `namelist_pisces_cfg` (`ws_poc=`, `ws_goc=`, `ws_goc_max=`,
+  `ws_goc_scale=`, `mld=`, `heup=`). With constant speeds the monthly mean flux is exact; `components=True` returns
+  the POC and GOC parts.
+* **Match-ups in space and time** (`time="window"`, default). Nearest wet model cell, model interpolated to the
+  measurement depth (rejected below the model sea floor), model month of the **same year and month**. A trap
+  deployment is compared with the model averaged over all the months of its window (deployment to recovery),
+  weighted by the days of the window in each month; every month must be in the run (else "no model time"), windows
+  longer than `max_window_months` (24) are rejected. `time="month"`: the month of the middle of the window only;
+  `time="climatology"`: the model monthly climatology, same calendar month whatever the year (for runs that do not
+  cover the measurements).
+* **Statistics** on log10 values (fluxes span four orders of magnitude): r, Spearman ρ, mean log10 ratio,
+  geometric-mean ratio, fraction within a factor 2, median fluxes and the Martin b of the observations and of the
+  model at the same points, globally, per `kind` (or any column) and per depth layer (0–200, 200–1000, >1000 m).
+* **Reader.** The header units (`Latitude [°]`...) are ignored; rows without position, depth, date or flux, with a
+  negative flux, or flagged on land are dropped (`attrs["n_dropped"]`); longitudes are wrapped to [−180, 180);
+  `time` is the middle of the deployment window when both dates are given. Cite the original references (column
+  `reference`) of the measurements you use.
+
 ## Sea-ice area and extent vs NSIDC
 
 ```python
@@ -945,7 +989,7 @@ folder of the French government drive (`pp.datarepo.REPO_FOLDER_URL`,
 https://fichiers.numerique.gouv.fr/explorer/items/8c5bd6de-162e-42df-b644-779671e1f47b)
 and `pp.download_observations(**pp.download_settings())` fetches them from
 there (not from the original providers) into `<data>/obs/pypisces_data/`
-(`npp/`, `chl/`, `amoc/`, `co2/`, `maredat/`). The NSIDC-0051 monthly sea-ice maps are a separate folder of the
+(`npp/`, `chl/`, `amoc/`, `co2/`, `maredat/`, `poc/`). The NSIDC-0051 monthly sea-ice maps are a separate folder of the
 repository (https://fichiers.numerique.gouv.fr/explorer/items/71a8192c-3f37-4d84-8b15-5795d0b194f2,
 `north/monthly`, `south/monthly`), downloaded into `<data>/obs/nsidc0051/` by `pp.download_nsidc0051()`; whole
 folders are listed at download time (`pp.datarepo.list_repo_folder`, `download_repo_folder`). If the server answers with a web page (bot
@@ -964,7 +1008,7 @@ local path where to put the file by hand.
 | `co2flux_chau2022` | `dataset_CO2_Chauetal2020.nc` | Chau et al. (2022) CMEMS-LSCE-FFNN surface pCO2 and air-sea CO2 flux, pre-processed | 1985– | | µatm, mol C m⁻² yr⁻¹ |
 | `co2flux_takahashi2009` | `CO2flux2018Takahashi2009.txt` | Takahashi et al. (2009, Deep-Sea Res. II, doi:10.1016/j.dsr2.2008.12.009) air-sea CO2 flux, LDEO (sea-to-air positive in the file) | annual climatology, reference year 2000 | 4° × 5° | mol C m⁻² yr⁻¹ |
 | `rapid_transports` | `RAPID_transports_v2024-2.nc` | RAPID-MOCHA 26.5°N transports, monthly AMOC in depth space `amoc_depth_1m` (Moat et al., rapid.ac.uk) | 2004– (v2024.2) | 26.5°N | Sv |
-| `poc_database` | `Global_POC_Database_2026-08-14.csv` | POC point data (opt-in, `poc=True`; no reader yet) | | | |
+| `poc_database` | `Global_POC_Database_2026-08-14.csv` | global POC flux database: sediment traps and 234Th (`pp.open_poc_flux`) | dated measurements | points | mg C m⁻² d⁻¹ |
 
 ```python
 cbpm = pp.open_npp_satellite("cbpm")              # (month, lat, lon), mg C m-2 d-1
@@ -1373,6 +1417,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `maredat.py` | MAREDAT plankton biomass: `open_maredat`, `maredat_to_model_units`, `maredat_points`, `maredat_inventory`, `maredat_layer_stats`, `plot_maredat_layers` |
 | `amoc.py` | AMOC: `atlantic_mask`, `moc_offline`, `open_moc` (NEMO diaptr), `moc_at`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |
 | `chau2022.py` | air-sea CO2 flux products: `open_chau2022` (Chau et al. 2022), `open_takahashi2009`, optional `download_chau2022` (Copernicus Marine), `to_chau_units`, `co2_flux_budget`, `co2_flux_budget_table`, `plot_co2_flux_budget_bars`, `compare_surface_carbon`, `plot_co2_flux_budget` |
+| `pocflux.py` | vertical POC fluxes: `open_poc_flux` (global POC flux database), `model_poc_flux` (online `EXPC` / offline from POC, GOC), `pisces_goc_sinking`, `poc_flux_matchup` (space and time), `poc_flux_stats`, `martin_b`, `plot_poc_flux_matchup`, `plot_poc_flux_map` |
 | `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup`, `points_from_grid` |
 | `periods.py` | model/observation periods: `check_overlap`, `align_months`, `month_index`, `climatology_note` |
 | `derived.py` | cache of derived datasets in `data/derived`: `cached`, `cached_model` (model time means / climatologies), `clear_derived` |

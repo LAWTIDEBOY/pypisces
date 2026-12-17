@@ -1628,7 +1628,7 @@ def test_datasets_yaml_and_status(tmp_path, monkeypatch):
         assert d["woa_variables"] == ("t", "s", "o", "n", "p", "i", "A") and d["mld"] is True
         assert d["woa_periods"] == ("annual", "seasonal", "monthly")
         st = pp.observation_status()
-        assert len(st) == 7 * 17 + 26 + 2 + 3 + 1 + 3 + 13 + 3 and (st.status == "to download").all()
+        assert len(st) == 7 * 17 + 26 + 2 + 3 + 1 + 3 + 13 + 3 + 1 and (st.status == "to download").all()
         # WOA; NSIDC; ...; MLD: 3; PHC 2 + dFe 1; data repository: 13 files (with RAPID, CO2 fluxes) + 3 MAREDAT groups
         assert st.set_index("name").loc["woa23_A14_01"].description == "WOA23 AOU, spring (Apr-Jun), 1.00°"
         assert o["woa_seasonal"]["n"] == [pp.obs_path(f"woa23_n{c}_01") for c in ("13", "14", "15", "16")]
@@ -2604,3 +2604,56 @@ def test_nsidc0051_download_from_repository(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="earthdata"):
         pp.download_nsidc0051("north", frequency="daily", directory=tmp_path)
     assert pp.download_settings()["nsidc0051"] is True
+
+
+def test_poc_flux_reader_units_and_offline_flux(tmp_path):
+    from pypisces import synthetic
+    from pypisces.pocflux import to_mgc_m2_d
+    path = synthetic.make_poc_flux_like(str(tmp_path / "poc.csv"), n=400)
+    obs = pp.open_poc_flux(path, verbose=False)
+    assert {"lon", "lat", "depth", "poc_flux", "time", "kind", "date_start", "date_end"} <= set(obs.columns)
+    assert set(obs.kind) <= {"sediment trap", "thorium"} and len(obs) > 350
+    tr = obs[obs.kind == "sediment trap"].iloc[0]
+    assert tr.time == tr.date_start + (tr.date_end - tr.date_start) / 2
+    assert obs.lon.between(-180, 180).all()
+    one = xr.DataArray([1.0])
+    for u, f in (("mol/m2/s", 12.011e3 * 86400), ("mol m-2 s-1", 12.011e3 * 86400), ("mmol m-2 d-1", 12.011),
+                 ("mg/m**2/day", 1.0), ("g C m-2 yr-1", 1e3 / 365.25), ("kg m-2 s-1", 1e6 * 86400)):
+        assert np.isclose(float(to_mgc_m2_d(one.assign_attrs(units=u))[0]), f), u
+    # offline flux: ws_POC POC + ws_GOC GOC
+    d = xr.Dataset({"POC": (("depth",), [1.0, 2.0], {"units": "mmol/m3"}),
+                    "GOC": (("depth",), [0.1, 0.2], {"units": "mmol/m3"})}, coords={"depth": [10.0, 1000.0]})
+    f = pp.model_poc_flux(d, method="offline")
+    assert np.allclose(f.values, (2 * d.POC + 50 * d.GOC).values * 12.011)
+    f2 = pp.model_poc_flux(d, method="offline", ws_goc=50, ws_goc_max=150, ws_goc_scale=1000)
+    assert np.isclose(float(f2[1]), (2 * 2.0 + (50 + 100 * 1.0) * 0.2) * 12.011)
+    with pytest.raises(KeyError):
+        pp.model_poc_flux(d, method="online")
+
+
+def test_poc_flux_matchup_in_space_and_time():
+    times = pd.date_range("2000-01-01", periods=12, freq="MS") + pd.Timedelta(days=14)
+    lat, lon, z = np.arange(-89, 90, 2.0), np.arange(-179, 180, 2.0), np.array([50.0, 500.0, 3000.0])
+    val = np.broadcast_to(np.arange(1, 13, dtype=float)[:, None, None, None], (12, 3, lat.size, lon.size)).copy()
+    model = xr.DataArray(val, dims=("time", "depth", "lat", "lon"),
+                         coords={"time": times, "depth": z, "lat": lat, "lon": lon}, name="poc_flux",
+                         attrs={"units": "mg C m-2 d-1"})
+    obs = pd.DataFrame({"lon": [10.0, 10.0, 10.0], "lat": [0.0, 0.0, 0.0], "depth": [500.0, 500.0, 500.0],
+                        "poc_flux": [2.0, 2.0, 2.0],
+                        "time": pd.to_datetime(["2000-02-14", "1990-06-01", "2000-06-10"]),
+                        "date_start": pd.to_datetime(["2000-01-20", None, None]),
+                        "date_end": pd.to_datetime(["2000-03-10", None, None]), "duration_days": [50, np.nan, np.nan],
+                        "kind": ["sediment trap", "thorium", "thorium"], "category": "", "ocean": "", "reference": ""})
+    mu = pp.poc_flux_matchup(model, None, obs, verbose=False)
+    # trap window: 12 days of January (1), 29 of February (2), 9 of March (3)
+    assert np.isclose(mu.model[0], (12 * 1 + 29 * 2 + 9 * 3) / 50) and mu.n_months[0] == 3
+    assert mu.reason[1] == "no model time" and np.isnan(mu.model[1])
+    assert mu.model[2] == 6
+    mo = pp.poc_flux_matchup(model, None, obs, time="month", verbose=False)
+    assert mo.model[0] == 2
+    cl = pp.poc_flux_matchup(model, None, obs, time="climatology", verbose=False)
+    assert cl.model[1] == 6 and cl.attrs["n_matched"] == 3
+    st = pp.poc_flux_stats(mu)
+    assert st.loc["all", "n"] == 2
+    b = pp.martin_b([100, 200, 400, 800], [10 * (x / 100) ** -0.86 for x in (100, 200, 400, 800)])
+    assert np.isclose(b["b"], 0.86) and np.isclose(b["f_ref"], 10)

@@ -1612,6 +1612,97 @@ def make_diad_co2(mesh, start="1995-01-01", nyears=10, seed=15):
 
 
 
+def _poc_flux_truth(lat, month, z, scale=0.2, b=0.86):
+    """POC flux (mg C m-2 d-1) of the synthetic cases: a fraction of the NPP
+    exported at 100 m, Martin attenuation below (constant above)."""
+    f100 = scale * analytic_npp(0.0 * np.asarray(lat, float), lat, month)
+    return f100 * (np.maximum(np.asarray(z, float), 100.0) / 100.0) ** -b
+
+
+def add_poc_to_ptrc(path, scale=0.25, b=0.75, seed=41):
+    """Add ``POC``, ``GOC`` (mmol/m3) and the online 3-D flux ``EXPC``
+    (mol m-2 s-1) to a synthetic ptrc file (rewritten in place). The model
+    exports more than the synthetic observations (``scale``) and attenuates
+    less (``b``); POC sinks at 2 m/d, GOC at 50 m/d (PISCES defaults), so
+    the offline flux equals ``EXPC`` up to a few % of noise."""
+    import os
+    ds = xr.open_dataset(path).load()
+    ds.close()
+    lat = ds.nav_lat.values.astype(float)
+    z = ds.deptht.values.astype(float)[:, None, None]
+    land = ds["NO3"].isel(time_counter=0).values == 0
+    rng = np.random.default_rng(seed)
+    sh = ds["NO3"].shape
+    poc, goc, expc = (np.empty(sh, "f4") for _ in range(3))
+    for t, ti in enumerate(pd.DatetimeIndex(ds.time_counter.values)):
+        f = _poc_flux_truth(lat[None], ti.month + 0.5, z, scale, b) * np.exp(0.15 * rng.standard_normal(land.shape))
+        small = 0.3 * f * np.exp(-z / 800)                       # small particles: remineralised faster
+        big = f - small
+        poc[t] = small / 2.0 / 12.011 * (1 + 0.03 * rng.standard_normal(land.shape))
+        goc[t] = big / 50.0 / 12.011 * (1 + 0.03 * rng.standard_normal(land.shape))
+        expc[t] = f / (12.011e3 * 86400)
+    for k, v, u, n in (("POC", poc, "mmol/m3", "Small organic carbon Concentration"),
+                       ("GOC", goc, "mmol/m3", "Big organic carbon Concentration"),
+                       ("EXPC", expc, "mol/m2/s", "Export of carbon particles")):
+        ds[k] = (ds["NO3"].dims, np.where(land[None], 0.0, v).astype("f4"), {"long_name": n, "units": u})
+    tmp = path + ".tmp"
+    ds.to_netcdf(tmp, encoding={k: {"zlib": True, "complevel": 1} for k in ds.data_vars})
+    os.replace(tmp, path)
+    return path
+
+
+def make_poc_flux_like(path, mesh=None, n=3000, seed=42, in_period=("2000-01-01", "2001-12-31")):
+    """CSV with the layout of the global POC flux database
+    (``Global_POC_Database_2026-08-14.csv``): sediment traps (deployment
+    windows of 1-400 days, 150-5000 m) and 234Th fluxes (50-200 m); 70 % of
+    the measurements fall in ``in_period`` (the synthetic run), the others
+    in 1990-2012. Flux = :func:`_poc_flux_truth` with log-normal noise."""
+    import os
+    rng = np.random.default_rng(seed)
+    if mesh is not None:
+        tm = mesh.tmask[0, 0].values.astype(bool)
+        lo, la = mesh.glamt[0].values[tm], mesh.gphit[0].values[tm]
+        pick = rng.integers(0, lo.size, n)
+        lon = wrap_lon(lo[pick] + rng.uniform(-0.8, 0.8, n))
+        lat = np.clip(la[pick] + rng.uniform(-0.8, 0.8, n), -78, 85)
+    else:
+        lon, lat = rng.uniform(-180, 180, n), np.degrees(np.arcsin(rng.uniform(-0.95, 0.98, n)))
+    trap = rng.random(n) < 0.6
+    depth = np.where(trap, np.exp(rng.uniform(np.log(150), np.log(5000), n)), rng.uniform(50, 200, n)).round(0)
+    t0, t1 = pd.Timestamp(in_period[0]), pd.Timestamp(in_period[1])
+    inside = rng.random(n) < 0.7
+    span_in = (t1 - t0).total_seconds()
+    start = np.where(inside, t0.value + rng.uniform(0, span_in * 0.95, n) * 1e9,
+                     pd.Timestamp("1990-01-01").value + rng.uniform(0, 22 * 365.25 * 86400, n) * 1e9)
+    start = pd.to_datetime(start.astype("int64")).floor("D")
+    dur = np.where(rng.random(n) < 0.8, rng.uniform(1, 60, n), rng.uniform(60, 400, n)).round(0)
+    end = start + pd.to_timedelta(dur, "D")
+    mid = start + (end - start) / 2
+    month = np.where(trap, mid.month, start.month) + 0.5
+    flux = _poc_flux_truth(lat, month, depth) * np.exp(0.35 * rng.standard_normal(n))
+    land = rng.random(n) < 0.01
+    cat = np.where(trap, "Sediment trap", "Thorium")
+    df = pd.DataFrame({
+        "Latitude [°]": lat.round(3), "Longitude [°]": lon.round(3), "Depth [m]": depth,
+        "Lat_grid [°]": np.floor(lat), "Lon_grid [°]": np.floor(lon), "Depth_grid [m]": (depth // 50) * 50,
+        "Land_flag": land, "Ocean": "Synthetic Ocean", "Elevation": "",
+        "Date": start.strftime("%Y-%m-%d %H:%M:%S"),
+        "Date_deployment": np.where(trap, start.strftime("%Y-%m-%d %H:%M:%S"), ""),
+        "Date_recovery": np.where(trap, end.strftime("%Y-%m-%d %H:%M:%S"), start.strftime("%Y-%m-%d %H:%M:%S")),
+        "Duration": np.where(trap, dur.astype(str), "no duration provided"), "Duration_unit": "days",
+        "Date_num": start.astype("int64") // 10**9, "Year": start.year.astype(float),
+        "Month": start.month.astype(float), "Season": "",
+        "POC_converted [mg/m-2/d-1]": flux.round(3), "POC_method": "", "POC_comment": "",
+        "Instrument": np.where(trap, "sediment trap", "th234"), "General_category": cat,
+        "ID_Publisher": "synthetic", "Reference": "Synthetic, P. (2026). A, test, reference with commas.",
+        "Investigator": "", "POC_raw": flux.round(3), "POC_raw_sd": "", "POC_raw_unit": "mg/m**2/day",
+        "POC_raw_qc": "", "Flux_total": "", "Flux_total_unit": "", "POC_short_name_PANGAEA": "",
+        "POC_name_PANGAEA": "", "ID": np.arange(1, n + 1)})
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    df.to_csv(path, index=False)
+    return path
+
+
 def tutorial_files(directory=None, seamask=None, overwrite=False):
     """Synthetic stand-ins for every input of the tutorial notebook, in
     ``directory`` (default ``<data>/synthetic/tutorial``): returns ``(model_files,
@@ -1626,7 +1717,7 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
                                                                                   # writes other files in synthetic/
     os.makedirs(d, exist_ok=True)
     p = lambda *a: os.path.join(d, *a)                                       # noqa: E731
-    stamp = p(".tutorial_files_complete_v9")           # v9: CO2 flux products of the data repository
+    stamp = p(".tutorial_files_complete_v10")          # v10: POC flux database, POC/GOC/EXPC
     if overwrite or not os.path.exists(stamp):
         f = write_demo_files(d, seamask=seamask)                             # grid, ptrc, grid_T/U/V, WOA, MLD...
         mesh = xr.open_dataset(f["mesh"])
@@ -1651,6 +1742,8 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
         make_chau2022_like(p("pypisces_data", "co2", "dataset_CO2_Chauetal2020.nc"), "1995-01", "2004-12",
                            seamask=seamask)
         make_takahashi2009_like(p("pypisces_data", "co2", "CO2flux2018Takahashi2009.txt"), seamask=seamask)
+        add_poc_to_ptrc(p("ORCA2_1m_ptrc_T.nc"))
+        make_poc_flux_like(p("pypisces_data", "poc", "Global_POC_Database_2026-08-14.csv"), mesh=mesh)
         for v in "piA":
             make_woa(v, seamask=seamask).to_netcdf(p(f"woa_{v}00.nc"))
             make_woa(v, seamask=seamask, monthly=True).to_netcdf(p(f"woa_{v}_monthly.nc"))
@@ -1676,5 +1769,6 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
            "npp_arctic_lewis": p("pypisces_data", "npp", "NPP_ARRIGO_2003_2018_reg.npy"),
            "npp_arctic_cmems": p("pypisces_data", "npp", "NPP_CMEMS_2003_2018_reg.npy"),
            "maredat": p("pypisces_data", "maredat"),
-           "rapid": p("pypisces_data", "amoc", "RAPID_transports_v2024-2.nc")}
+           "rapid": p("pypisces_data", "amoc", "RAPID_transports_v2024-2.nc"),
+           "poc": p("pypisces_data", "poc", "Global_POC_Database_2026-08-14.csv")}
     return model, obs

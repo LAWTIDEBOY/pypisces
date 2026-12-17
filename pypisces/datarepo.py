@@ -111,7 +111,7 @@ _DESCRIPTIONS = {
     "chl_occci_arctic": "Arctic chlorophyll a, OC-CCI (CMEMS), May-September mean 2000-2019, 0.25 deg (mg m-3)",
     "npp_arctic_lewis2020": "Arctic NPP, Lewis et al. (2020) algorithm, mean 2003-2018, 0.25 deg",
     "npp_arctic_cmems": "Arctic NPP, CMEMS OC-CCI global product, mean 2003-2018, 0.25 deg",
-    "poc_database": "global particulate organic carbon database (CSV, point data)",
+    "poc_database": "global POC flux database (CSV: sediment traps and 234Th, mg C m-2 d-1; read with pp.open_poc_flux)",
     "rapid_transports": "RAPID-MOCHA 26.5N transports v2024.2, monthly AMOC in depth space (amoc_depth_1m, Sv)",
     "co2flux_chau2022": "Chau et al. (2022) CMEMS-LSCE-FFNN surface pCO2 and air-sea CO2 flux (pre-processed)",
     "co2flux_takahashi2009": "Takahashi et al. (2009) climatological air-sea CO2 flux, reference year 2000, 4x5 deg",

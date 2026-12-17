@@ -4,7 +4,7 @@
 1_physics.ipynb            temperature, salinity, mixed-layer depth, sea ice
 2_nutrients_oxygen.ipynb   O2, AOU, NO3, PO4, Si, NH4, dFe
 3_carbonate.ipynb          DIC, alkalinity, surface pCO2, air-sea CO2 fluxes
-4_ecosystem.ipynb          chlorophyll a, net primary production, plankton biomass (MAREDAT)
+4_ecosystem.ipynb          chlorophyll a, net primary production, plankton biomass (MAREDAT), POC fluxes
 
 For each variable: one 3-panel map figure per depth (model, observations,
 model - observations: ``pp.map_comparison``), a Taylor diagram (global and per
@@ -647,7 +647,8 @@ b.md(r"""
 # General assessment 4: ecosystem
 
 Surface chlorophyll a (Johnson et al. 2013 in the Southern Ocean, OC-CCI in the Arctic), net primary production
-(CbPM and VGPM satellite climatologies, global) and plankton carbon biomass (MAREDAT match-ups).
+(CbPM and VGPM satellite climatologies, global), plankton carbon biomass (MAREDAT match-ups) and vertical POC fluxes
+(global POC flux database: sediment traps and 234Th, match-ups in space and time).
 """ + INTRO + r"""
 Chlorophyll and NPP are log-normally distributed: the maps and Taylor diagrams use log10 values (`log=True`), the
 difference map is log10(model / observations).
@@ -738,6 +739,51 @@ if groups:
                        for g, t in layer_tables.items()}).round(3))
 else:
     print("no MAREDAT file with a model counterpart (download_observations, section 1b of the tutorial)")
+""")
+b.md(r"""
+## 4. Vertical POC fluxes vs the global POC flux database
+
+Sediment-trap and 234Th fluxes of particulate organic carbon (pypisces data repository,
+`Global_POC_Database_2026-08-14.csv`, mg C m⁻² d⁻¹). Each measurement is matched with the model **in space and in
+time**: nearest wet model cell, model interpolated to the measurement depth, and the model month of the **same year
+and month**; a trap deployment is compared with the model averaged over the months of its deployment window (weighted
+by the days of each month). Measurements outside the model run are not compared (set `POC_TIME = "climatology"` to
+compare the same calendar months whatever the year).
+
+Model fluxes, when available:
+
+* **online**: the 3-D sinking flux written by PISCES (`EXPC`, `diad_T`), or `EPC100` (100 m only);
+* **offline**: rebuilt from the concentrations, F = ws_POC POC + ws_GOC GOC, with the PISCES sinking speeds
+  (`wsbio` = 2 m/d, `wsbio2` = 50 m/d by default: `pp.pocflux.PISCES_SINKING`; set them from your
+  `namelist_pisces_cfg`).
+
+Fluxes span orders of magnitude: statistics on log10 values; Martin et al. (1987) exponent b fitted below 100 m.
+""")
+b.code(r"""
+POC_TIME = "window"          # "window" (same year and month(s)), "month", or "climatology"
+if have(obs_files.get("poc", "")):
+    poc_obs = pp.open_poc_flux(obs_files["poc"])
+    poc_tables = {}
+    for method in ("online", "offline"):
+        try:
+            f = pp.model_poc_flux(ds, diad, method=method)        # mg C m-2 d-1
+        except KeyError as err:
+            print(f"{method} flux not available: {err}")
+            continue
+        if YEARS:
+            f = f.sel(time=slice(str(YEARS[0]), str(YEARS[1])))
+        mu = pp.poc_flux_matchup(f, grid, poc_obs, time=POC_TIME, label=f"POC flux ({method})")
+        if mu.attrs["n_matched"] == 0:
+            continue
+        fig, axes, st = pp.plot_poc_flux_matchup(mu, title=f"POC flux, {f.attrs['method']}")
+        plt.show()
+        pp.plot_poc_flux_map(mu, title=f"POC flux measurements, log10(model / obs) ({method})")
+        plt.show()
+        poc_tables[method] = st
+    if poc_tables:
+        display(pd.concat(poc_tables).round(2))
+else:
+    print("POC flux database not downloaded (download_observations, section 1b of the tutorial): skipped")
 """)
 b.md("## Summary")
 b.code(SUMMARY)
