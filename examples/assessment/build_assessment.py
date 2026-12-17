@@ -750,6 +750,11 @@ and month**; a trap deployment is compared with the model averaged over the mont
 by the days of each month). Measurements outside the model run are not compared (set `POC_TIME = "climatology"` to
 compare the same calendar months whatever the year).
 
+**Measurements used** (`POC_KINDS`): `"water column"` (default: sediment traps, 234Th, CTD/rosette; sediment cores and
+trawls/dredges, which sample the sea floor, are left out), `"all"`, `"traps"`, `"thorium"`, `"ctd"`, or a list such
+as `["traps", "thorium"]`; `POC_TRAP_TYPES = "moored"` or `"drifting"` restricts the traps. The inventory of the
+database is printed first.
+
 Model fluxes, when available:
 
 * **online**: the 3-D sinking flux written by PISCES (`EXPC`, `diad_T`), or `EPC100` (100 m only);
@@ -761,8 +766,11 @@ Fluxes span orders of magnitude: statistics on log10 values; Martin et al. (1987
 """)
 b.code(r"""
 POC_TIME = "window"          # "window" (same year and month(s)), "month", or "climatology"
+POC_KINDS = "water column"   # "all", "traps", "thorium", "ctd", ["traps", "thorium"]...
+POC_TRAP_TYPES = None        # None (all traps), "moored", "drifting"
 if have(obs_files.get("poc", "")):
-    poc_obs = pp.open_poc_flux(obs_files["poc"])
+    display(pp.poc_flux_inventory(pp.open_poc_flux(obs_files["poc"], kinds="all", verbose=False)))
+    poc_obs = pp.open_poc_flux(obs_files["poc"], kinds=POC_KINDS, trap_types=POC_TRAP_TYPES)
     poc_tables = {}
     for method in ("online", "offline"):
         try:
@@ -779,7 +787,7 @@ if have(obs_files.get("poc", "")):
         plt.show()
         pp.plot_poc_flux_map(mu, title=f"POC flux measurements, log10(model / obs) ({method})")
         plt.show()
-        poc_tables[method] = st
+        poc_tables[method] = pp.poc_flux_stats(mu, by=("kind", "trap_type"))
     if poc_tables:
         display(pd.concat(poc_tables).round(2))
 else:

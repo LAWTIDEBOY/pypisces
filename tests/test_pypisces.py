@@ -119,7 +119,9 @@ def test_open_nemo_multifile_lazy(files, grid, ds, tmp_path, monkeypatch):
     np.testing.assert_allclose(o.O2.values, ds.O2.values)
     with pytest.raises(KeyError):
         pp.open_nemo(paths, variables=["nope"])
-    assert not dask.is_dask_collection(ds.NO3)                             # small single file: eager
+    one = pp.open_nemo(files["ptrc"], grid=grid, variables=["NO3"])
+    assert not dask.is_dask_collection(one.NO3)                            # small in memory: eager
+    assert dask.is_dask_collection(ds.NO3) == (ds.nbytes > pio.LAZY_THRESHOLD)   # uncompressed size decides
     monkeypatch.setattr(pio, "LAZY_THRESHOLD", 1)
     assert dask.is_dask_collection(pp.open_nemo(files["ptrc"], grid=grid).NO3)   # large single file: lazy
 
@@ -2612,7 +2614,22 @@ def test_poc_flux_reader_units_and_offline_flux(tmp_path):
     path = synthetic.make_poc_flux_like(str(tmp_path / "poc.csv"), n=400)
     obs = pp.open_poc_flux(path, verbose=False)
     assert {"lon", "lat", "depth", "poc_flux", "time", "kind", "date_start", "date_end"} <= set(obs.columns)
-    assert set(obs.kind) <= {"sediment trap", "thorium"} and len(obs) > 350
+    assert set(obs.kind) == {"sediment trap", "thorium", "ctd/rosette"}           # default: water column only
+    every = pp.open_poc_flux(path, kinds="all", verbose=False)
+    assert {"sediment core", "trawl/dredge"} <= set(every.kind) and len(every) > len(obs) > 300
+    assert set(pp.open_poc_flux(path, kinds="traps", verbose=False).kind) == {"sediment trap"}
+    assert set(pp.open_poc_flux(path, kinds=["th234", "CTD"], verbose=False).kind) == {"thorium", "ctd/rosette"}
+    moored = pp.open_poc_flux(path, kinds="traps", trap_types="moored", verbose=False)
+    assert set(moored.trap_type) == {"moored"} and set(moored.instrument) == {"Mooring (long time)"}
+    assert set(every.loc[every.instrument.str.startswith("Drifter"), "trap_type"]) == {"drifting"}
+    with pytest.raises(ValueError):
+        pp.open_poc_flux(path, kinds="plankton net", verbose=False)
+    inv = pp.poc_flux_inventory(every)
+    assert inv["n"].sum() == len(every)
+    from pypisces.pocflux import _kind
+    assert _kind("Sediment trap", "Mooring") == "sediment trap" and _kind("", "Drifter, daily") == "sediment trap"
+    assert _kind("Thorium", "CTD/Rosette") == "thorium" and _kind("CTD/Rosette", "CTD/Rosette") == "ctd/rosette"
+    assert _kind("Corer", "Core/grab") == "sediment core" and _kind("Trawl/sledge/dredge", "") == "trawl/dredge"
     tr = obs[obs.kind == "sediment trap"].iloc[0]
     assert tr.time == tr.date_start + (tr.date_end - tr.date_start) / 2
     assert obs.lon.between(-180, 180).all()
@@ -2644,6 +2661,8 @@ def test_poc_flux_matchup_in_space_and_time():
                         "date_start": pd.to_datetime(["2000-01-20", None, None]),
                         "date_end": pd.to_datetime(["2000-03-10", None, None]), "duration_days": [50, np.nan, np.nan],
                         "kind": ["sediment trap", "thorium", "thorium"], "category": "", "ocean": "", "reference": ""})
+    only_th = pp.poc_flux_matchup(model, None, obs, kinds="thorium", verbose=False)
+    assert len(only_th) == 2 and set(only_th.kind) == {"thorium"}
     mu = pp.poc_flux_matchup(model, None, obs, verbose=False)
     # trap window: 12 days of January (1), 29 of February (2), 9 of March (3)
     assert np.isclose(mu.model[0], (12 * 1 + 29 * 2 + 9 * 3) / 50) and mu.n_months[0] == 3

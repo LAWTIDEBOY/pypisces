@@ -348,7 +348,9 @@ o2 = o2.compute()                                             # reads and reduce
 ```
 
 * **Automatic chunks.** With several files, or one file larger than
-  `pp.io.LAZY_THRESHOLD` (512 MB), `chunks="auto"` is used: the time and depth
+  `pp.io.LAZY_THRESHOLD` (512 MB) in memory (the uncompressed size of its
+  variables, read from the metadata: compressed netCDF4 files can be several
+  times larger in memory than on disk), `chunks="auto"` is used: the time and depth
   dimensions are split into chunks of about `pp.io.AUTO_CHUNK_SIZE` (128 MiB),
   never across files, and each horizontal field stays in one chunk (what the
   horizontal diagnostics and the regridder need). A small single file is opened
@@ -746,7 +748,10 @@ fluxes of particulate organic carbon, in mg C m⁻² d⁻¹ (column `POC_convert
 
 ```python
 obs = pp.open_poc_flux()                                   # DataFrame: lon, lat, depth, poc_flux, time, date_start,
-                                                           # date_end (trap deployment), kind (sediment trap, thorium)
+                                                           # date_end (trap deployment), kind, trap_type...
+pp.poc_flux_inventory()                                    # counts per kind, trap type, category, instrument
+obs = pp.open_poc_flux(kinds=["traps", "thorium"])         # or "all", "traps", "thorium", "ctd", "core"...
+obs = pp.open_poc_flux(kinds="traps", trap_types="moored") # moored traps only ("drifting", "unknown")
 flux = pp.model_poc_flux(ptrc, diad, method="online")      # EXPC (diad_T, mol m-2 s-1) -> mg C m-2 d-1, 3-D
 flux = pp.model_poc_flux(ptrc, method="offline")           # ws_POC * POC + ws_GOC * GOC (PISCES sinking speeds)
 mu = pp.poc_flux_matchup(flux, grid, obs)                  # same place and depth, same year and month(s)
@@ -756,6 +761,12 @@ pp.poc_flux_stats(mu, by="ocean")                          # log10 statistics pe
 pp.martin_b(depth, flux)                                   # Martin et al. (1987) exponent b, F = F100 (z/100)^-b
 ```
 
+* **Kinds of measurements** (column `kind`, from `General_category`, then `Instrument`): "sediment trap",
+  "thorium" (234Th), "ctd/rosette", "sediment core" (corer, core/grab), "trawl/dredge" and "other"; traps also get
+  a `trap_type`: "moored" (instrument "Mooring..."), "drifting" ("Drifter...") or "unknown". `kinds=` (in
+  `open_poc_flux` and `poc_flux_matchup`) selects them: **"water column" (default: every kind except the sediment
+  cores and trawls/dredges, which sample the sea floor, not sinking particles)**, "all", one kind or alias ("traps",
+  "thorium"/"th234", "ctd", "core", "trawl"), or a list; `trap_types=` restricts the traps.
 * **Model flux, online.** The 3-D sinking flux written by the model: PISCES `EXPC` ("export of carbon particles",
   `diad_T`), CMIP `expc`, converted from its `units` (mol, mmol, g, mg... C per m² per s, d or yr). With only
   `EPC100` (export at 100 m) the field is 2-D and compared with the measurements within 25 m of 100 m.
@@ -775,7 +786,8 @@ pp.martin_b(depth, flux)                                   # Martin et al. (1987
   cover the measurements).
 * **Statistics** on log10 values (fluxes span four orders of magnitude): r, Spearman ρ, mean log10 ratio,
   geometric-mean ratio, fraction within a factor 2, median fluxes and the Martin b of the observations and of the
-  model at the same points, globally, per `kind` (or any column) and per depth layer (0–200, 200–1000, >1000 m).
+  model at the same points, globally, per `kind` (or any columns, e.g. `by=("kind", "trap_type")`) and per depth
+  layer (0–200, 200–1000, >1000 m).
 * **Reader.** The header units (`Latitude [°]`...) are ignored; rows without position, depth, date or flux, with a
   negative flux, or flagged on land are dropped (`attrs["n_dropped"]`); longitudes are wrapped to [−180, 180);
   `time` is the middle of the deployment window when both dates are given. Cite the original references (column
@@ -1417,7 +1429,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `maredat.py` | MAREDAT plankton biomass: `open_maredat`, `maredat_to_model_units`, `maredat_points`, `maredat_inventory`, `maredat_layer_stats`, `plot_maredat_layers` |
 | `amoc.py` | AMOC: `atlantic_mask`, `moc_offline`, `open_moc` (NEMO diaptr), `moc_at`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |
 | `chau2022.py` | air-sea CO2 flux products: `open_chau2022` (Chau et al. 2022), `open_takahashi2009`, optional `download_chau2022` (Copernicus Marine), `to_chau_units`, `co2_flux_budget`, `co2_flux_budget_table`, `plot_co2_flux_budget_bars`, `compare_surface_carbon`, `plot_co2_flux_budget` |
-| `pocflux.py` | vertical POC fluxes: `open_poc_flux` (global POC flux database), `model_poc_flux` (online `EXPC` / offline from POC, GOC), `pisces_goc_sinking`, `poc_flux_matchup` (space and time), `poc_flux_stats`, `martin_b`, `plot_poc_flux_matchup`, `plot_poc_flux_map` |
+| `pocflux.py` | vertical POC fluxes: `open_poc_flux` (global POC flux database, `kinds=` selection), `poc_flux_inventory`, `model_poc_flux` (online `EXPC` / offline from POC, GOC), `pisces_goc_sinking`, `poc_flux_matchup` (space and time), `poc_flux_stats`, `martin_b`, `plot_poc_flux_matchup`, `plot_poc_flux_map` |
 | `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup`, `points_from_grid` |
 | `periods.py` | model/observation periods: `check_overlap`, `align_months`, `month_index`, `climatology_note` |
 | `derived.py` | cache of derived datasets in `data/derived`: `cached`, `cached_model` (model time means / climatologies), `clear_derived` |

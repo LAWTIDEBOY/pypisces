@@ -51,7 +51,7 @@ md(r"""
 | 4k | Satellite NPP (CbPM, VGPM, Arctic) and chlorophyll (Southern Ocean, Arctic) | `open_npp_satellite`, `open_npp_arctic`, `open_chl_johnson2013`, `open_chl_occci_arctic`, `model_npp`, `model_surface_chl`, `npp_total` |
 | 4l | Plankton biomass vs MAREDAT (match-ups, bars by depth layer) | `open_maredat`, `maredat_inventory`, `maredat_to_model_units`, `maredat_points`, `matchup`, `maredat_layer_stats`, `plot_maredat_layers` |
 | 4m | AMOC: stream function (online `zomsfatl` / offline from v), profile and maximum at 26.5°N vs RAPID | `atlantic_mask`, `moc_offline`, `open_moc`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |
-| 4n | Vertical POC fluxes vs the global POC flux database (traps, 234Th), match-ups in space and time | `open_poc_flux`, `model_poc_flux` (online `EXPC` / offline POC, GOC and sinking speeds), `pisces_goc_sinking`, `poc_flux_matchup`, `poc_flux_stats`, `martin_b`, `plot_poc_flux_matchup`, `plot_poc_flux_map` |
+| 4n | Vertical POC fluxes vs the global POC flux database (traps, 234Th...; selection by kind), match-ups in space and time | `open_poc_flux` (`kinds=`, `trap_types=`), `poc_flux_inventory`, `model_poc_flux` (online `EXPC` / offline POC, GOC and sinking speeds), `pisces_goc_sinking`, `poc_flux_matchup`, `poc_flux_stats`, `martin_b`, `plot_poc_flux_matchup`, `plot_poc_flux_map` |
 | **5** | **Composing figures** | `ax=` / `fig=` on every plot, `get_fig_ax` |
 | **6** | **Large datasets** | dask, reusing weights, saving masks |
 
@@ -1563,12 +1563,27 @@ md(r"""
 The **global POC flux database** of the pypisces data repository (`Global_POC_Database_2026-08-14.csv`, group `poc`,
 downloaded in section 1b) gathers sediment-trap and 234Th-derived fluxes of particulate organic carbon, converted to
 mg C m⁻² d⁻¹. `pp.open_poc_flux` reads it as a table: position, depth, flux, deployment window of the traps
-(`date_start`, `date_end`; `time` = middle of the window), and `kind` ("sediment trap", "thorium", "other").
+(`date_start`, `date_end`; `time` = middle of the window), and the kind of measurement.
+
+**Kinds of measurements** (column `kind`, from `General_category`, then `Instrument`): "sediment trap", "thorium"
+(234Th deficit), "ctd/rosette", "sediment core", "trawl/dredge" and "other"; for the traps, `trap_type` = "moored"
+(instrument "Mooring..."), "drifting" ("Drifter...") or "unknown". `pp.poc_flux_inventory()` counts them.
+
+**Selection** with `kinds=` (in `open_poc_flux` and `poc_flux_matchup`):
+
+* `"water column"` (default): traps, 234Th, CTD/rosette and other water-column methods. Sediment cores and
+  trawls/dredges sample the sea floor (accumulation, benthos), not sinking particles: left out by default;
+* `"all"`, one kind or alias (`"traps"`, `"thorium"`/`"th234"`, `"ctd"`, `"core"`, `"trawl"`), or a list, e.g.
+  `kinds=["traps", "thorium"]`;
+* `trap_types="moored"` (or "drifting", a list) restricts the traps.
+
+Set `POC_KINDS` below to choose the measurements used in this section.
 """)
 code(r"""
-poc_obs = pp.open_poc_flux(obs_files["poc"])          # mg C m-2 d-1
-display(poc_obs.groupby("kind").agg(n=("poc_flux", "size"), depth_min=("depth", "min"), depth_max=("depth", "max"),
-                                    first=("time", "min"), last=("time", "max"), median_flux=("poc_flux", "median")))
+POC_KINDS = "water column"          # "all", "traps", "thorium", ["traps", "thorium"], "ctd"...
+POC_TRAP_TYPES = None               # None (all traps), "moored", "drifting", ["moored", "drifting"]
+display(pp.poc_flux_inventory(pp.open_poc_flux(obs_files["poc"], kinds="all", verbose=False)))
+poc_obs = pp.open_poc_flux(obs_files["poc"], kinds=POC_KINDS, trap_types=POC_TRAP_TYPES)   # mg C m-2 d-1
 poc_obs.head(3)
 """)
 md(r"""
@@ -1590,6 +1605,7 @@ poc_fluxes = {}
 for method in ("online", "offline"):
     try:                                                              # EXPC: diad_T (here in the synthetic ptrc file)
         poc_fluxes[method] = pp.model_poc_flux(ds, diad, method=method, **({"components": True} if method == "offline" else {}))
+        poc_fluxes[method] = poc_fluxes[method].load()         # read once: several match-ups below (small run)
         print(method, ":", poc_fluxes[method].attrs["method"])
     except KeyError as err:
         print(method, "flux not available:", err)
@@ -1620,8 +1636,8 @@ model averaged over every month of its deployment window, weighted by the days o
 months must be in the run (otherwise "no model time"; windows longer than 24 months are rejected). The periods are
 printed. Measurements below the model sea floor are rejected.
 
-Fluxes span four orders of magnitude, so the statistics use log10 values (`pp.poc_flux_stats`: per kind and depth
-layer, geometric-mean ratio model/obs, fraction within a factor 2, and the Martin et al. 1987 exponent b,
+Fluxes span four orders of magnitude, so the statistics use log10 values (`pp.poc_flux_stats`: per kind, trap type
+and depth layer, geometric-mean ratio model/obs, fraction within a factor 2, and the Martin et al. 1987 exponent b,
 F = F₁₀₀ (z/100)^−b, fitted below 100 m on the observations and on the model at the same points).
 """)
 code(r"""
@@ -1630,12 +1646,13 @@ mu_poc = pp.poc_flux_matchup(flux_main, grid, poc_obs)          # time="window":
 fig, axes, poc_stats = pp.plot_poc_flux_matchup(mu_poc)
 plt.show()
 pp.plot_poc_flux_map(mu_poc)
-poc_stats.round(2)
+pp.poc_flux_stats(mu_poc, by=("kind", "trap_type")).round(2)
 """)
 md(r"""
 Options: `time="month"` (the month of the middle of the window only) or `time="climatology"` (the model monthly
 climatology, same calendar month whatever the year: for runs that do not cover the measurements; less strict). The
-offline flux is matched the same way; `poc_flux_stats(mu, by="ocean")` groups by ocean basin.
+offline flux is matched the same way; `poc_flux_stats(mu, by="ocean")` groups by ocean basin. Each kind can also be
+matched on its own (`kinds=` in `poc_flux_matchup`, applied to the table given):
 """)
 code(r"""
 tables = {f"{flux_main.attrs['method']}, same year and month": pp.poc_flux_stats(mu_poc, layers=None)}
@@ -1644,6 +1661,11 @@ if "online" in poc_fluxes and "offline" in poc_fluxes:
     tables["offline, same year and month"] = pp.poc_flux_stats(mu_off, layers=None)
 mu_clim = pp.poc_flux_matchup(flux_main, grid, poc_obs, time="climatology", label="POC flux (climatology)")
 tables[f"{flux_main.attrs['method']}, climatology"] = pp.poc_flux_stats(mu_clim, layers=None)
+for sel in (["traps"], ["thorium", "ctd"]):                     # one match-up per group of methods
+    mu_k = pp.poc_flux_matchup(flux_main, grid, poc_obs, kinds=sel, label=f"POC flux ({', '.join(sel)})",
+                               verbose=False)
+    if mu_k.attrs["n_matched"]:
+        tables[f"{flux_main.attrs['method']}, only {' + '.join(sel)}"] = pp.poc_flux_stats(mu_k, by=None, layers=None)
 pd.concat(tables).round(2)
 """)
 

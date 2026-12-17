@@ -54,17 +54,71 @@ def _default_path():
     return os.path.join(obs_dir(), repo_path(POC_FLUX_FILE))
 
 
+# measurement kinds (column ``kind``), from General_category, then Instrument
+KINDS = ("sediment trap", "thorium", "ctd/rosette", "sediment core", "trawl/dredge", "other")
+WATER_COLUMN = ("sediment trap", "thorium", "ctd/rosette", "other")      # default selection
+TRAP_TYPES = ("moored", "drifting", "unknown")
+# names accepted in ``kinds=`` (case and spaces ignored)
+KIND_ALIASES = {"trap": "sediment trap", "traps": "sediment trap", "sedimenttrap": "sediment trap",
+                "sedimenttraps": "sediment trap", "th234": "thorium", "234th": "thorium", "th": "thorium",
+                "ctd": "ctd/rosette", "rosette": "ctd/rosette", "ctdrosette": "ctd/rosette",
+                "core": "sediment core", "corer": "sediment core", "cores": "sediment core",
+                "trawl": "trawl/dredge", "dredge": "trawl/dredge", "trawlsledgedredge": "trawl/dredge"}
+
+
 def _kind(category, instrument):
-    s = f"{category} {instrument}".lower()
-    if "trap" in s:
-        return "sediment trap"
-    if "thor" in s or "234" in s:
-        return "thorium"
+    c, i = str(category).lower(), str(instrument).lower()
+    for s in (c, i):
+        if "trap" in s or "mooring" in s or "drifter" in s:
+            return "sediment trap"
+        if "thor" in s or "234" in s:
+            return "thorium"
+        if "ctd" in s or "rosette" in s:
+            return "ctd/rosette"
+        if "core" in s or "corer" in s or "grab" in s:
+            return "sediment core"
+        if "trawl" in s or "dredge" in s or "sledge" in s:
+            return "trawl/dredge"
     return "other"
 
 
-def open_poc_flux(path=None, kinds=None, depth_min=None, depth_max=None, start=None, end=None,
-                  drop_land=True, verbose=True):
+def _trap_type(kind, instrument):
+    if kind != "sediment trap":
+        return ""
+    i = str(instrument).lower()
+    if "drift" in i or "floating" in i or "neutrally" in i:
+        return "drifting"
+    if "moor" in i:
+        return "moored"
+    return "unknown"
+
+
+def resolve_kinds(kinds):
+    """Kinds selected by ``kinds``: "all", "water column" (default: traps,
+    234Th, CTD/rosette and other water-column methods, no sediment cores or
+    trawls), a kind or alias ("traps", "thorium", "th234", "ctd", "core",
+    "trawl"...), or a list of them."""
+    if kinds is None:
+        kinds = "water column"
+    items = [kinds] if isinstance(kinds, str) else list(kinds)
+    out = []
+    for k in items:
+        key = re.sub(r"[\s_/-]", "", str(k).lower())
+        if key == "all":
+            out += list(KINDS)
+        elif key in ("watercolumn", "water", "default"):
+            out += list(WATER_COLUMN)
+        else:
+            name = KIND_ALIASES.get(key, next((kk for kk in KINDS if re.sub(r"[\s/]", "", kk) == key), None))
+            if name is None:
+                raise ValueError(f"unknown POC flux kind {k!r}: one of {KINDS}, 'all', 'water column' or "
+                                 f"{sorted(KIND_ALIASES)}")
+            out.append(name)
+    return tuple(dict.fromkeys(out))
+
+
+def open_poc_flux(path=None, kinds="water column", trap_types=None, depth_min=None, depth_max=None, start=None,
+                  end=None, drop_land=True, verbose=True):
     """Read the global POC flux database (CSV) of the pypisces data
     repository as a DataFrame.
 
@@ -72,14 +126,25 @@ def open_poc_flux(path=None, kinds=None, depth_min=None, depth_max=None, start=N
     (mg C m-2 d-1, the database's ``POC_converted``), ``time`` (middle of the
     deployment when the deployment and recovery dates are given, else
     ``Date``), ``date_start``, ``date_end`` (deployment window, NaT
-    otherwise), ``duration_days``, ``kind`` ("sediment trap", "thorium" or
-    "other", from ``General_category`` / ``Instrument``), ``category``,
-    ``instrument``, ``ocean``, ``reference``, ``id``.
+    otherwise), ``duration_days``, ``kind`` (from ``General_category``, then
+    ``Instrument``: "sediment trap", "thorium", "ctd/rosette", "sediment
+    core", "trawl/dredge", "other"), ``trap_type`` ("moored": instrument
+    "Mooring..."; "drifting": "Drifter..."; "unknown"), ``category``,
+    ``instrument``, ``method``, ``ocean``, ``reference``, ``id``.
+
+    Selection:
+
+    * ``kinds``: "water column" (default: every kind except sediment cores
+      and trawls/dredges, which sample the sea floor, not sinking particles),
+      "all", one kind or alias ("traps", "thorium", "th234", "ctd", "core",
+      "trawl"...) or a list, e.g. ``kinds=["traps", "thorium"]``;
+    * ``trap_types``: "moored", "drifting", "unknown" or a list (traps only;
+      the other kinds are kept);
+    * ``depth_min``/``depth_max`` (m), ``start``/``end`` (dates).
 
     Rows without position, depth, date or flux, with a negative flux, or on
     land (``Land_flag``) are dropped (counted in ``attrs["n_dropped"]``).
-    ``kinds``, ``depth_min``/``depth_max`` (m) and ``start``/``end`` (dates)
-    select measurements.
+    :func:`poc_flux_inventory` lists the kinds, categories and instruments.
     """
     path = _default_path() if path is None else os.fspath(path)
     if not os.path.exists(path):
@@ -113,14 +178,19 @@ def open_poc_flux(path=None, kinds=None, depth_min=None, depth_max=None, start=N
     for c in ("category", "instrument", "ocean", "reference", "method"):
         df[c] = df[c].fillna("").astype(str).str.strip() if c in df else ""
     df["kind"] = [_kind(a, b) for a, b in zip(df["category"], df["instrument"])]
+    df["trap_type"] = [_trap_type(a, b) for a, b in zip(df["kind"], df["instrument"])]
     df["lon"] = (df["lon"] + 180) % 360 - 180
     ok = (np.isfinite(df["lat"]) & np.isfinite(df["lon"]) & np.isfinite(df["depth"]) & np.isfinite(df["poc_flux"])
           & df["time"].notna() & (df["lat"].abs() <= 90) & (df["depth"] >= 0) & (df["poc_flux"] >= 0))
     if drop_land and "land_flag" in df:
         ok &= ~df["land_flag"].astype(str).str.strip().str.lower().isin(("true", "1", "yes"))
     df = df[ok]
-    if kinds is not None:
-        df = df[df["kind"].isin([kinds] if isinstance(kinds, str) else list(kinds))]
+    n_valid = len(df)
+    sel = resolve_kinds(kinds)
+    df = df[df["kind"].isin(sel)]
+    if trap_types is not None:
+        tt = [trap_types] if isinstance(trap_types, str) else list(trap_types)
+        df = df[(df["kind"] != "sediment trap") | df["trap_type"].isin(tt)]
     if depth_min is not None:
         df = df[df["depth"] >= depth_min]
     if depth_max is not None:
@@ -130,17 +200,34 @@ def open_poc_flux(path=None, kinds=None, depth_min=None, depth_max=None, start=N
     if end is not None:
         df = df[df["time"] <= pd.Timestamp(end)]
     keep = ["lon", "lat", "depth", "poc_flux", "time", "date_start", "date_end", "duration_days", "kind",
-            "category", "instrument", "ocean", "reference"] + [c for c in ("id", "source") if c in df]
+            "trap_type", "category", "instrument", "method", "ocean", "reference"] + [c for c in ("id", "source")
+                                                                                  if c in df]
     df = df[keep].reset_index(drop=True)
-    df.attrs.update(source=path, units="mg C m-2 d-1", n_read=n0, n_dropped=n0 - len(df))
+    df.attrs.update(source=path, units="mg C m-2 d-1", n_read=n0, n_dropped=n0 - n_valid,
+                    n_not_selected=n_valid - len(df), kinds=sel)
     if verbose:
         if len(df):
-            print(f"POC flux database: {len(df)} measurements ({n0 - len(df)} dropped), "
+            print(f"POC flux database: {len(df)} measurements selected ({', '.join(sel)}; {n_valid - len(df)} "
+                  f"not selected, {n0 - n_valid} invalid), "
                   f"{df.time.min():%Y-%m} – {df.time.max():%Y-%m}, {df.depth.min():.0f}–{df.depth.max():.0f} m; "
                   + ", ".join(f"{k}: {v}" for k, v in df["kind"].value_counts().items()))
         else:
             print("POC flux database: no measurement selected")
     return df
+
+
+def poc_flux_inventory(obs=None, by=("kind", "trap_type", "category", "instrument")):
+    """Number of measurements per kind, trap type, ``General_category`` and
+    ``Instrument`` (with depth range and period), to choose ``kinds=``.
+    ``obs``: a table from :func:`open_poc_flux` (default: the whole database,
+    ``kinds="all"``)."""
+    if obs is None:
+        obs = open_poc_flux(kinds="all", verbose=False)
+    by = [c for c in ([by] if isinstance(by, str) else by) if c in obs]
+    g = obs.groupby(by, dropna=False)
+    return g.agg(n=("poc_flux", "size"), depth_min=("depth", "min"), depth_max=("depth", "max"),
+                 first=("time", "min"), last=("time", "max"), median_flux=("poc_flux", "median")
+                 ).sort_values("n", ascending=False)
 
 
 # ----------------------------------------------------------- model fluxes
@@ -276,8 +363,8 @@ def _month_weights(start, end):
     return out_t, out_w
 
 
-def poc_flux_matchup(model, grid=None, obs=None, time="window", max_window_months=24, depth_tolerance=25.0,
-                     label="POC flux", verbose=True, **matchup_kw):
+def poc_flux_matchup(model, grid=None, obs=None, time="window", kinds=None, trap_types=None, max_window_months=24,
+                     depth_tolerance=25.0, label="POC flux", verbose=True, **matchup_kw):
     """Match the POC flux measurements with a model flux (mg C m-2 d-1, e.g.
     :func:`model_poc_flux`), in space (nearest wet model cell, depth
     interpolated between levels) and in time.
@@ -296,6 +383,11 @@ def poc_flux_matchup(model, grid=None, obs=None, time="window", max_window_month
     * ``"climatology"``: the model monthly climatology, same calendar month
       whatever the year (when the run does not cover the observations).
 
+    ``kinds``, ``trap_types``: measurements to use (see
+    :func:`open_poc_flux`: "water column", "all", "traps", "thorium"...);
+    ``None`` keeps all the rows of ``obs`` (default: the database read with
+    ``kinds="water column"``).
+
     A 2-D field (``attrs["export_depth"]``, e.g. ``EPC100``) is compared with
     the measurements within ``depth_tolerance`` m of that depth.
 
@@ -306,7 +398,13 @@ def poc_flux_matchup(model, grid=None, obs=None, time="window", max_window_month
     from .diagnostics import climatology
     from .matchup import matchup
     if obs is None:
-        obs = open_poc_flux(verbose=verbose)
+        obs = open_poc_flux(kinds=kinds or "water column", trap_types=trap_types, verbose=verbose)
+    else:
+        if kinds is not None:
+            obs = obs[obs["kind"].isin(resolve_kinds(kinds))]
+        if trap_types is not None and "trap_type" in obs:
+            tt = [trap_types] if isinstance(trap_types, str) else list(trap_types)
+            obs = obs[(obs["kind"] != "sediment trap") | obs["trap_type"].isin(tt)]
     obs = obs.reset_index(drop=True)
     if time not in ("window", "month", "climatology"):
         raise ValueError("time must be 'window', 'month' or 'climatology'")
@@ -318,7 +416,7 @@ def poc_flux_matchup(model, grid=None, obs=None, time="window", max_window_month
         zcol = "depth"
     if time == "climatology" and "time" in model.dims:
         model = climatology(model)
-    keep = [c for c in ("kind", "category", "ocean", "reference") if c in obs]
+    keep = [c for c in ("kind", "trap_type", "category", "instrument", "ocean", "reference") if c in obs]
     # one row per (measurement, model month of its window)
     rows, tt, ww = [], [], []
     too_long = np.zeros(len(obs), bool)
@@ -358,10 +456,11 @@ def poc_flux_matchup(model, grid=None, obs=None, time="window", max_window_month
         out[c] = obs[c].values
     out.attrs.update(model_name=str(model.name), units="mg C m-2 d-1", n_input=len(obs),
                      n_matched=int((out["reason"] == "").sum()), time_matching=time,
-                     method=model.attrs.get("method", ""))
+                     method=model.attrs.get("method", ""), kinds=tuple(sorted(obs["kind"].unique())))
     if verbose:
         r = out["reason"].value_counts()
-        print(f"[{label}] {out.attrs['n_matched']} of {len(out)} measurements matched (time: {time})"
+        print(f"[{label}] {out.attrs['n_matched']} of {len(out)} measurements matched (time: {time}; "
+              f"{', '.join(out.attrs['kinds'])})"
               + ("" if r.drop("", errors="ignore").empty else "; rejected: "
                  + ", ".join(f"{k} {v}" for k, v in r.drop("", errors="ignore").items())))
         if out.attrs["n_matched"] == 0 and time != "climatology":
@@ -387,15 +486,16 @@ def martin_b(depth, flux, zref=100.0, zmin=None):
 def poc_flux_stats(mu, by="kind", layers=DEPTH_LAYERS):
     """Statistics of the matched pairs (log10 values: fluxes span orders of
     magnitude), all together, per ``by`` column (e.g. "kind", "ocean") and
-    per depth layer. Returns a DataFrame (one row per group): n, r and
+    per depth layer (``by`` may be a list, e.g. ``("kind", "trap_type")``). Returns a DataFrame (one row per group): n, r and
     Spearman rho of log10 values, mean log10 ratio, geometric-mean ratio
     model/obs, fraction within a factor 2, median fluxes, Martin b of the
     observations and of the model."""
     from .matchup import matchup_stats
     ok = mu[(mu["reason"] == "") & (mu["obs"] > 0) & (mu["model"] > 0)]
     groups = [("all", ok)]
-    if by and by in ok:
-        groups += [(f"{by}: {k}", d) for k, d in ok.groupby(by)]
+    for b in ([by] if isinstance(by, str) else list(by or ())):
+        if b in ok:
+            groups += [(f"{b}: {k}", d) for k, d in ok.groupby(b) if str(k) != ""]
     if layers and "depth" in ok:
         groups += [(f"{a:g}–{b:g} m", ok[(ok.depth >= a) & (ok.depth < b)]) for a, b in layers]
     rows = []

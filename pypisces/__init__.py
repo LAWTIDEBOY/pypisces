@@ -94,7 +94,7 @@ from .chau2022 import (
 )
 from .pocflux import (
     open_poc_flux, model_poc_flux, poc_flux_matchup, poc_flux_stats, martin_b, plot_poc_flux_matchup,
-    plot_poc_flux_map, pisces_goc_sinking,
+    plot_poc_flux_map, pisces_goc_sinking, poc_flux_inventory,
 )
 from .mld import (
     open_mld_deboyer, open_mld_sallee, open_mld_sallee_trend, open_mld_atlases, mixed_layer_depth, find_model_mld, compare_mld,
@@ -103,4 +103,4 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, pocflux, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.38.0"
+__version__ = "0.38.1"

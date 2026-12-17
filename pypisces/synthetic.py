@@ -1654,7 +1654,8 @@ def add_poc_to_ptrc(path, scale=0.25, b=0.75, seed=41):
 def make_poc_flux_like(path, mesh=None, n=3000, seed=42, in_period=("2000-01-01", "2001-12-31")):
     """CSV with the layout of the global POC flux database
     (``Global_POC_Database_2026-08-14.csv``): sediment traps (deployment
-    windows of 1-400 days, 150-5000 m) and 234Th fluxes (50-200 m); 70 % of
+    windows of 1-400 days, 150-5000 m; moored, drifting or unspecified), 234Th
+    fluxes (50-200 m), CTD/rosette, corer and trawl rows (sea floor); 70 % of
     the measurements fall in ``in_period`` (the synthetic run), the others
     in 1990-2012. Flux = :func:`_poc_flux_truth` with log-normal noise."""
     import os
@@ -1667,8 +1668,12 @@ def make_poc_flux_like(path, mesh=None, n=3000, seed=42, in_period=("2000-01-01"
         lat = np.clip(la[pick] + rng.uniform(-0.8, 0.8, n), -78, 85)
     else:
         lon, lat = rng.uniform(-180, 180, n), np.degrees(np.arcsin(rng.uniform(-0.95, 0.98, n)))
-    trap = rng.random(n) < 0.6
-    depth = np.where(trap, np.exp(rng.uniform(np.log(150), np.log(5000), n)), rng.uniform(50, 200, n)).round(0)
+    u = rng.random(n)                       # kinds as in the real database
+    kind = np.select([u < 0.55, u < 0.85, u < 0.92, u < 0.97], ["trap", "thorium", "ctd", "core"], "trawl")
+    trap = kind == "trap"
+    depth = np.select([trap, kind == "thorium", kind == "ctd"],
+                      [np.exp(rng.uniform(np.log(150), np.log(5000), n)), rng.uniform(50, 200, n),
+                       rng.uniform(50, 300, n)], rng.uniform(1000, 5000, n)).round(0)
     t0, t1 = pd.Timestamp(in_period[0]), pd.Timestamp(in_period[1])
     inside = rng.random(n) < 0.7
     span_in = (t1 - t0).total_seconds()
@@ -1680,8 +1685,16 @@ def make_poc_flux_like(path, mesh=None, n=3000, seed=42, in_period=("2000-01-01"
     mid = start + (end - start) / 2
     month = np.where(trap, mid.month, start.month) + 0.5
     flux = _poc_flux_truth(lat, month, depth) * np.exp(0.35 * rng.standard_normal(n))
+    floor = np.isin(kind, ("core", "trawl"))            # sea-floor samples: not a sinking flux (much larger)
+    flux = np.where(floor, flux * 20, flux)
     land = rng.random(n) < 0.01
-    cat = np.where(trap, "Sediment trap", "Thorium")
+    cat = np.select([trap, kind == "thorium", kind == "ctd", kind == "core"],
+                    ["Sediment trap", "Thorium", "CTD/Rosette", "Corer"], "Trawl/sledge/dredge")
+    v = rng.random(n)
+    instrument = np.select([trap & (v < 0.5), trap & (v < 0.7), trap, kind == "thorium", kind == "ctd",
+                            kind == "core"],
+                           ["Mooring (long time)", "Drifter, daily", "sediment_trap", "th234", "CTD/Rosette",
+                            "Core/grab"], "Trawl/sledge/dredge")
     df = pd.DataFrame({
         "Latitude [°]": lat.round(3), "Longitude [°]": lon.round(3), "Depth [m]": depth,
         "Lat_grid [°]": np.floor(lat), "Lon_grid [°]": np.floor(lon), "Depth_grid [m]": (depth // 50) * 50,
@@ -1693,7 +1706,7 @@ def make_poc_flux_like(path, mesh=None, n=3000, seed=42, in_period=("2000-01-01"
         "Date_num": start.astype("int64") // 10**9, "Year": start.year.astype(float),
         "Month": start.month.astype(float), "Season": "",
         "POC_converted [mg/m-2/d-1]": flux.round(3), "POC_method": "", "POC_comment": "",
-        "Instrument": np.where(trap, "sediment trap", "th234"), "General_category": cat,
+        "Instrument": instrument, "General_category": cat,
         "ID_Publisher": "synthetic", "Reference": "Synthetic, P. (2026). A, test, reference with commas.",
         "Investigator": "", "POC_raw": flux.round(3), "POC_raw_sd": "", "POC_raw_unit": "mg/m**2/day",
         "POC_raw_qc": "", "Flux_total": "", "Flux_total_unit": "", "POC_short_name_PANGAEA": "",
@@ -1748,6 +1761,11 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
             make_woa(v, seamask=seamask).to_netcdf(p(f"woa_{v}00.nc"))
             make_woa(v, seamask=seamask, monthly=True).to_netcdf(p(f"woa_{v}_monthly.nc"))
         open(stamp, "w").write("synthetic tutorial files complete\n")
+    poc_stamp = p(".poc_flux_v2")                      # v2: every kind of the database (traps, 234Th, cores...)
+    if overwrite or not os.path.exists(poc_stamp):
+        make_poc_flux_like(p("pypisces_data", "poc", "Global_POC_Database_2026-08-14.csv"),
+                           mesh=xr.open_dataset(p("mesh_mask.nc")))
+        open(poc_stamp, "w").write("synthetic POC flux database v2\n")
     model = {"mesh": p("mesh_mask.nc"), "ptrc": p("ORCA2_1m_ptrc_T.nc"), "diad": p("ORCA2_1m_diad_T.nc"),
              "gridT": p("ORCA2_1m_grid_T.nc"), "gridU": p("ORCA2_1m_grid_U.nc"), "gridV": p("ORCA2_1m_grid_V.nc"),
              "icemod": p("ORCA2_1m_icemod.nc"), "ssh": p("ORCA2_1m_SSH.nc"), "diaptr": p("ORCA2_1m_diaptr.nc")}

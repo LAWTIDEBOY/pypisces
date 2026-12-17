@@ -173,7 +173,8 @@ def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, poi
         ``"auto"``: time and depth chunked to about :data:`AUTO_CHUNK_SIZE`,
         horizontal fields kept whole. ``{}``: one chunk per file and variable.
         ``None`` (default): ``"auto"`` for several files or for a file larger
-        than :data:`LAZY_THRESHOLD`; a small single file is opened without
+        than :data:`LAZY_THRESHOLD` in memory (uncompressed size of the
+        variables, from the metadata); a small single file is opened without
         dask.
     variables : list of str, optional
         Keep only these variables. They are selected in each file as it is
@@ -210,10 +211,21 @@ def open_nemo(paths, grid=None, chunks=None, variables=None, mask_land=True, poi
         raise FileNotFoundError(f"no file matches {paths!r}")
 
     def _size(f):
+        """Size of the file in memory: the larger of its size on disk and the
+        uncompressed size of its (selected) variables, read from the metadata
+        (a compressed netCDF4 file can be several times larger in memory)."""
         try:
-            return os.path.getsize(f)
+            size = os.path.getsize(f)
         except (OSError, TypeError):
             return 0
+        try:
+            kw = {k: v for k, v in kwargs.items() if k in ("engine", "group", "backend_kwargs")}
+            with xr.open_dataset(f, decode_times=False, decode_coords=False, **kw) as d:
+                names = [v for v in (variables or d.data_vars) if v in d.data_vars]
+                size = max(size, sum(d[v].size * d[v].dtype.itemsize for v in names))
+        except Exception:                  # noqa: BLE001  (not netCDF, unreadable metadata: size on disk)
+            pass
+        return size
 
     single = len(files) == 1
     if chunks is None and (not single or _size(files[0]) > LAZY_THRESHOLD):
