@@ -47,19 +47,20 @@ html_theme_options = {"source_repository": "https://github.com/LAWTIDEBOY/pypisc
 GEN = os.path.join(HERE, "_generated")
 # README section (start of its "## " title) -> group; sections not listed go to "Reference"
 GROUPS = [
-    ("Getting started", ["Install", "Data folder", "Quick start", "Observational data", "Pre-processed atlases",
-                         "Large and multi-file datasets", "Performance", "Tutorial notebook",
-                         "General assessment notebooks"]),
-    ("Plotting features", ["Maps, sections", "Polar maps", "Figure style", "Single figures"]),
-    ("Statistical analysis and operators", ["Operations on the ORCA grid", "Statistics", "Reusing regridding",
-                                            "Taylor diagrams", "Multi-model benchmark", "TEOS-10",
+    ("Getting started", ["Install", "Data folder", "Quick start", "Downloading atlases", "Data repository",
+                         "Copernicus Marine and Earthdata", "Dask and large datasets", "Performance", "Tutorial",
+                         "Assessment notebooks"]),
+    ("Plotting features", ["Maps, sections and profiles", "Figure style", "Subplots"]),
+    ("Statistical analysis and operators", ["ORCA grid operations", "Statistics", "Regridding weights",
+                                            "Taylor diagrams", "Multi-model benchmark", "T–S diagrams",
                                             "Match-ups"]),
-    ("Regionalization and masks", ["Regional masks", "RECCAP2", "MEOW and PPOW", "WWF Arctic"]),
-    ("Comparison to observational atlases", ["Time periods", "World Ocean Atlas", "Temperature and salinity", "SOCAT", "GLODAPv2",
-                                             "Air-sea CO2", "Vertical POC fluxes", "Satellite NPP",
-                                             "Mixed-layer depth", "Dissolved iron",
-                                             "Sea-ice area", "Sea-ice concentration", "Atlantic meridional",
-                                             "Currents"]),
+    ("Regionalization and masks", ["Regional masks", "RECCAP2 regions", "MEOW and PPOW",
+                                   "WWF Arctic marine ecoregions"]),
+    ("Comparison to observational atlases", ["Time periods", "World Ocean Atlas", "PHC3.0", "SOCAT",
+                                             "GLODAP bottles", "GLODAPv2.2016b mapped", "Chau et al.",
+                                             "POC flux database", "Satellite NPP", "MLD:", "Dissolved iron",
+                                             "NSIDC Sea Ice Index", "NSIDC-0051", "AMOC and RAPID",
+                                             "Altimetry and currents"]),
     ("Reference", ["Documentation", "Module layout", "Notes and caveats", "Demo and tests"]),
 ]
 NOTEBOOKS = [("examples/pypisces_tutorial.ipynb", "Tutorial notebook"),
@@ -97,9 +98,9 @@ def generate():
         slug = _slug(title)
         body = re.sub(r"\]\((?!https?://|#)([^)]+)\)", lambda m: f"]({gh}{m.group(1)})", body)
         extra = ""
-        if title.startswith("Tutorial notebook"):
+        if title.startswith("Tutorial"):
             extra = "\n```{toctree}\n:maxdepth: 1\n\nnotebooks/pypisces_tutorial\n```\n"
-        if title.startswith("General assessment"):
+        if title.startswith("Assessment notebooks"):
             extra = ("\n```{toctree}\n:maxdepth: 1\n\n" + "\n".join(
                 f"notebooks/{os.path.basename(p)[:-6]}" for p, _ in NOTEBOOKS[1:]) + "\n```\n")
         _write(os.path.join(GEN, slug + ".md"), f"# {title}\n{body}{extra}")

@@ -4,46 +4,18 @@ Lightweight Python toolkit to post-process **NEMO-PISCES** outputs directly on t
 native curvilinear **ORCA** grid (ORCA2, ORCA1, ORCA025…), built on
 numpy / scipy / xarray / matplotlib / cartopy.
 
-* **Grid geometry**: reads `mesh_mask.nc`, removes the periodic halo, keeps true
-  cell areas `e1t*e2t`, thicknesses `e3t` (partial steps), 3-D `tmask`, and
-  builds a KD-tree on the sphere (dateline, poles and north fold are handled).
-* **Diagnostics** (area/volume-weighted, mask-aware): horizontal, volume,
-  vertical (per column, over any layer with partial cells), zonal and
-  meridional reductions (binned by each cell's own lat/lon), regional masks
-  (dateline-crossing boxes, sub-basin files), climatology, anomalies, annual means.
-  Every reduction takes **`stat=`**: mean, integral, sum, std, var, rms, min, max,
-  median, any quantile, count, area/volume (see below).
-* **Sections** along any great-circle polyline (nearest or IDW).
-* **Profiles** at a point or averaged over a region; **Hovmöller** depth-time
-  and latitude-time diagrams.
-* **Regridding** to regular lon/lat grids (reusable weights, land-aware IDW or
-  nearest; optional xESMF bilinear/patch), vertical interpolation onto the
-  102 **World Ocean Atlas** levels, WOA reader, unit conversion and model-obs
-  statistics (bias, RMSE, correlation, std ratio, per depth).
-* **Regional masks**: RECCAP2-ocean regions (basins and Fay & McKinley biomes)
-  the MEOW coastal ecoregions, the PPOW pelagic provinces, a custom WWF Arctic mask (or any
-  gridded mask or polygon file) mapped onto the ORCA grid or a regular grid.
-  You can mask data, and get mean profiles, time series and totals for every
-  region in one call.
-* **TEOS-10 T–S diagrams**: conversion to Absolute Salinity / Conservative
-  Temperature with the official GSW toolbox (`gsw`), σ0…σ4 isopycnals,
-  freezing lines, scatter (coloured by any variable) or volume-weighted
-  water-mass census, several datasets/regions overlaid.
-* **Taylor diagrams**: weighted std / correlation / centred RMS statistics for
-  one or several models and one or several variables against observations.
-* **Polar maps**: `plot_map(..., polar="north"|"south")`, drawn in projected
-  coordinates (continuous across the pole and the ORCA north fold).
-* **Multi-model benchmark heat maps**: spatial, temporal, local-temporal and
-  space-time statistics of several models and variables against one
-  observational dataset, as a portrait plot.
-* **Currents on the C-grid (U/V points) vs altimetry**: U/V geometry and masks,
-  mask-aware averaging to T points, rotation from grid axes to east/north,
-  geostrophic currents from the model SSH, altimetry reader (CMEMS/DUACS
-  `ugos`/`vgos`...), vector regridding, vector correlation/veering, RMS vector
-  difference, MKE/EKE, arrow maps (incl. polar).
-* **Plots**: maps (native grid with true cell footprint, or regular grid),
-  sections, zonal/meridional means, profiles, Hovmöller, time series,
-  model/obs/bias panels.
+* **Plots**: maps on the native grid (true cell footprint, any projection, polar maps), sections along any path,
+  zonal and meridional means, profiles, Hovmöller diagrams, time series, T–S diagrams, model / observations /
+  difference panels; alone or as subplots.
+* **Grid operations**: ORCA mesh mask (halo, partial steps, areas, volumes, masks); area, volume, layer and
+  per-column operations; zonal and meridional bands; climatologies; regridding; unit conversions.
+* **Statistics**: weighted mean, integral, std, min/max, quantiles over any domain (`stat=`); model–observation bias,
+  RMSE, correlation, std ratio; match-ups with scattered data; Taylor diagrams; multi-model benchmark heat maps;
+  vector statistics for currents.
+* **Regions**: RECCAP2, MEOW/PPOW, WWF Arctic, or any gridded mask or polygon file; any diagnostic per region.
+* **Observational atlases**: WOA23, PHC3.0, SOCAT, GLODAP, CO2 fluxes, POC fluxes, satellite NPP and chlorophyll,
+  MAREDAT, MLD, dissolved iron, sea ice, RAPID, altimetry; downloaded once.
+* **Large runs**: lazy multi-file loading with dask, cached time means.
 
 ## Documentation
 
@@ -59,7 +31,7 @@ sphinx-build -b html docs docs/_build/html      # then open docs/_build/html/ind
 The pages are generated from `README.md`, `examples/*.ipynb` and the docstrings at each build: re-run the notebooks
 before committing to update their figures.
 
-## Tutorial notebook
+## Tutorial
 
 `examples/pypisces_tutorial.ipynb` walks through every feature (grid, I/O, maps,
 sections, profiles, Hovmöller, zonal/meridional means, statistics, regridding and
@@ -68,7 +40,7 @@ figure composition). It runs out of the box on synthetic ORCA2-like data; set
 `USE_SYNTHETIC = False` and fill in your paths to run it on your own simulation.
 `examples/build_notebook.py` regenerates it.
 
-## General assessment notebooks
+## Assessment notebooks
 
 `examples/assessment/` evaluates one run against observations in four notebooks, generated by
 `examples/assessment/build_assessment.py` (same setup cell as the tutorial: the run of a known machine, or the
@@ -121,7 +93,7 @@ Python environment is active (your base conda env, system Python…), where it c
 upgrade or downgrade packages used by other projects. Install pypisces in a
 dedicated environment.
 
-### Recommended: conda environment (one step)
+### Conda (recommended)
 
 cartopy, shapely, pyproj and netCDF4 rely on compiled libraries (GEOS, PROJ,
 HDF5), which conda-forge ships more reliably than pip. The provided
@@ -138,7 +110,7 @@ conda activate pypisces
 Update it after a `git pull` that changes dependencies with
 `conda env update -f environment.yml --prune`.
 
-### Manual conda environment
+### Conda, step by step
 
 ```bash
 conda create -n pypisces -c conda-forge python=3.11 \
@@ -151,7 +123,7 @@ Installing the compiled dependencies with conda **first** means pip finds them
 already there and does not pull PyPI builds of the same libraries, the usual
 cause of broken cartopy/PROJ installs.
 
-### Plain virtual environment (no conda)
+### Virtual environment
 
 ```bash
 python -m venv ~/venvs/pypisces
@@ -228,7 +200,7 @@ in `data/masks/README.md`). Every location is defined once in
 `pypisces/paths.py` (`pp.obs_path(name)`, `pp.mask_path(name)`); functions
 that need a missing mask download it on first use.
 
-### Where the input files are: `pypisces/datasets.yaml`
+### Input files: `datasets.yaml`
 
 The standard NEMO output patterns, the locations of the downloaded
 observations and the list of what to download are written once in
@@ -265,7 +237,7 @@ download:
   woa_variables: [t, s, o, n]
 ```
 
-### Putting the data elsewhere (HPC: scratch or work file systems)
+### Data on scratch (HPC)
 
 The observations take several GB (more with daily NSIDC-0051 maps), often
 too much for a home quota. Move or define the data folder once; every later
@@ -345,7 +317,7 @@ pp.plot_comparison(model.sel(depth=0), woa.sel(depth=0))
 pp.plot_comparison(model.mean("lon"), woa.mean("lon"))    # zonal-mean model/obs/bias
 ```
 
-## Maps, sections, profiles and time series
+## Maps, sections and profiles
 
 Every plot function draws on the native ORCA grid or on regular grids, alone or in a subplot (`ax=`), and returns
 `(fig, ax, ...)`; lazy inputs are computed once (`pp.compute_once`).
@@ -376,7 +348,25 @@ pp.plot_timeseries(pp.volume_mean(no3, grid, zmax=100))
 Map details (land from Natural Earth or the model mask, "no data" in white, seams, resolution of the coastlines) are
 in *Notes and caveats*; figure sizes, fonts and grids in *Figure style*.
 
-## Operations on the ORCA grid
+### Polar maps
+
+Every map can be drawn on a polar stereographic projection with `polar="north"` or `"south"` (`lat_limit=` sets
+the edge of the map):
+
+```python
+pp.plot_map(clim.isel(depth=0), polar="north", lat_limit=50)      # also polar="south"
+pp.map_comparison(clim, woa, grid, depth=0, polar="north")        # model / observations / difference
+arctic.plot(polar="north", lat_limit=45)                         # any RegionMask (categorical map)
+pp.plot_currents(geo.mean("time"), polar="north", lat_limit=60, key=0.02)   # arrows
+pp.plot_sea_ice_edge(ice.siconc.sel(time="2000-09"), grid, "north")         # 15 % ice edge
+pp.plot_nsidc0051(clim.siconc_mean.sel(month=9))                 # native NSIDC polar stereographic grid
+```
+
+On azimuthal projections the native ORCA cells are drawn in projected coordinates, so the map is continuous
+across the pole and the tripolar north fold, without wrap-around artefacts. Very distorted cells near the north fold
+may still show small artefacts: plot the regridded field (`regrid_to_regular`) for publication maps of the Arctic.
+
+## ORCA grid operations
 
 `pp.ORCAGrid.from_meshmask("mesh_mask.nc")` reads the mesh mask once (periodic halo removed, land-processor
 elimination repaired) and holds what every operation needs: positions (`lon`, `lat`; U/V/F points), cell areas
@@ -410,7 +400,7 @@ on_1deg = pp.regrid_to_regular(ds.NO3.mean("time"), grid, dlon=1, dlat=1)
 
 The `stat=` names (mean, integral, std, quantiles...) are listed in *Statistics*; regions in *Regional masks*.
 
-## World Ocean Atlas: regridding, units and statistics
+## World Ocean Atlas
 
 ```python
 woa = pp.to_model_units(pp.open_woa("woa23_n00_01", "n"),          # µmol/kg -> mmol/m3, density from WOA T/S
@@ -423,11 +413,11 @@ pp.map_comparison(clim, woa, grid, depth=100)             # model, WOA and diffe
 ```
 
 WOA23 annual (`00`), seasonal (`13`–`16`) and monthly (`01`–`12`) fields of temperature, salinity, O2, AOU, NO3, PO4
-and Si are downloaded once (*Observational data: download once*). Compare in the model units (volume
+and Si are downloaded once (*Downloading atlases*). Compare in the model units (volume
 concentrations): `to_model_units` multiplies by the seawater density of each cell. The assessment notebooks add
-Taylor diagrams, basin profiles and transects (*General assessment notebooks*).
+Taylor diagrams, basin profiles and transects (*Assessment notebooks*).
 
-## Temperature and salinity vs PHC3.0
+## PHC3.0
 
 ```python
 phc = pp.open_phc("annual")                       # Dataset temp, salt (depth, lat, lon); prints the variables used
@@ -447,7 +437,62 @@ unless the file says "in situ" (`temp.attrs["temp_kind"]`, used by
 (`pp.phc.PHC_SEASON_MONTHS`). Cite Steele, Morley and Ermold (2001), J. Climate
 14, 2079–2087.
 
-## Large and multi-file datasets (dask)
+## Copernicus Marine and Earthdata
+
+No diagnostic needs these two services: every atlas the notebooks use is downloaded from public servers or from the
+pypisces data repository (*Downloading atlases*, *Data repository*). Use them for the original files, other periods, daily maps or any other dataset they hold. Both need a
+free account and a machine that can reach them (some HPC networks block them: download on a machine with access, then
+copy the files into the data folder).
+
+### Copernicus Marine
+
+```bash
+pip install -e ".[cmems]"                 # or: conda install -c conda-forge copernicusmarine
+```
+
+```python
+pp.cmems_login()                          # once: asks for the account, saves the credentials (copernicusmarine)
+pp.cmems_find("duacs", "l4")              # search dataset IDs by keywords
+pp.cmems_subset(pp.cmems.ALTIMETRY_MONTHLY, variables=["adt", "ugos", "vgos"],
+                start_datetime="1993-01-01", end_datetime="2022-12-31",
+                bbox=(-180, 180, -80, 90))                    # -> <data>/obs/cmems/, skipped if already there
+ds = pp.cmems_open(pp.cmems.ALTIMETRY_MONTHLY, variables=["ugos", "vgos"])   # lazy, nothing downloaded
+pp.cmems_get(dataset_id, filter="*2010*")                    # original files of a dataset
+pp.download_observations(cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # with the other observations
+pp.download_chau2022()                                       # original monthly Chau et al. (2022) files
+```
+
+| what | dataset ID | read with |
+|---|---|---|
+| DUACS L4 altimetry, monthly / daily / near-real-time (ADT, SLA, geostrophic currents) | `pp.cmems.ALTIMETRY_MONTHLY`, `ALTIMETRY_DAILY`, `ALTIMETRY_NRT_DAILY` | `pp.open_altimetry` (*Altimetry and currents*) |
+| Chau et al. (2022) surface pCO2 and air-sea CO2 flux | `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008` | `pp.open_chau2022(pp.obs_dir("cmems", "chau2022"))` |
+| any other product | `pp.cmems_find(...)` | `xarray.open_dataset` |
+
+* Files go into `<data>/obs/cmems/` and are recorded in the manifest; an existing file is not downloaded again.
+* `bbox=(lon_min, lon_max, lat_min, lat_max)` and `depth=(min, max)` cut the request on the server.
+* The pre-processed Chau et al. file of the data repository is what the assessment notebooks use.
+
+### NASA Earthdata
+
+```bash
+pip install -e ".[nsidc]"                 # earthaccess
+```
+
+```python
+pp.nsidc0051_login(persist=True)          # once: writes ~/.netrc, later sessions log in silently
+pp.download_nsidc0051("north", "daily", start="1991-01-01", end="2020-12-31", source="earthdata")
+pp.download_nsidc0051(("north", "south"), "monthly", source="earthdata")   # the monthly maps from NASA
+obs = pp.open_nsidc0051(hemisphere="north", frequency="daily", monthly_means=True)
+```
+
+* Account: https://urs.earthdata.nasa.gov (free). Credentials come from `~/.netrc`, the environment variables
+  `EARTHDATA_USERNAME` / `EARTHDATA_PASSWORD`, or a prompt (`login="netrc"`, `"environment"`, `"interactive"`).
+* `source="earthdata"` is needed for the **daily** maps (the data repository holds the monthly maps only, the
+  default `source="repository"`). Files go into `<data>/obs/nsidc0051/<hemisphere>/<frequency>/`, downloaded in
+  parallel (`threads=`), skipped when already there; `dry_run=True` lists them.
+* The daily record is about 9 GB per hemisphere in memory: read it with `monthly_means=True` (*NSIDC-0051*).
+
+## Dask and large datasets
 
 `open_nemo` opens a glob pattern or a list of files with
 `xarray.open_mfdataset`, lazily through dask. Nothing is read until a result is
@@ -556,7 +601,7 @@ What changed and how to use it:
 * **Notebook fast mode.** The tutorial computes the model time means once
   (`YEARS`, `CACHE` at the end of section 1d) and reuses them everywhere.
 
-## Statistics: `stat=`
+## Statistics
 
 Every reduction has a `*_stat` version taking `stat` (a name or a list; a list
 returns a Dataset with one variable per statistic). The `*_mean` functions are
@@ -606,7 +651,7 @@ ignored. Partial cells at `zmin`/`zmax` count with their overlap thickness (for
 min/max/quantiles a cell is in if it overlaps the layer). Quantiles loop over
 time steps and levels: about 1 s per ORCA025 level for 180 latitude bins.
 
-## Observational data: download once
+## Downloading atlases
 
 ```python
 obs = pp.download_observations(                               # -> data/obs/
@@ -658,40 +703,41 @@ woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or 
 * `pp.observation_catalog(...)` lists the files without downloading.
   `dry_run=True` prints the plan. `sources=[pp.ObsSource(name, url, filename)]`
   adds any other file.
-* **Copernicus Marine** (optional: no diagnostic needs it; `pip install copernicusmarine`, free account, a machine
-  that can reach Copernicus Marine; some HPC networks filter it):
-  `pp.cmems_login()` once, then `pp.cmems_subset(dataset_id, variables,
-  start_datetime, end_datetime, bbox=..., depth=...)` (skips existing files),
-  `pp.cmems_open(...)` (lazy, no download), `pp.cmems_get(...)` (original
-  files), `pp.cmems_find("duacs", "l4")` (search dataset IDs).
+* **Copernicus Marine** and **NASA Earthdata** (optional, accounts needed): see *Copernicus Marine and Earthdata*.
 * Cite the data sources (the citation strings are in the manifest).
 
-## SOCAT fCO2, bulk CO2 fluxes and GLODAP bottles
+## SOCAT
 
 ```python
 soc = pp.open_socat("socat_v2026_monthly")                # lat/lon/time, fco2 (µatm)
 fco2_model = pp.fco2_from_pco2(pco2_model, sst)          # PISCES/CMIP pCO2 -> fugacity (Weiss 1974)
+mu = pp.matchup(fco2_model, grid, "lon", "lat", None, "time", obs="value",
+                data=pp.points_from_grid(soc.fco2))       # every SOCAT cell-month, same year and month
 flux = pp.co2_flux(fco2_sea, fco2_air, sst, sss, wind, sign="uptake")   # Wanninkhof (2014), mol m-2 s-1
+```
+
+SOCAT v2026 gridded products (1°, yearly, monthly, decadal) give the seawater **fugacity** fCO2, not fluxes.
+`fco2_from_pco2` applies the ~0.3 % virial correction to model pCO2. The gridded fCO2 is compared point by point:
+`pp.points_from_grid(soc.fco2)` turns every cell-month with data into a point for `matchup`. `co2_flux` applies the
+bulk formula F = k660 (Sc/660)^−½ K0 ΔfCO2, using the Wanninkhof (2014) transfer velocity and Schmidt number and the
+Weiss (1974) solubility.
+
+## GLODAP bottles
+
+```python
 gl = pp.open_glodap("glodap_v3_merged")                   # samples, WOCE flag 2 only
 m = pp.sample_model_at(pp.climatology(dic_umolkg), grid, gl.lon, gl.lat, gl.depth, time=gl.time)
 pp.taylor_stats(m, gl.tco2, weights=None, dims=("sample",))
 grd = pp.glodap_to_grid(gl, "tco2", dlon=1, dlat=1)     # bin means on WOA levels
 ```
 
-SOCAT gives the seawater **fugacity** fCO2, not fluxes. `co2_flux` applies the
-bulk formula F = k660 (Sc/660)^−½ K0 ΔfCO2, using the Wanninkhof (2014)
-transfer velocity and Schmidt number and the Weiss (1974) solubility.
-`fco2_from_pco2` applies the ~0.3 % virial correction. GLODAP is point data:
-compare the model at the sample positions and dates (nearest wet cell, depth
-interpolation, model month of the same year) rather than regridding. SOCAT
-gridded fCO2 is compared the same way: `pp.points_from_grid(soc.fco2)` turns
-every cell-month with data into a point for `matchup`.
-`open_glodap` strips the version prefix (`G2…`, `G3…`) and applies the WOCE
-flags (`secondary_qc=True` for the secondary-QC flag). `to_model_units`
-converts the bottle values (µmol/kg) to the model units, with the density of
+GLODAPv3 (merged master file, ~1.5 M samples, 1972–2023) is point data: compare the model at the sample positions
+and dates (nearest wet cell, depth interpolation, model month of the same year) rather than regridding (*Match-ups*).
+`open_glodap` strips the version prefix (`G2…`, `G3…`) and applies the WOCE flags (`secondary_qc=True` for the
+secondary-QC flag). `to_model_units` converts the bottle values (µmol/kg) to the model units, with the density of
 each sample when `temperature` and `salinity` are given.
 
-## GLODAPv2.2016b mapped climatology in model units
+## GLODAPv2.2016b mapped
 
 The GLODAPv2.2016b mapped climatology (Lauvset et al. 2016, 1°, 33 depth
 surfaces) holds TCO2 and pH normalised to 2002, pre-industrial TCO2
@@ -724,7 +770,7 @@ pp.glodap_mapped_in_model_units(density_kind="potential", errors=True)    # opti
   In the other direction, `pp.to_obs_units(ds.NO3, temp=T[tn], sal=T[sn])`
   with `tn, sn = pp.find_model_ts(T)` converts the model with its own density.
 
-## Air-sea CO2 fluxes: Chau et al. (2022) and Takahashi et al. (2009)
+## Chau et al. (2022) and Takahashi et al. (2009)
 
 Two observation-based products are in the pypisces data repository (group `co2`, downloaded by
 `pp.download_observations(**pp.download_settings())` into `<data>/obs/pypisces_data/co2`):
@@ -776,7 +822,7 @@ on_obs, stats = pp.compare_surface_carbon(pco2, grid, obs_c.spco2)   # space / s
   "chau2022"))`, multi-year and near-real-time joined). Not needed by any diagnostic.
 * Cite Chau et al. (2022) and the Copernicus Marine product DOI, and Takahashi et al. (2009).
 
-## Time periods of every comparison
+## Time periods
 
 Every model–observation comparison prints the periods it uses, so that a
 mismatch is visible:
@@ -807,7 +853,7 @@ mismatch is visible:
   `pp.periods.align_months(model, obs, label)` (both series on their common
   months, same time stamps), `pp.periods.month_index(model_times, obs_times)`.
 
-## Match-ups with scattered observations
+## Match-ups
 
 ```python
 obs = pd.read_csv("bottles.csv")                           # lon, lat, depth (m), time, value
@@ -856,7 +902,7 @@ saves the figure, every pair (CSV) and the statistics.
   fit, and the statistics box. It works as its own figure or in an existing
   `ax`.
 
-## Vertical POC fluxes: traps and 234Th, match-ups in space and time
+## POC flux database
 
 The **global POC flux database** of the pypisces data repository (`Global_POC_Database_2026-08-14.csv`, group `poc`,
 12 MB, downloaded by `pp.download_observations(**pp.download_settings())`) gathers sediment-trap and 234Th-derived
@@ -909,7 +955,7 @@ pp.martin_b(depth, flux)                                   # Martin et al. (1987
   `time` is the middle of the deployment window when both dates are given. Cite the original references (column
   `reference`) of the measurements you use.
 
-## Sea-ice area and extent vs NSIDC
+## NSIDC Sea Ice Index
 
 ```python
 ice = pp.open_nemo("ORCA2_1m_*_icemod.nc", grid=grid)
@@ -944,7 +990,7 @@ pp.sea_ice_area_extent(ice.siconc, grid, regions=wwf)       # per region (any Re
     concentrations give slightly different extents.
   * Passive microwave underestimates summer area.
 
-## Sea-ice concentration maps: NSIDC-0051
+## NSIDC-0051
 
 NSIDC-0051 v2, *Sea Ice Concentrations from Nimbus-7 SMMR and DMSP SSM/I-SSMIS
 Passive Microwave Data* (DiGirolamo et al. 2022, doi:10.5067/MPYG15WAA4WX): daily
@@ -986,12 +1032,7 @@ python examples/nsidc0051_climatology.py --synthetic --plot       # offline test
   needed. They are part of `pp.download_observations(**pp.download_settings())`
   (`nsidc0051: true` in `datasets.yaml`). Files already present (same size) are
   skipped; `start`/`end` select months.
-* **Optional: NASA Earthdata** (`source="earthdata"`, also for the daily maps):
-  a free NASA Earthdata Login account (https://urs.earthdata.nasa.gov), the
-  `earthaccess` client (`pip install earthaccess`, `[nsidc]` extra) and a
-  network that reaches NASA (some HPC networks block it). Credentials come from
-  `~/.netrc`, `EARTHDATA_USERNAME` / `EARTHDATA_PASSWORD` or a prompt;
-  `pp.nsidc0051_login(persist=True)` saves them. Not needed by any diagnostic.
+* **Optional: NASA Earthdata** (`source="earthdata"`, also for the daily maps): see *Copernicus Marine and Earthdata*. Not needed by any diagnostic.
 * **Decoding.** `<SENSOR>_ICECON` holds bytes 0–250 = 0–100 %, with flags 251
   (pole hole), 252 (missing), 253 (coast) and 254 (land). Days without data have
   no ICECON variable and become NaN maps. The newest sensor is used when a file
@@ -1011,7 +1052,7 @@ python examples/nsidc0051_climatology.py --synthetic --plot       # offline test
   averages daily maps into monthly means while reading, holding one month in
   memory. The full daily record otherwise needs about 9 GB per hemisphere.
 
-## Mixed-layer depth vs observed climatologies
+## MLD: de Boyer Montégut, Sallée et al.
 
 ```python
 pp.download_observations(mld=True)                         # de Boyer Montégut v2023 + Sallée et al. (2021), once
@@ -1070,7 +1111,7 @@ climatology on each atlas grid (`--from-ts` to compute the MLD from T/S,
   Montégut et al. (2004), JGR 109, C12003; Sallée et al. (2021), Nature 591,
   592–598.
 
-## Dissolved iron vs Huang et al. (2022)
+## Dissolved iron: Huang et al. (2022)
 
 ```python
 dfe = pp.open_dfe()                               # nmol/L, (month, depth, lat, lon), months 1-12
@@ -1089,7 +1130,7 @@ units attributes are swapped in the file; `open_dfe` goes by the dimension names
 `pp.convert_units(da, "nmol/L")` converts any concentration (per volume, or per
 mass with the seawater density).
 
-## Pre-processed atlases of the pypisces data repository
+## Data repository
 
 Some observational products are used after a pre-processing (averaging many
 satellite images, regridding...). These files were deposited once in a public
@@ -1118,9 +1159,9 @@ local path where to put the file by hand.
 | `rapid_transports` | `RAPID_transports_v2024-2.nc` | RAPID-MOCHA 26.5°N transports, monthly AMOC in depth space `amoc_depth_1m` (Moat et al., rapid.ac.uk) | 2004– (v2024.2) | 26.5°N | Sv |
 | `poc_database` | `Global_POC_Database_2026-08-14.csv` | global POC flux database: sediment traps and 234Th (`pp.open_poc_flux`) | dated measurements | points | mg C m⁻² d⁻¹ |
 
-## Satellite NPP, chlorophyll and MAREDAT plankton biomass
+## Satellite NPP and chlorophyll, MAREDAT
 
-Products of the pypisces data repository (see *Pre-processed atlases of the pypisces data repository*):
+Products of the pypisces data repository (see *Data repository*):
 
 ```python
 cbpm = pp.open_npp_satellite("cbpm")              # (month, lat, lon), mg C m-2 d-1
@@ -1165,7 +1206,7 @@ Notes:
   DataArray (e.g. a sum of tracers). For coccolithophores and *Phaeocystis*
   the model `PHY` holds all nanophytoplankton: an upper bound.
 
-## Atlantic meridional overturning circulation (AMOC)
+## AMOC and RAPID
 
 ```python
 V = pp.open_nemo(model_files["gridV"], grid=grid)          # meridional velocity at V points
@@ -1212,7 +1253,7 @@ pp.plot_amoc_timeseries({"offline": amoc["max"]}, obs=rapid["moc"])   # monthly 
   the "model truth"; RAPID-style geostrophic estimates from the model are
   not computed here.
 
-## TEOS-10 Θ–S_A diagrams
+## T–S diagrams (TEOS-10)
 
 Following TEOS-10 (https://www.teos-10.org), properties are expressed as
 **Absolute Salinity S_A** (g/kg) and **Conservative Temperature Θ** (°C), and
@@ -1275,11 +1316,11 @@ a custom DataArray, or unweighted (`None`). The diagram (`TaylorDiagram`
 class, usable on its own with `add_sample`) shows a quarter circle, or a half
 circle when a negative correlation occurs.
 
-## Regional masks: selecting, masking and statistics per region
+## Regional masks
 
 Every regionalisation is a `pp.RegionMask` on the target grid (the ORCA grid, or a regular observation grid):
 an integer code per cell, the region names, and diagnostics for all regions in one pass. The masks available are
-described on their own pages: *RECCAP2-ocean regions*, *MEOW and PPOW*, *WWF Arctic marine ecoregions*; any other
+described on their own pages: *RECCAP2 regions*, *MEOW and PPOW*, *WWF Arctic marine ecoregions*; any other
 gridded mask or polygon file can be used (below).
 
 ```python
@@ -1318,7 +1359,7 @@ How the masks are mapped:
   sub-string accepted: `"PEQU-E"` → `"Pacific/PEQU-E"`).
 * Region maps draw the ocean that belongs to no region in light blue, distinct from land.
 
-## RECCAP2-ocean regions
+## RECCAP2 regions
 
 The RECCAP2-ocean masks (1° netCDF from the RECCAP2-ocean shared-resources repository, downloaded into `data/masks/`
 the first time): the five open-ocean basins, the Fay & McKinley (2014) biomes of each basin and a coastal flag.
@@ -1342,7 +1383,7 @@ pp.compare(model, woa, region=sub_obs.mask("PEQU-E"))
 * The assessment notebooks use the `open_ocean` basins for Taylor diagrams and basin profiles.
 * Cite Fay & McKinley (2014) and the RECCAP2-ocean project.
 
-## MEOW and PPOW: coastal ecoregions, pelagic provinces, Arctic realm
+## MEOW and PPOW
 
 MEOW (Marine Ecoregions of the World, Spalding et al. 2007) and PPOW (Pelagic Provinces of the World, Spalding et
 al. 2012) are one UNEP-WCMC shapefile (WCMC036, 232 MEOW + 37 PPOW features, attribute `TYPE`), downloaded once into
@@ -1380,7 +1421,7 @@ pp.plot_map(arctic.where(clim.isel(depth=0)), polar="north")
 * MEOW/PPOW is under the UNEP-WCMC General Data License (contact UNEP-WCMC for commercial use). Cite Spalding et
   al. (2007, 2012).
 
-## WWF Arctic marine ecoregions (central basins included)
+## WWF Arctic marine ecoregions
 
 A second WWF regionalisation (`data/masks/WWF_Arctic.geojson`, shipped with the repository, 27 regions, fields `name`,
 `Unique_ID`, `Realm`) covers the whole Arctic Ocean: the shelf ecoregions plus
@@ -1414,7 +1455,7 @@ wwf.stat(clim, grid, ["median", "q10", "q90"])                  # any statistic 
   open-ocean outer boundaries (Norwegian Sea, Bering Sea) outwards.
 * `RegionMask.merge({new: [members]})` groups any regions of any mask.
 
-## Currents on U/V points vs altimetry
+## Altimetry and currents
 
 NEMO writes `u` at **U points** along the grid **i** axis and `v` at **V points**
 along the grid **j** axis (Arakawa C-grid). On ORCA these axes are rotated
@@ -1465,7 +1506,7 @@ pp.benchmark(models, {"u": alt.u, "v": alt.v, "speed": alt.speed})        # heat
   space, using the nearest ocean cell to each node (no interpolation over land),
   and scaled so the 95th-percentile speed spans one arrow spacing.
 
-## Multi-model benchmark heat map
+## Multi-model benchmark
 
 ```python
 # every field on the observation grid with a time-like dim (e.g. monthly climatology)
@@ -1495,24 +1536,6 @@ the multi-model median of each row (Gleckler et al. 2008; blue = better), the ra
 (ties share a rank), or values normalised per row. Points without temporal
 variability in the observations are left out of `time_local`.
 
-## Polar maps
-
-Every map can be drawn on a polar stereographic projection with `polar="north"` or `"south"` (`lat_limit=` sets
-the edge of the map):
-
-```python
-pp.plot_map(clim.isel(depth=0), polar="north", lat_limit=50)      # also polar="south"
-pp.map_comparison(clim, woa, grid, depth=0, polar="north")        # model / observations / difference
-arctic.plot(polar="north", lat_limit=45)                         # any RegionMask (categorical map)
-pp.plot_currents(geo.mean("time"), polar="north", lat_limit=60, key=0.02)   # arrows
-pp.plot_sea_ice_edge(ice.siconc.sel(time="2000-09"), grid, "north")         # 15 % ice edge
-pp.plot_nsidc0051(clim.siconc_mean.sel(month=9))                 # native NSIDC polar stereographic grid
-```
-
-On azimuthal projections the native ORCA cells are drawn in projected coordinates, so the map is continuous
-across the pole and the tripolar north fold, without wrap-around artefacts. Very distorted cells near the north fold
-may still show small artefacts: plot the regridded field (`regrid_to_regular`) for publication maps of the Arctic.
-
 ## Figure style
 
 pypisces sets readable defaults when it is imported (`pp.PLOT_STYLE`, matplotlib rcParams): 13 pt text (titles 14,
@@ -1529,7 +1552,7 @@ pp.set_style("matplotlib")         # back to the matplotlib defaults
 
 `PYPISCES_STYLE=matplotlib` in the environment keeps the matplotlib defaults at import.
 
-## Single figures or subplots
+## Subplots
 
 Every plot function creates its own figure when called alone, or draws into an
 existing subplot with `ax=` (and/or `fig=`), and returns `(fig, ax, ...)`.
@@ -1551,7 +1574,7 @@ fig, ax = pp.plot_profile(prof, fig=existing_figure)    # one axes filling a giv
 `pp.plotting.get_fig_ax(ax, fig, figsize, projection=None, polar=False)` gives
 the same behaviour to your own plotting functions.
 
-## Reusing regridding weights
+## Regridding weights
 
 For many fields on the same target grid, build the weights once:
 
