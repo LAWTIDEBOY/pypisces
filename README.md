@@ -45,6 +45,20 @@ numpy / scipy / xarray / matplotlib / cartopy.
   sections, zonal/meridional means, profiles, Hovmöller, time series,
   model/obs/bias panels.
 
+## Documentation
+
+The full documentation (this README split by topic, the executed tutorial and assessment notebooks, and the API
+reference generated from the docstrings) is built with Sphinx from `docs/` and published on Read the Docs
+(`.readthedocs.yaml`). To build it locally:
+
+```bash
+pip install -e ".[docs]"
+sphinx-build -b html docs docs/_build/html      # then open docs/_build/html/index.html
+```
+
+The pages are generated from `README.md`, `examples/*.ipynb` and the docstrings at each build: re-run the notebooks
+before committing to update their figures.
+
 ## Tutorial notebook
 
 `examples/pypisces_tutorial.ipynb` walks through every feature (grid, I/O, maps,

@@ -103,7 +103,7 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, pocflux, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.39.0"
+__version__ = "0.39.1"
 
 import os as _os
 from .plotting import set_style, STYLE as PLOT_STYLE
