@@ -1721,7 +1721,8 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
   `scale` = `"auto"`, `"110m"`, `"50m"`, `"10m"`.
 * Model and observations must be on the same grid for Taylor statistics: regrid
   the model first (`regrid_like` / `RegularRegridder` + `interp_depth`).
-* Vector (U/V) points are not treated; the toolkit targets T-point tracers and diagnostics.
+* U/V-point fields are drawn at their own positions (`plot_map`), but the statistics and regridding assume T points:
+  move velocities to T points first (`uv_to_t`, `geo_currents`).
 
 ## Demo and tests
 
