@@ -2705,3 +2705,15 @@ def test_plot_map_uv_points(grid):
         plt.close(fig)
     with pytest.raises(ValueError):
         pp.plotting._on_point(raw, grid, "W")
+
+
+def test_orca_regridder_roundtrip(grid, files):
+    woa = pp.open_woa(files["woa_n"], "n")
+    og = pp.OrcaRegridder(woa.lon, woa.lat, grid)
+    o = og(woa)
+    assert o.dims == ("depth", "y", "x") and o.attrs["grid_point"] == "T"
+    assert int(o.isel(depth=0).notnull().sum()) == int(grid.mask2d.sum())
+    back = pp.regrid_like(o, grid, woa).isel(depth=0)
+    d = (back - woa.isel(depth=0))
+    assert float(np.sqrt((d ** 2).mean())) < 0.3 * float(woa.isel(depth=0).std())
+    assert og(woa.isel(depth=0), depth=False).dims == ("y", "x")

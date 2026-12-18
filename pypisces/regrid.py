@@ -1,5 +1,5 @@
 """
-Interpolation from the curvilinear ORCA grid to regular lon/lat grids
+Interpolation from the curvilinear ORCA grid to regular lon/lat grids and back
 (e.g. World Ocean Atlas 1deg / 0.25deg) and to standard depth levels.
 
 The default backend is pure numpy/scipy: a KD-tree on the unit sphere
@@ -168,6 +168,61 @@ class RegularRegridder:
             return self._interp(da, ("lat", "lon"), coords)
         ds_in = da.assign_coords(lon=self.grid.lon, lat=self.grid.lat)
         return self._interp(ds_in, skipna=True, na_thres=0.5).assign_attrs(da.attrs)
+
+
+class OrcaRegridder:
+    """Regrid fields of a regular lon/lat grid (an atlas, a satellite product)
+    onto the ORCA grid, reusing the weights: the reverse of
+    :class:`RegularRegridder`.
+
+    Each ORCA cell takes the inverse-distance weighted mean of the ``k``
+    nearest source points (``method="idw"``) or the nearest one
+    (``"nearest"``); source NaN (land, no data) are skipped and the weights
+    renormalised, so coastal model cells are filled from the nearest ocean
+    points. The result is masked with the ORCA mask of ``point`` (T, U or V)
+    and, with ``depth=True``, interpolated to the model levels first.
+
+    Examples
+    --------
+    >>> og = OrcaRegridder(woa.lon, woa.lat, grid)       # weights once
+    >>> no3_orca = og(woa_no3)                           # (depth, y, x) on the model levels
+    >>> og(woa_t.isel(depth=0), depth=False)             # 2-D field
+    """
+
+    def __init__(self, lon, lat, grid, method="idw", k=4, max_dist_km="auto", point="T", power=2.0):
+        self.lon = np.asarray(lon, float)
+        self.lat = np.asarray(lat, float)
+        self.grid, self.point = grid, point.upper()
+        if self.lon.ndim == 1:
+            LON, LAT = np.meshgrid(self.lon, self.lat)
+        else:
+            LON, LAT = self.lon, self.lat
+        if max_dist_km == "auto":
+            sp = _spacing_km(self.lon, self.lat) if self.lon.ndim == 1 else grid.nominal_resolution_km
+            max_dist_km = 2.5 * max(grid.nominal_resolution_km, sp)
+        dlon, dlat = grid.lonlat(self.point)
+        self._interp = PointInterpolator(LON, LAT, dlon.values, dlat.values, method=method, k=k, power=power,
+                                         max_dist_km=max_dist_km, nearest_mask=False)
+
+    def __call__(self, da, depth=True):
+        ydim, xdim = ("lat", "lon") if "lat" in da.dims else da.dims[-2:]
+        src = da.rename({ydim: "y", xdim: "x"}).drop_vars(["lon", "lat", "y", "x"], errors="ignore")
+        out = self._interp(src, ("y_orca", "x_orca")).rename({"y_orca": "y", "x_orca": "x"})
+        lo, la = self.grid.lonlat(self.point)
+        out = out.assign_coords(lon=(("y", "x"), lo.values), lat=(("y", "x"), la.values))
+        if depth and "depth" in out.dims and "depth" in da.coords:
+            out = out.assign_coords(depth=da["depth"].values)
+            out = interp_depth(out, self.grid.depth.values).assign_coords(depth=self.grid.depth.values)
+        if "depth" not in out.dims or out.sizes["depth"] == self.grid.ds.sizes["depth"]:
+            out = self.grid.wet(out.assign_attrs(grid_point=self.point), self.point)
+        return out.assign_attrs(da.attrs, grid_point=self.point)
+
+
+def regrid_to_orca(da, grid, lon=None, lat=None, method="idw", depth=True, **kwargs):
+    """One-shot helper around :class:`OrcaRegridder` (regular grid -> ORCA)."""
+    lon = da["lon"].values if lon is None else lon
+    lat = da["lat"].values if lat is None else lat
+    return OrcaRegridder(lon, lat, grid, method=method, **kwargs)(da, depth=depth)
 
 
 def _spacing_km(lon, lat):

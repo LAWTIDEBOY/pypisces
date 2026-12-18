@@ -51,7 +51,7 @@ GROUPS = [
                          "Dask and large datasets", "Performance", "Tutorial",
                          "Assessment notebooks"]),
     ("Plotting features", ["Maps, sections and profiles", "Figure style", "Subplots"]),
-    ("Statistical analysis and operators", ["ORCA grid operations", "Statistics", "Regridding weights",
+    ("Statistical analysis and operators", ["ORCA grid operations", "Interpolations", "Statistics",
                                             "Taylor diagrams", "Multi-model benchmark", "T–S diagrams",
                                             "Match-ups"]),
     ("Regionalization and masks", ["Regional masks", "RECCAP2 regions", "MEOW and PPOW",

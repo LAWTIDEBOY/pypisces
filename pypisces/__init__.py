@@ -28,7 +28,7 @@ from .diagnostics import (
 from .stats import BASIC_STATS
 from .sections import section, zonal_section, meridional_section, great_circle_path
 from .regrid import (
-    WOA_DEPTHS, PointInterpolator, RegularRegridder, regrid_to_regular, regrid_like, interp_depth, regular_axes,
+    WOA_DEPTHS, PointInterpolator, RegularRegridder, OrcaRegridder, regrid_to_orca, regrid_to_regular, regrid_like, interp_depth, regular_axes,
 )
 from . import periods
 from . import phc, dfe
@@ -103,7 +103,7 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, pocflux, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.40.0"
+__version__ = "0.41.0"
 
 import os as _os
 from .plotting import set_style, STYLE as PLOT_STYLE

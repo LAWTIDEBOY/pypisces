@@ -8,7 +8,7 @@ numpy / scipy / xarray / matplotlib / cartopy.
   zonal and meridional means, profiles, Hovmöller diagrams, time series, T–S diagrams, model / observations /
   difference panels; alone or as subplots.
 * **Grid operations**: ORCA mesh mask (halo, partial steps, areas, volumes, masks); area, volume, layer and
-  per-column operations; zonal and meridional bands; climatologies; regridding; unit conversions.
+  per-column operations; zonal and meridional bands; climatologies; interpolation ORCA ↔ regular grids; unit conversions.
 * **Statistics**: weighted mean, integral, std, min/max, quantiles over any domain (`stat=`); model–observation bias,
   RMSE, correlation, std ratio; match-ups with scattered data; Taylor diagrams; multi-model benchmark heat maps;
   vector statistics for currents.
@@ -539,7 +539,7 @@ elimination repaired) and holds what every operation needs: positions (`lon`, `l
 | boxes and basins | `grid.region_mask(lon_min, lon_max, lat_min, lat_max)` (dateline-safe), `grid.load_basins("subbasins.nc")` | |
 | sections | `section(da, grid, points)`, `zonal_section(da, grid, lat)`, `meridional_section(da, grid, lon)` | nearest cell or inverse distance |
 | profiles, Hovmöller | `profile(da, grid, lon=, lat=)`, `hovmoller`, `lat_time_hovmoller` | |
-| regridding | `RegularRegridder(grid, lon=, lat=)` (weights built once), `regrid_to_regular(da, grid, dlon, dlat)`, `regrid_like(da, grid, obs)` | land-aware IDW or nearest; optional xESMF |
+| regridding (ORCA ↔ regular) | `RegularRegridder`, `OrcaRegridder`, `regrid_to_regular`, `regrid_to_orca`, `regrid_like` (*Interpolations*) | land-aware IDW or nearest; optional xESMF |
 | vertical interpolation | `interp_depth(da, depths)`, `WOA_DEPTHS` | linear between levels |
 | units | `convert_units`, `to_mol_m3`, `to_model_units`, `to_obs_units`, `seawater_density` | TEOS-10 density |
 
@@ -700,6 +700,38 @@ What changed and how to use it:
   chunks, `--only regrid,ts` runs some steps.
 * **Notebook fast mode.** The tutorial computes the model time means once
   (`YEARS`, `CACHE` at the end of section 1d) and reuses them everywhere.
+
+## Interpolations
+
+Weights are computed once (k-d tree on the sphere: no problem at the dateline, the poles or the north fold) and
+reused for every level and time step; land and NaN of the source are skipped and the weights renormalised.
+
+| direction | reusable weights | one shot |
+|---|---|---|
+| ORCA → regular grid | `rg = pp.RegularRegridder(grid, lon=, lat=)` or `(grid, dlon=1, dlat=1)`, then `rg(da)` | `regrid_to_regular(da, grid, dlon, dlat)`, `regrid_like(da, grid, obs)` (+ levels and mask of `obs`) |
+| regular grid → ORCA | `og = pp.OrcaRegridder(obs.lon, obs.lat, grid, point="T")`, then `og(obs)` | `regrid_to_orca(obs, grid)` |
+| vertical | | `interp_depth(da, depths)`, `WOA_DEPTHS` |
+
+```python
+rg = pp.RegularRegridder(grid, lon=woa.lon, lat=woa.lat)    # ORCA -> WOA grid, weights once
+no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)                   # every variable, level and time step
+og = pp.OrcaRegridder(woa.lon, woa.lat, grid)              # WOA grid -> ORCA, weights once
+woa_on_orca = og(woa_no3)                                  # (depth, y, x) on the model levels, model mask
+pp.plot_map(ds.NO3.isel(time=0, depth=0) - woa_on_orca.isel(depth=0))   # bias on the native grid
+og(sst_obs, depth=False)                                   # 2-D field
+pp.regrid_like(clim, grid, woa)                            # ORCA -> obs grid, obs levels and obs mask
+```
+
+* Methods: `"idw"` (inverse-distance weights of the `k`=4 nearest points, default) or `"nearest"`; with xESMF
+  installed, `RegularRegridder(..., method="bilinear" / "patch")`. `max_dist_km` (default ~1.5–2.5 grid spacings)
+  leaves points far from any source empty.
+* ORCA → regular: `nearest_mask=True` (default) leaves a point empty when its nearest model cell has no value at
+  that level (below the sea floor), instead of filling it from deeper neighbours.
+* Regular → ORCA: coastal model cells on the observation land take the nearest observed ocean points; the result
+  gets the model mask (`point="U"`/`"V"` for the U/V masks and positions) and, for 3-D fields, the model levels
+  (`depth=False` keeps the source levels).
+* `pp.PointInterpolator` (any source points to any target points) is the common engine; its `matrix` is the sparse
+  weight matrix.
 
 ## Statistics
 
@@ -1598,15 +1630,6 @@ fig, ax = pp.plot_profile(prof, fig=existing_figure)    # one axes filling a giv
 `pp.plotting.get_fig_ax(ax, fig, figsize, projection=None, polar=False)` gives
 the same behaviour to your own plotting functions.
 
-## Regridding weights
-
-For many fields on the same target grid, build the weights once:
-
-```python
-rg = pp.RegularRegridder(grid, lon=woa.lon, lat=woa.lat, method="idw", k=4)
-no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
-```
-
 ## Module layout
 
 | module | content |
@@ -1618,7 +1641,7 @@ no3_1deg, o2_1deg = rg(ds.NO3), rg(ds.O2)
 | `stats.py` | weighted statistics kernels (mean, integral, std, quantiles…) used by every reduction |
 | `diagnostics.py` | horizontal/volume/vertical/zonal/meridional/time statistics, profiles, Hovmöller |
 | `sections.py` | great-circle sections, zonal/meridional sections |
-| `regrid.py` | `RegularRegridder`, `regrid_like`, `interp_depth`, `WOA_DEPTHS` |
+| `regrid.py` | `RegularRegridder` (ORCA → regular), `OrcaRegridder` (regular → ORCA), `regrid_like`, `regrid_to_orca`, `interp_depth`, `WOA_DEPTHS` |
 | `obs.py` | `open_woa`, `to_model_units`, `to_obs_units`, `to_mol_m3`, `parse_units`, `woa_in_model_units`, `seawater_density`, `compare` |
 | `glodap_mapped.py` | GLODAPv2.2016b mapped climatology: `open_glodap_mapped`, `glodap_mapped_in_model_units` |
 | `mld.py` | MLD atlases, `mixed_layer_depth`, `compare_mld`, MLD plots |
