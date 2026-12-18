@@ -48,7 +48,7 @@ GEN = os.path.join(HERE, "_generated")
 # README section (start of its "## " title) -> group; sections not listed go to "Reference"
 GROUPS = [
     ("Getting started", ["Install", "Data and downloads", "Quick start",
-                         "Copernicus Marine and Earthdata", "Dask and large datasets", "Performance", "Tutorial",
+                         "Dask and large datasets", "Performance", "Tutorial",
                          "Assessment notebooks"]),
     ("Plotting features", ["Maps, sections and profiles", "Figure style", "Subplots"]),
     ("Statistical analysis and operators", ["ORCA grid operations", "Statistics", "Regridding weights",

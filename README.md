@@ -252,7 +252,7 @@ woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or 
 * `pp.observation_catalog(...)` lists the files without downloading.
   `dry_run=True` prints the plan. `sources=[pp.ObsSource(name, url, filename)]`
   adds any other file.
-* **Copernicus Marine** and **NASA Earthdata** (optional, accounts needed): see *Copernicus Marine and Earthdata*.
+* **Copernicus Marine** and **NASA Earthdata** (optional, accounts needed): see *Optional downloads* below.
 * Cite the data sources (the citation strings are in the manifest).
 
 ### Data repository (pre-processed atlases)
@@ -283,6 +283,61 @@ local path where to put the file by hand.
 | `co2flux_takahashi2009` | `CO2flux2018Takahashi2009.txt` | Takahashi et al. (2009, Deep-Sea Res. II, doi:10.1016/j.dsr2.2008.12.009) air-sea CO2 flux, LDEO (sea-to-air positive in the file) | annual climatology, reference year 2000 | 4° × 5° | mol C m⁻² yr⁻¹ |
 | `rapid_transports` | `RAPID_transports_v2024-2.nc` | RAPID-MOCHA 26.5°N transports, monthly AMOC in depth space `amoc_depth_1m` (Moat et al., rapid.ac.uk) | 2004– (v2024.2) | 26.5°N | Sv |
 | `poc_database` | `Global_POC_Database_2026-08-14.csv` | global POC flux database: sediment traps and 234Th (`pp.open_poc_flux`) | dated measurements | points | mg C m⁻² d⁻¹ |
+
+### Optional downloads: Copernicus Marine and Earthdata
+
+No diagnostic needs these two services: every atlas the notebooks use is downloaded from public servers or from the
+pypisces data repository (above). Use them for the original files, other periods, daily maps or any other dataset they hold. Both need a
+free account and a machine that can reach them (some HPC networks block them: download on a machine with access, then
+copy the files into the data folder).
+
+#### Copernicus Marine
+
+```bash
+pip install -e ".[cmems]"                 # or: conda install -c conda-forge copernicusmarine
+```
+
+```python
+pp.cmems_login()                          # once: asks for the account, saves the credentials (copernicusmarine)
+pp.cmems_find("duacs", "l4")              # search dataset IDs by keywords
+pp.cmems_subset(pp.cmems.ALTIMETRY_MONTHLY, variables=["adt", "ugos", "vgos"],
+                start_datetime="1993-01-01", end_datetime="2022-12-31",
+                bbox=(-180, 180, -80, 90))                    # -> <data>/obs/cmems/, skipped if already there
+ds = pp.cmems_open(pp.cmems.ALTIMETRY_MONTHLY, variables=["ugos", "vgos"])   # lazy, nothing downloaded
+pp.cmems_get(dataset_id, filter="*2010*")                    # original files of a dataset
+pp.download_observations(cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # with the other observations
+pp.download_chau2022()                                       # original monthly Chau et al. (2022) files
+```
+
+| what | dataset ID | read with |
+|---|---|---|
+| DUACS L4 altimetry, monthly / daily / near-real-time (ADT, SLA, geostrophic currents) | `pp.cmems.ALTIMETRY_MONTHLY`, `ALTIMETRY_DAILY`, `ALTIMETRY_NRT_DAILY` | `pp.open_altimetry` (*Altimetry and currents*) |
+| Chau et al. (2022) surface pCO2 and air-sea CO2 flux | `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008` | `pp.open_chau2022(pp.obs_dir("cmems", "chau2022"))` |
+| any other product | `pp.cmems_find(...)` | `xarray.open_dataset` |
+
+* Files go into `<data>/obs/cmems/` and are recorded in the manifest; an existing file is not downloaded again.
+* `bbox=(lon_min, lon_max, lat_min, lat_max)` and `depth=(min, max)` cut the request on the server.
+* The pre-processed Chau et al. file of the data repository is what the assessment notebooks use.
+
+#### NASA Earthdata
+
+```bash
+pip install -e ".[nsidc]"                 # earthaccess
+```
+
+```python
+pp.nsidc0051_login(persist=True)          # once: writes ~/.netrc, later sessions log in silently
+pp.download_nsidc0051("north", "daily", start="1991-01-01", end="2020-12-31", source="earthdata")
+pp.download_nsidc0051(("north", "south"), "monthly", source="earthdata")   # the monthly maps from NASA
+obs = pp.open_nsidc0051(hemisphere="north", frequency="daily", monthly_means=True)
+```
+
+* Account: https://urs.earthdata.nasa.gov (free). Credentials come from `~/.netrc`, the environment variables
+  `EARTHDATA_USERNAME` / `EARTHDATA_PASSWORD`, or a prompt (`login="netrc"`, `"environment"`, `"interactive"`).
+* `source="earthdata"` is needed for the **daily** maps (the data repository holds the monthly maps only, the
+  default `source="repository"`). Files go into `<data>/obs/nsidc0051/<hemisphere>/<frequency>/`, downloaded in
+  parallel (`threads=`), skipped when already there; `dry_run=True` lists them.
+* The daily record is about 9 GB per hemisphere in memory: read it with `monthly_means=True` (*NSIDC-0051*).
 
 ### Input files: `datasets.yaml`
 
@@ -520,61 +575,6 @@ unless the file says "in situ" (`temp.attrs["temp_kind"]`, used by
 `to_teos10`). Compare each season with the model mean of the same months
 (`pp.phc.PHC_SEASON_MONTHS`). Cite Steele, Morley and Ermold (2001), J. Climate
 14, 2079–2087.
-
-## Copernicus Marine and Earthdata
-
-No diagnostic needs these two services: every atlas the notebooks use is downloaded from public servers or from the
-pypisces data repository (*Data and downloads*). Use them for the original files, other periods, daily maps or any other dataset they hold. Both need a
-free account and a machine that can reach them (some HPC networks block them: download on a machine with access, then
-copy the files into the data folder).
-
-### Copernicus Marine
-
-```bash
-pip install -e ".[cmems]"                 # or: conda install -c conda-forge copernicusmarine
-```
-
-```python
-pp.cmems_login()                          # once: asks for the account, saves the credentials (copernicusmarine)
-pp.cmems_find("duacs", "l4")              # search dataset IDs by keywords
-pp.cmems_subset(pp.cmems.ALTIMETRY_MONTHLY, variables=["adt", "ugos", "vgos"],
-                start_datetime="1993-01-01", end_datetime="2022-12-31",
-                bbox=(-180, 180, -80, 90))                    # -> <data>/obs/cmems/, skipped if already there
-ds = pp.cmems_open(pp.cmems.ALTIMETRY_MONTHLY, variables=["ugos", "vgos"])   # lazy, nothing downloaded
-pp.cmems_get(dataset_id, filter="*2010*")                    # original files of a dataset
-pp.download_observations(cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # with the other observations
-pp.download_chau2022()                                       # original monthly Chau et al. (2022) files
-```
-
-| what | dataset ID | read with |
-|---|---|---|
-| DUACS L4 altimetry, monthly / daily / near-real-time (ADT, SLA, geostrophic currents) | `pp.cmems.ALTIMETRY_MONTHLY`, `ALTIMETRY_DAILY`, `ALTIMETRY_NRT_DAILY` | `pp.open_altimetry` (*Altimetry and currents*) |
-| Chau et al. (2022) surface pCO2 and air-sea CO2 flux | `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008` | `pp.open_chau2022(pp.obs_dir("cmems", "chau2022"))` |
-| any other product | `pp.cmems_find(...)` | `xarray.open_dataset` |
-
-* Files go into `<data>/obs/cmems/` and are recorded in the manifest; an existing file is not downloaded again.
-* `bbox=(lon_min, lon_max, lat_min, lat_max)` and `depth=(min, max)` cut the request on the server.
-* The pre-processed Chau et al. file of the data repository is what the assessment notebooks use.
-
-### NASA Earthdata
-
-```bash
-pip install -e ".[nsidc]"                 # earthaccess
-```
-
-```python
-pp.nsidc0051_login(persist=True)          # once: writes ~/.netrc, later sessions log in silently
-pp.download_nsidc0051("north", "daily", start="1991-01-01", end="2020-12-31", source="earthdata")
-pp.download_nsidc0051(("north", "south"), "monthly", source="earthdata")   # the monthly maps from NASA
-obs = pp.open_nsidc0051(hemisphere="north", frequency="daily", monthly_means=True)
-```
-
-* Account: https://urs.earthdata.nasa.gov (free). Credentials come from `~/.netrc`, the environment variables
-  `EARTHDATA_USERNAME` / `EARTHDATA_PASSWORD`, or a prompt (`login="netrc"`, `"environment"`, `"interactive"`).
-* `source="earthdata"` is needed for the **daily** maps (the data repository holds the monthly maps only, the
-  default `source="repository"`). Files go into `<data>/obs/nsidc0051/<hemisphere>/<frequency>/`, downloaded in
-  parallel (`threads=`), skipped when already there; `dry_run=True` lists them.
-* The daily record is about 9 GB per hemisphere in memory: read it with `monthly_means=True` (*NSIDC-0051*).
 
 ## Dask and large datasets
 
@@ -1061,7 +1061,7 @@ python examples/nsidc0051_climatology.py --synthetic --plot       # offline test
   needed. They are part of `pp.download_observations(**pp.download_settings())`
   (`nsidc0051: true` in `datasets.yaml`). Files already present (same size) are
   skipped; `start`/`end` select months.
-* **Optional: NASA Earthdata** (`source="earthdata"`, also for the daily maps): see *Copernicus Marine and Earthdata*. Not needed by any diagnostic.
+* **Optional: NASA Earthdata** (`source="earthdata"`, also for the daily maps): see *Data and downloads*, optional downloads. Not needed by any diagnostic.
 * **Decoding.** `<SENSOR>_ICECON` holds bytes 0–250 = 0–100 %, with flags 251
   (pole hole), 252 (missing), 253 (coast) and 254 (land). Days without data have
   no ICECON variable and become NaN maps. The newest sensor is used when a file
