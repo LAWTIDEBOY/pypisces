@@ -19,6 +19,10 @@ numpy / scipy / xarray / matplotlib / cartopy.
 
 ## Documentation
 
+Search the functions from Python with `pp.search("keyword")` (names and docstrings) or
+`pp.functions()` (table of all of them); the documentation has the same inventory with a filter box
+(*Function inventory*, in the API reference) and full-text search.
+
 The full documentation (this README split by topic, the executed tutorial and assessment notebooks, and the API
 reference generated from the docstrings) is built with Sphinx from `docs/` and published on Read the Docs
 (`.readthedocs.yaml`). To build it locally:
@@ -311,7 +315,7 @@ pp.download_chau2022()                                       # original monthly 
 
 | what | dataset ID | read with |
 |---|---|---|
-| DUACS L4 altimetry, monthly / daily / near-real-time (ADT, SLA, geostrophic currents) | `pp.cmems.ALTIMETRY_MONTHLY`, `ALTIMETRY_DAILY`, `ALTIMETRY_NRT_DAILY` | `pp.open_altimetry` (*Altimetry and currents*) |
+| DUACS L4 altimetry, monthly / daily / near-real-time (ADT, SLA, geostrophic currents) | `pp.cmems.ALTIMETRY_MONTHLY`, `ALTIMETRY_DAILY`, `ALTIMETRY_NRT_DAILY` | `pp.open_altimetry` (*Ocean currents and altimetry*) |
 | Chau et al. (2022) surface pCO2 and air-sea CO2 flux | `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008` | `pp.open_chau2022(pp.obs_dir("cmems", "chau2022"))` |
 | any other product | `pp.cmems_find(...)` | `xarray.open_dataset` |
 
@@ -501,7 +505,7 @@ pp.plot_map(v_array, grid=grid, point="V", polar="north")
 ```
 
 `point` defaults to the `grid_point` attribute set by `open_nemo` (`point=` forces it there too). For east/north
-components on T points use `pp.geo_currents` (*Altimetry and currents*).
+components on T points use `pp.geo_currents` (*Ocean currents and altimetry*).
 
 ### Polar maps
 
@@ -1511,7 +1515,7 @@ wwf.stat(clim, grid, ["median", "q10", "q90"])                  # any statistic 
   open-ocean outer boundaries (Norwegian Sea, Bering Sea) outwards.
 * `RegionMask.merge({new: [members]})` groups any regions of any mask.
 
-## Altimetry and currents
+## Ocean currents and altimetry
 
 NEMO writes `u` at **U points** along the grid **i** axis and `v` at **V points**
 along the grid **j** axis (Arakawa C-grid). On ORCA these axes are rotated
@@ -1670,6 +1674,7 @@ the same behaviour to your own plotting functions.
 | `seaice.py` | `sea_ice_area_extent`, NSIDC readers (`open_nsidc_daily`, `open_nsidc_monthly`, `load_nsidc`), `compare_sea_ice`, `plot_sea_ice`, `plot_sea_ice_edge` |
 | `naturalearth.py` | Natural Earth land/coastlines used when on disk; `download_natural_earth` |
 | `plotting.py` | all plots (incl. `plot_regions`); `set_style` / `STYLE` (figure style); `MAP_DEFAULTS` to configure coastlines/land/seam; `compute_once` |
+| `inventory.py` | `functions` (table of the public functions), `search` (keyword search in names and docstrings) |
 | `synthetic.py` | synthetic test cases: simple or tripolar ORCA2-like grids (real coastlines from a sea mask), ptrc_T/grid_T, annual and monthly WOA-like files |
 
 ## Notes and caveats

@@ -2717,3 +2717,12 @@ def test_orca_regridder_roundtrip(grid, files):
     d = (back - woa.isel(depth=0))
     assert float(np.sqrt((d ** 2).mean())) < 0.3 * float(woa.isel(depth=0).std())
     assert og(woa.isel(depth=0), depth=False).dims == ("y", "x")
+
+
+def test_inventory_search(capsys):
+    tab = pp.functions()
+    assert {"OrcaRegridder", "plot_map", "search"} <= set(tab.index)
+    assert (tab["summary"].str.len() > 0).all()          # every public function is documented
+    hits = pp.search("regrid", "orca")
+    assert "OrcaRegridder" in hits and "pp.OrcaRegridder(" in capsys.readouterr().out
+    assert pp.search("no-such-keyword-xyz", show=False) == []

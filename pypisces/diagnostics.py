@@ -117,6 +117,7 @@ def volume_stat(da, grid, stat="mean", region=None, zmin=None, zmax=None):
 
 
 def volume_mean(da, grid, region=None, zmin=None, zmax=None):
+    """Volume-weighted mean over the region and the ``zmin``-``zmax`` layer (shortcut of :func:`volume_stat`)."""
     return volume_stat(da, grid, "mean", region, zmin, zmax)
 
 
@@ -131,6 +132,7 @@ def vertical_stat(da, grid, stat="mean", zmin=None, zmax=None):
 
 
 def vertical_mean(da, grid, zmin=None, zmax=None):
+    """Thickness-weighted mean of each water column between ``zmin`` and ``zmax`` (shortcut of :func:`vertical_stat`)."""
     return vertical_stat(da, grid, "mean", zmin, zmax)
 
 
@@ -185,6 +187,7 @@ def zonal_stat(da, grid, stat="mean", dlat=1.0, lat_bins=None, region=None):
 
 
 def zonal_mean(da, grid, dlat=1.0, lat_bins=None, region=None):
+    """Area-weighted mean in latitude bands of ``dlat`` degrees (shortcut of :func:`zonal_stat`)."""
     return zonal_stat(da, grid, "mean", dlat, lat_bins, region)
 
 
@@ -198,6 +201,7 @@ def meridional_stat(da, grid, stat="mean", dlon=1.0, lon_bins=None, region=None,
 
 
 def meridional_mean(da, grid, dlon=1.0, lon_bins=None, region=None, lon0=-180.0):
+    """Area-weighted mean in longitude bands of ``dlon`` degrees (shortcut of :func:`meridional_stat`)."""
     return meridional_stat(da, grid, "mean", dlon, lon_bins, region, lon0)
 
 

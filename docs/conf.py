@@ -60,7 +60,7 @@ GROUPS = [
                                              "GLODAP", "CO₂ fluxes",
                                              "Export flux", "Productivity", "MLD:", "Dissolved iron",
                                              "Sea ice", "AMOC and RAPID",
-                                             "Altimetry and currents"]),
+                                             "Ocean currents"]),
     ("Reference", ["Documentation", "Module layout", "Notes and caveats", "Demo and tests"]),
 ]
 NOTEBOOKS = [("examples/pypisces_tutorial.ipynb", "Tutorial notebook"),
@@ -124,10 +124,33 @@ def generate():
     for m in mods:
         _write(os.path.join(GEN, "api", m + ".rst"),
                f"``pypisces.{m}``\n{'=' * (len(m) + 13)}\n\n.. automodule:: pypisces.{m}\n")
+    # function inventory with a live filter
+    import html
+    from pypisces.inventory import _public
+    rows = []
+    for name, mod, kind, summary, doc, obj in _public():
+        link = f"{mod}.html#pypisces.{mod}.{name}"
+        rows.append(f'<tr><td><a href="{link}"><code>pp.{name}</code></a></td><td>{kind}</td>'
+                    f'<td><code>{mod}</code></td><td>{html.escape(summary)}</td>'
+                    f'<td style="display:none">{html.escape(doc[:2000])}</td></tr>')
+    _write(os.path.join(GEN, "api", "functions.md"),
+           "# Function inventory\n\nEvery public function and class of pypisces (" + str(len(rows)) +
+           "), with the first line of its documentation; the name links to the full documentation. Type to "
+           "filter (names and full docstrings are searched). In Python: `pp.search(\"keyword\")`, "
+           "`pp.functions()`, `help(pp.name)`.\n\n"
+           '<input id="fn-filter" type="search" placeholder="Filter: e.g. regrid, sea ice, taylor..." '
+           'style="width:100%;padding:0.5em;font-size:1em;margin-bottom:0.5em" '
+           'oninput="(function(q){q=q.toLowerCase().split(/\\s+/).filter(Boolean);var n=0;'
+           "document.querySelectorAll('#fn-table tbody tr').forEach(function(r){var t=r.textContent.toLowerCase();"
+           "var ok=q.every(function(k){return t.indexOf(k)>=0});r.style.display=ok?'':'none';if(ok)n++});"
+           "document.getElementById('fn-count').textContent=n+' shown'})(this.value)\">\n"
+           f'<p id="fn-count">{len(rows)} shown</p>\n\n'
+           '<table id="fn-table"><thead><tr><th>name</th><th>kind</th><th>module</th><th>summary</th>'
+           '<th style="display:none"></th></tr></thead><tbody>\n' + "\n".join(rows) + "\n</tbody></table>\n")
     _write(os.path.join(GEN, "api", "index.md"),
            "# API reference\n\nEvery public function is also available at the top level (`pp.<name>` after "
            "`import pypisces as pp`). One page per module:\n\n```{toctree}\n:maxdepth: 1\n\n"
-           + "\n".join(mods) + "\n```\n")
+           + "\n".join(["functions"] + mods) + "\n```\n")
     # home page: README introduction + one toctree per group
     intro = re.sub(r"^# pypisces\s*\n", "", intro)
     toc = ""
