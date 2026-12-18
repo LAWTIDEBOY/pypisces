@@ -59,7 +59,7 @@ GROUPS = [
     ("Comparison to observational atlases", ["Time periods", "World Ocean Atlas", "PHC3.0", "SOCAT",
                                              "GLODAP bottles", "GLODAPv2.2016b mapped", "Chau et al.",
                                              "POC flux database", "Satellite NPP", "MLD:", "Dissolved iron",
-                                             "NSIDC Sea Ice Index", "NSIDC-0051", "AMOC and RAPID",
+                                             "Sea ice", "AMOC and RAPID",
                                              "Altimetry and currents"]),
     ("Reference", ["Documentation", "Module layout", "Notes and caveats", "Demo and tests"]),
 ]

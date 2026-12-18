@@ -337,7 +337,7 @@ obs = pp.open_nsidc0051(hemisphere="north", frequency="daily", monthly_means=Tru
 * `source="earthdata"` is needed for the **daily** maps (the data repository holds the monthly maps only, the
   default `source="repository"`). Files go into `<data>/obs/nsidc0051/<hemisphere>/<frequency>/`, downloaded in
   parallel (`threads=`), skipped when already there; `dry_run=True` lists them.
-* The daily record is about 9 GB per hemisphere in memory: read it with `monthly_means=True` (*NSIDC-0051*).
+* The daily record is about 9 GB per hemisphere in memory: read it with `monthly_means=True` (*Sea ice*).
 
 ### Input files: `datasets.yaml`
 
@@ -984,7 +984,11 @@ pp.martin_b(depth, flux)                                   # Martin et al. (1987
   `time` is the middle of the deployment window when both dates are given. Cite the original references (column
   `reference`) of the measurements you use.
 
-## NSIDC Sea Ice Index
+## Sea ice
+
+Model sea-ice area and extent against the NSIDC Sea Ice Index, and concentration maps against NSIDC-0051.
+
+### NSIDC Sea Ice Index (area and extent)
 
 ```python
 ice = pp.open_nemo("ORCA2_1m_*_icemod.nc", grid=grid)
@@ -1019,7 +1023,7 @@ pp.sea_ice_area_extent(ice.siconc, grid, regions=wwf)       # per region (any Re
     concentrations give slightly different extents.
   * Passive microwave underestimates summer area.
 
-## NSIDC-0051
+### NSIDC-0051 (concentration maps)
 
 NSIDC-0051 v2, *Sea Ice Concentrations from Nimbus-7 SMMR and DMSP SSM/I-SSMIS
 Passive Microwave Data* (DiGirolamo et al. 2022, doi:10.5067/MPYG15WAA4WX): daily
