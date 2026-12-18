@@ -751,7 +751,11 @@ SOCAT v2026 gridded products (1°, yearly, monthly, decadal) give the seawater *
 bulk formula F = k660 (Sc/660)^−½ K0 ΔfCO2, using the Wanninkhof (2014) transfer velocity and Schmidt number and the
 Weiss (1974) solubility.
 
-## GLODAP bottles
+## GLODAP
+
+Bottle data (GLODAPv3, compared at the sample positions and dates) and the mapped climatology (GLODAPv2.2016b, regridded).
+
+### Bottles (GLODAPv3)
 
 ```python
 gl = pp.open_glodap("glodap_v3_merged")                   # samples, WOCE flag 2 only
@@ -766,7 +770,7 @@ and dates (nearest wet cell, depth interpolation, model month of the same year) 
 secondary-QC flag). `to_model_units` converts the bottle values (µmol/kg) to the model units, with the density of
 each sample when `temperature` and `salinity` are given.
 
-## GLODAPv2.2016b mapped
+### Mapped climatology (GLODAPv2.2016b)
 
 The GLODAPv2.2016b mapped climatology (Lauvset et al. 2016, 1°, 33 depth
 surfaces) holds TCO2 and pH normalised to 2002, pre-industrial TCO2
