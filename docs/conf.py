@@ -57,7 +57,7 @@ GROUPS = [
     ("Regionalization and masks", ["Regional masks", "RECCAP2 regions", "MEOW and PPOW",
                                    "WWF Arctic marine ecoregions"]),
     ("Comparison to observational atlases", ["Time periods", "World Ocean Atlas", "PHC3.0", "SOCAT",
-                                             "GLODAP", "Chau et al.",
+                                             "GLODAP", "CO₂ fluxes",
                                              "POC flux database", "Satellite NPP", "MLD:", "Dissolved iron",
                                              "Sea ice", "AMOC and RAPID",
                                              "Altimetry and currents"]),

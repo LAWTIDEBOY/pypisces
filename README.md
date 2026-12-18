@@ -803,7 +803,7 @@ pp.glodap_mapped_in_model_units(density_kind="potential", errors=True)    # opti
   In the other direction, `pp.to_obs_units(ds.NO3, temp=T[tn], sal=T[sn])`
   with `tn, sn = pp.find_model_ts(T)` converts the model with its own density.
 
-## Chau et al. (2022) and Takahashi et al. (2009)
+## CO₂ fluxes: Chau et al. (2022) and Takahashi et al. (2009)
 
 Two observation-based products are in the pypisces data repository (group `co2`, downloaded by
 `pp.download_observations(**pp.download_settings())` into `<data>/obs/pypisces_data/co2`):
