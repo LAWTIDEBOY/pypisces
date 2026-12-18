@@ -787,6 +787,30 @@ ignored. Partial cells at `zmin`/`zmax` count with their overlap thickness (for
 min/max/quantiles a cell is in if it overlaps the layer). Quantiles loop over
 time steps and levels: about 1 s per ORCA025 level for 180 latitude bins.
 
+### Taylor diagrams
+
+```python
+rg = pp.RegularRegridder(grid, lon=woa.lon, lat=woa.lat)
+on_obs = lambda da, ref: pp.interp_depth(rg(da), ref.depth.values).where(ref.notnull())
+
+# one variable, several models (each first put on the obs grid)
+fig, dia, st = pp.taylor_diagram({"run A": on_obs(noA, woa), "run B": on_obs(noB, woa)}, woa,
+                                 weights="volume", title="NO3 vs WOA23")
+# several variables and models: colours = variables, markers = models (normalised)
+fig, dia, st = pp.taylor_diagram({"run A": {"NO3": nA, "O2": oA}, "run B": {"NO3": nB, "O2": oB}},
+                                 {"NO3": woa_n, "O2": woa_o})
+# one point per region / depth layer / season...
+pp.taylor_diagram({r: model.where(m.mask(r)) for r in m.regions}, woa)
+pp.taylor_stats(model, woa, dims=("lat", "lon"))          # statistics per depth level
+```
+
+`taylor_stats` returns `std`, `std_ref`, `corr`, `crmse` (centred RMS
+difference), `rmse`, `bias`, normalised `std_n`, `crmse_n` and `n`, weighted by
+area (`"area"`, cos(lat) on regular grids or `grid.area`), volume (`"volume"`),
+a custom DataArray, or unweighted (`None`). The diagram (`TaylorDiagram`
+class, usable on its own with `add_sample`) shows a quarter circle, or a half
+circle when a negative correlation occurs.
+
 ## SOCAT
 
 ```python
@@ -1374,30 +1398,6 @@ Salinity Anomaly atlas), Θ = `CT_from_pt` or `CT_from_t`, p = `p_from_z(−z, l
 Check `nn_eos` in your namelist and set the kinds explicitly if your files
 have no `standard_name`. The freezing line is `CT_freezing(S_A, p,
 saturation_fraction)` (1 = air-saturated, 0 = air-free).
-
-## Taylor diagrams
-
-```python
-rg = pp.RegularRegridder(grid, lon=woa.lon, lat=woa.lat)
-on_obs = lambda da, ref: pp.interp_depth(rg(da), ref.depth.values).where(ref.notnull())
-
-# one variable, several models (each first put on the obs grid)
-fig, dia, st = pp.taylor_diagram({"run A": on_obs(noA, woa), "run B": on_obs(noB, woa)}, woa,
-                                 weights="volume", title="NO3 vs WOA23")
-# several variables and models: colours = variables, markers = models (normalised)
-fig, dia, st = pp.taylor_diagram({"run A": {"NO3": nA, "O2": oA}, "run B": {"NO3": nB, "O2": oB}},
-                                 {"NO3": woa_n, "O2": woa_o})
-# one point per region / depth layer / season...
-pp.taylor_diagram({r: model.where(m.mask(r)) for r in m.regions}, woa)
-pp.taylor_stats(model, woa, dims=("lat", "lon"))          # statistics per depth level
-```
-
-`taylor_stats` returns `std`, `std_ref`, `corr`, `crmse` (centred RMS
-difference), `rmse`, `bias`, normalised `std_n`, `crmse_n` and `n`, weighted by
-area (`"area"`, cos(lat) on regular grids or `grid.area`), volume (`"volume"`),
-a custom DataArray, or unweighted (`None`). The diagram (`TaylorDiagram`
-class, usable on its own with `add_sample`) shows a quarter circle, or a half
-circle when a negative correlation occurs.
 
 ## Regional masks
 
