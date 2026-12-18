@@ -1582,6 +1582,42 @@ def make_takahashi2009_like(path, seamask=None, seed=16):
     return path
 
 
+def synthetic_limitation(lon, lat, times, tmask):
+    """Surface PISCES limitation diagnostics of the synthetic case (online
+    ``diad_T`` fields): light (polar winter), iron (Southern Ocean, eastern
+    equatorial Pacific, subarctic Pacific), combined nutrients (subtropical
+    gyres) for nanophytoplankton (``LN*``) and diatoms (``LD*``), and
+    ``Mumax`` (s-1) from an analytic SST."""
+    out = {}
+    ocean = np.where(tmask, 1.0, np.nan)
+    rlat = np.deg2rad(lat)
+    sst = np.clip(28 - 30 * np.sin(rlat) ** 2, -1.8, 30)
+    hnlc = (np.exp(-((lat + 55) / 12) ** 2) + 0.8 * np.exp(-(lat / 8) ** 2) * np.exp(-((((lon + 360) % 360) - 230) / 35) ** 2)
+            + 0.6 * np.exp(-((lat - 50) / 8) ** 2) * (((lon + 360) % 360 > 150) & ((lon + 360) % 360 < 230)))
+    gyre = np.exp(-((np.abs(lat) - 25) / 9) ** 2)
+    arrays = {k: [] for k in ("LNlight", "LDlight", "LNFe", "LDFe", "LNnut", "LDnut", "Mumax")}
+    for t in times:
+        decl = 23.44 * np.sin(2 * np.pi * (t.dayofyear - 80) / 365.25)
+        par = np.clip(np.cos(np.deg2rad(lat - decl)), 0, None) ** 1.5 * 45
+        for L, ik in (("N", 6.0), ("D", 9.0)):
+            light = 1 - np.exp(-par / ik)
+            fe = np.clip(0.95 - (0.75 if L == "D" else 0.6) * np.minimum(hnlc, 1), 0.05, 1)
+            mac = np.clip(0.95 - (0.85 if L == "D" else 0.7) * gyre, 0.05, 1)
+            arrays[f"L{L}light"].append(light * ocean)
+            arrays[f"L{L}Fe"].append(fe * ocean)
+            arrays[f"L{L}nut"].append(np.minimum(fe, mac) * ocean)
+        arrays["Mumax"].append(0.8 / 86400 * np.exp(0.063913 * sst) * ocean)
+    names = {"light": "Light limitation term in {}", "Fe": "Iron limitation term in {}",
+             "nut": "Nutrient limitation term in {}"}
+    for k, v in arrays.items():
+        if k == "Mumax":
+            out[k] = (np.array(v, "f4"), "s-1", "Maximum growth rate")
+        else:
+            grp = "Nanophyto" if k[1] == "N" else "Diatoms"
+            out[k] = (np.array(v, "f4"), "-", names[k[2:]].format(grp))
+    return out
+
+
 def make_diad_co2(mesh, start="1995-01-01", nyears=10, seed=15):
     """Synthetic PISCES ``diad_T``-like Dataset with ``Cflx`` (air-sea CO2
     flux, mol m-2 s-1, positive into the ocean) and ``pCO2sea`` (µatm) on
@@ -1603,7 +1639,9 @@ def make_diad_co2(mesh, start="1995-01-01", nyears=10, seed=15):
         pc.append(np.where(tmask, p, np.nan))
         fl.append(np.where(tmask, f, np.nan))
     d3 = ("time_counter", "y", "x")
-    return xr.Dataset({"Cflx": (d3, np.array(fl, "f4"), {"units": "mol/m2/s", "long_name": "DIC flux"}),
+    lim = synthetic_limitation(lon, lat, times, tmask)
+    return xr.Dataset({**{k: (d3, v, {"units": u, "long_name": n}) for k, (v, u, n) in lim.items()},
+                       "Cflx": (d3, np.array(fl, "f4"), {"units": "mol/m2/s", "long_name": "DIC flux"}),
                        "pCO2sea": (d3, np.array(pc, "f4"), {"units": "uatm"}),
                        "INTPP": (d3, np.array(pp_, "f4"), {"units": "mol/m2/s",
                                                             "long_name": "Vertically integrated primary production"})},
@@ -1730,7 +1768,7 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
                                                                                   # writes other files in synthetic/
     os.makedirs(d, exist_ok=True)
     p = lambda *a: os.path.join(d, *a)                                       # noqa: E731
-    stamp = p(".tutorial_files_complete_v10")          # v10: POC flux database, POC/GOC/EXPC
+    stamp = p(".tutorial_files_complete_v11")          # v11: limitation diagnostics in diad_T
     if overwrite or not os.path.exists(stamp):
         f = write_demo_files(d, seamask=seamask)                             # grid, ptrc, grid_T/U/V, WOA, MLD...
         mesh = xr.open_dataset(f["mesh"])

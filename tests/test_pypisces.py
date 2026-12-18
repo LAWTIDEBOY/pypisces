@@ -2726,3 +2726,43 @@ def test_inventory_search(capsys):
     hits = pp.search("regrid", "orca")
     assert "OrcaRegridder" in hits and "pp.OrcaRegridder(" in capsys.readouterr().out
     assert pp.search("no-such-keyword-xyz", show=False) == []
+
+
+def test_limitation_terms(grid):
+    import numpy as np
+    import pandas as pd
+    import xarray as xr
+    shape = (3, 4) + grid.lon.shape
+    t = pd.date_range("2000-01-15", periods=3, freq="MS")
+    d4, d3 = ("time", "depth", "y", "x"), ("time", "y", "x")
+    rng = np.random.default_rng(0)
+    depth = grid.depth.values[:4]
+    coords = {"time": t, "depth": depth, "lon": (("y", "x"), grid.lon.values), "lat": (("y", "x"), grid.lat.values)}
+    ptrc = xr.Dataset({k: (d4, rng.uniform(lo, hi, shape)) for k, lo, hi in
+                       (("NO3", 0.01, 20), ("NH4", 0, 0.5), ("PO4", 0.01, 2), ("Si", 0.1, 50), ("PHY2", 0.1, 3))},
+                      coords=coords)
+    diad = xr.Dataset({"LDlight": (d3, rng.uniform(0, 1, shape[:1] + shape[2:])),
+                       "LDFe": (d3, rng.uniform(0, 1, shape[:1] + shape[2:])),
+                       "Mumax": (d3, 0.8 / 86400 * np.exp(0.063913 * rng.uniform(0, 30, shape[:1] + shape[2:])))},
+                      coords={k: v for k, v in coords.items() if k != "depth"})
+    terms = pp.limitation_terms("diatoms", diad, ptrc, verbose=False)
+    assert set(terms.data_vars) == {"light", "nitrogen", "phosphate", "silicate", "iron", "temperature"}
+    for k in terms.data_vars:
+        assert float(terms[k].min()) >= 0 and float(terms[k].max()) <= 1 + 1e-6
+    # nitrogen: Michaelis-Menten of NO3 + NH4 with biomass-scaled constants (p4zlim)
+    b, c = ptrc.PHY2, pp.PISCES_LIM["diatoms"]
+    sc = (np.minimum(b, 1.0) + 3.0 * (b - 1.0).clip(min=0)) / b
+    kn, ka = c["no3"] * sc, c["nh4"] * sc
+    exp = (ptrc.NO3 * ka + ptrc.NH4 * kn) / (kn * ka + ka * ptrc.NO3 + kn * ptrc.NH4)
+    np.testing.assert_allclose(terms.nitrogen, exp, rtol=1e-5)
+    lay = pp.limitation_layer(terms, grid, zmax=50, biomass=ptrc.PHY2)
+    assert set(lay.dims) == {"y", "x"}
+    code, val = pp.most_limiting(lay)
+    names = code.attrs["factors"]
+    assert "temperature" not in names
+    ok = code.notnull().values
+    stack = np.stack([lay[n].values for n in names])
+    np.testing.assert_array_equal(code.values[ok].astype(int), np.nanargmin(stack, 0)[ok])
+    assert "temperature" in pp.most_limiting(lay, include_temperature=True)[0].attrs["factors"]
+    fig, axes = pp.plot_limitation(lay, grid)
+    assert len(fig.axes) >= 7

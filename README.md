@@ -55,7 +55,7 @@ synthetic case):
 | `1_physics.ipynb` | potential temperature, salinity (global; Arctic on north-polar maps), mixed-layer depth, sea ice, AMOC at 26.5°N | WOA23, PHC3.0 (Arctic), de Boyer Montégut (2023), Sallée et al. (2021), NSIDC Sea Ice Index, NSIDC-0051, RAPID |
 | `2_nutrients_oxygen.ipynb` | O2, AOU, NO3, PO4, Si, NH4 (model only), dFe | WOA23, Huang et al. (2022) |
 | `3_carbonate.ipynb` | DIC, alkalinity, surface pCO2, air–sea CO2 fluxes | GLODAPv2.2016b mapped, Chau et al. (2022), Takahashi et al. (2009) |
-| `4_ecosystem.ipynb` | surface chlorophyll a, NPP, plankton biomass, vertical POC fluxes (online `EXPC` and offline from POC/GOC) | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT, global POC flux database (match-ups in space and time) |
+| `4_ecosystem.ipynb` | surface chlorophyll a, NPP, most limiting factor of each phytoplankton group, plankton biomass, vertical POC fluxes (online `EXPC` and offline from POC/GOC) | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT, global POC flux database (match-ups in space and time) |
 
 For every variable (module `assessment.py`):
 
@@ -1265,6 +1265,30 @@ Notes:
   `model` is the dataset (the PISCES counterpart of the group is taken) or any
   DataArray (e.g. a sum of tracers).
 
+### Growth limitation (most limiting factor)
+
+```python
+terms = pp.limitation_terms("diatoms", diad, ds)       # light, nitrogen, phosphate, silicate, iron, temperature (0-1)
+lay = pp.limitation_layer(terms, grid, zmax=100, biomass=ds.PHY2)   # 0-100 m, biomass-weighted, time mean
+lay = pp.limitation_layer(terms, grid, zmax=100, biomass=ds.PHY2, months=(12, 1, 2))   # one season
+pp.plot_limitation(lay, grid)                          # map of each term + most limiting factor
+pp.plot_most_limiting(lay, grid, polar="south")        # categorical map, hatched where every term > 0.5
+code, smallest = pp.most_limiting(lay)                 # index in code.attrs["factors"], smallest term
+```
+
+* Groups: `"nano"` (`PHY`, online `LN*`), `"diatoms"` (`PHY2`, `LD*`), `"pico"` (PISCES-QUOTA `PIC`, `LP*`).
+* **Light** and **iron**: online diagnostics of `diad_T` (`LNlight`, `LNFe`...); without `LNFe`, iron is
+  `Fer / (Fer + K_Fe)`.
+* **Nitrogen** (NO3 + NH4), **phosphate**, **silicate** (diatoms): PISCES writes only their minimum (`LNnut`, `LDnut`,
+  kept as `online_nut` to check), so they are computed from the `ptrc_T` concentrations with the Michaelis–Menten
+  forms of `p4zlim`. The half-saturation constants (`pp.PISCES_LIM`, `namelist_pisces_ref`; `constants=` for yours)
+  grow with the biomass of the group as in PISCES. Concentrations are used as written (PISCES carbon-equivalent units
+  for NO3 and PO4, like its constants).
+* **Temperature**: `Mumax` = μ0 exp(0.063913 T), relative to the warmest water (`t_ref=` to change). It is mapped but
+  not ranked (`include_temperature=True` to rank it): PISCES growth increases with temperature without optimum.
+* The most limiting factor is the smallest term (law of the minimum, as in PISCES); **hatched where every term
+  exceeds 0.5** (`threshold=`). Terms are averaged first (layer, months), then ranked.
+
 ## AMOC and RAPID
 
 ```python
@@ -1674,6 +1698,7 @@ the same behaviour to your own plotting functions.
 | `naturalearth.py` | Natural Earth land/coastlines used when on disk; `download_natural_earth` |
 | `plotting.py` | all plots (incl. `plot_regions`); `set_style` / `STYLE` (figure style); `MAP_DEFAULTS` to configure coastlines/land/seam; `compute_once` |
 | `inventory.py` | `functions` (table of the public functions), `search` (keyword search in names and docstrings) |
+| `limitation.py` | growth limitation of the phytoplankton groups: `limitation_terms`, `limitation_layer`, `most_limiting`, `plot_limitation`, `plot_most_limiting`, `PISCES_LIM` |
 | `synthetic.py` | synthetic test cases: simple or tripolar ORCA2-like grids (real coastlines from a sea mask), ptrc_T/grid_T, annual and monthly WOA-like files |
 
 ## Notes and caveats

@@ -4,7 +4,7 @@
 1_physics.ipynb            temperature, salinity, mixed-layer depth, sea ice
 2_nutrients_oxygen.ipynb   O2, AOU, NO3, PO4, Si, NH4, dFe
 3_carbonate.ipynb          DIC, alkalinity, surface pCO2, air-sea CO2 fluxes
-4_ecosystem.ipynb          chlorophyll a, net primary production, plankton biomass (MAREDAT), POC fluxes
+4_ecosystem.ipynb          chlorophyll a, net primary production, growth limitation, plankton biomass (MAREDAT), POC fluxes
 
 For each variable: one 3-panel map figure per depth (model, observations,
 model - observations: ``pp.map_comparison``), a Taylor diagram (global and per
@@ -649,7 +649,8 @@ b.md(r"""
 # General assessment 4: ecosystem
 
 Surface chlorophyll a (Johnson et al. 2013 in the Southern Ocean, OC-CCI in the Arctic), net primary production
-(CbPM and VGPM satellite climatologies, global), plankton carbon biomass (MAREDAT match-ups) and vertical POC fluxes
+(CbPM and VGPM satellite climatologies, global), the most limiting factor of each phytoplankton group (light,
+nitrogen, phosphate, silicate, iron), plankton carbon biomass (MAREDAT match-ups) and vertical POC fluxes
 (global POC flux database: sediment traps and 234Th, match-ups in space and time).
 """ + INTRO + r"""
 Chlorophyll and NPP are log-normally distributed: the maps and Taylor diagrams use log10 values (`log=True`), the
@@ -717,7 +718,58 @@ else:
     print("OC-CCI Arctic chlorophyll not downloaded: skipped")
 """)
 b.md(r"""
-## 3. Plankton carbon biomass vs MAREDAT
+## 3. Growth limitation of the phytoplankton groups
+
+Which factor limits the growth of each PISCES group most, from the online diagnostics (`diad_T`): light (`LNlight`,
+`LDlight`), iron (`LNFe`, `LDFe`) and `Mumax` (temperature). PISCES writes the nutrient terms only as their minimum
+(`LNnut`, `LDnut`), so nitrogen (NO3 + NH4), phosphate and silicate (diatoms) are computed from the `ptrc_T`
+concentrations with the formulas and half-saturation constants of `p4zlim` (`pp.PISCES_LIM`, set your own with
+`constants=`). Each term is between 0 and 1 (1 = not limiting); the most limiting factor is the smallest term, mapped
+for the upper 100 m weighted by the biomass of the group, annual mean, then winter and summer of each hemisphere.
+**Hatched: no factor strongly limiting (every term > 0.5).** Temperature is mapped but not ranked: PISCES growth
+increases with temperature without optimum, so its term is only relative to the warmest water.
+""")
+b.code(r"""
+LIM_GROUPS = [g for g in ("nano", "diatoms", "pico") if pp.PHYTO_GROUPS[g]["tracer"] in ds]
+lim_layers = {}
+for g in LIM_GROUPS:
+    try:
+        terms = pp.limitation_terms(g, diad, ds)
+    except ValueError as err:                                  # no online diagnostic and no tracer
+        print(err)
+        continue
+    if YEARS:
+        terms = terms.sel(time=slice(str(YEARS[0]), str(YEARS[1])))
+    biomass = ds[pp.PHYTO_GROUPS[g]["tracer"]]
+    lim_layers[g] = pp.limitation_layer(terms, grid, zmax=100, biomass=biomass).compute()
+    pp.plot_limitation(lim_layers[g], grid)
+    plt.show()
+if not lim_layers:
+    print("no limitation term available (diad_T without L?light / L?Fe / Mumax, ptrc_T without nutrients)")
+""")
+b.code(r"""
+# most limiting factor by season (December-February and June-August)
+if lim_layers:
+    import cartopy.crs as ccrs
+    seasons = {"Dec-Feb": (12, 1, 2), "Jun-Aug": (6, 7, 8)}
+    fig, axes = plt.subplots(len(lim_layers), 2, figsize=(13, 4.2 * len(lim_layers)), squeeze=False,
+                             subplot_kw={"projection": ccrs.Robinson()})
+    rows = []
+    for i, g in enumerate(lim_layers):
+        terms = pp.limitation_terms(g, diad, ds, verbose=False)
+        biomass = ds[pp.PHYTO_GROUPS[g]["tracer"]]
+        for j, (lab, months) in enumerate(seasons.items()):
+            lay = pp.limitation_layer(terms, grid, zmax=100, biomass=biomass, months=months).compute()
+            _, _, code = pp.plot_most_limiting(lay, grid, ax=axes[i, j], legend=(i == len(lim_layers) - 1),
+                                               title=f"{pp.PHYTO_GROUPS[g]['label']}, {lab}")
+            area = grid.area.where(code.notnull())
+            share = {f: float(grid.area.where(code == k).sum() / area.sum()) for k, f in enumerate(code.attrs["factors"])}
+            rows.append({"group": pp.PHYTO_GROUPS[g]["label"], "season": lab, **share})
+    fig.tight_layout(); plt.show()
+    display((pd.DataFrame(rows).set_index(["group", "season"]) * 100).round(1).rename(columns=lambda c: c + " (% area)"))
+""")
+b.md(r"""
+## 4. Plankton carbon biomass vs MAREDAT
 
 MAREDAT (Buitenhuis et al. 2013) gridded measurements are mostly empty: each non-empty cell is matched with the model
 monthly climatology (same calendar month, nearest wet cell, model interpolated to the sample depth), so model and
@@ -743,7 +795,7 @@ else:
     print("no MAREDAT file with a model counterpart (download_observations, section 1b of the tutorial)")
 """)
 b.md(r"""
-## 4. Vertical POC fluxes vs the global POC flux database
+## 5. Vertical POC fluxes vs the global POC flux database
 
 Sediment-trap and 234Th fluxes of particulate organic carbon (pypisces data repository,
 `Global_POC_Database_2026-08-14.csv`, mg C m⁻² d⁻¹). Each measurement is matched with the model **in space and in
