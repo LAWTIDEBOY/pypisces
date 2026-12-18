@@ -149,14 +149,15 @@ def generate():
            '<th style="display:none"></th></tr></thead><tbody>\n' + "\n".join(rows) + "\n</tbody></table>\n")
     _write(os.path.join(GEN, "api", "index.md"),
            "# API reference\n\nEvery public function is also available at the top level (`pp.<name>` after "
-           "`import pypisces as pp`). One page per module:\n\n```{toctree}\n:maxdepth: 1\n\n"
-           + "\n".join(["functions"] + mods) + "\n```\n")
+           "`import pypisces as pp`). All functions in one searchable table: [Function inventory](functions.md). One page per module:\n\n```{toctree}\n:maxdepth: 1\n\n"
+           + "\n".join(mods) + "\n```\n")
     # home page: README introduction + one toctree per group
     intro = re.sub(r"^# pypisces\s*\n", "", intro)
     toc = ""
     for group, _ in GROUPS:
         entries = [f"_generated/{s}" for s in pages.get(group, [])]
         if group == "Reference":
+            entries[1:1] = ["_generated/api/functions"]       # after Documentation
             entries.append("_generated/api/index")
         toc += f"\n```{{toctree}}\n:maxdepth: 1\n:caption: {group}\n\n" + "\n".join(entries) + "\n```\n"
     _write(os.path.join(HERE, "index.md"),

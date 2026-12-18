@@ -21,7 +21,7 @@ numpy / scipy / xarray / matplotlib / cartopy.
 
 Search the functions from Python with `pp.search("keyword")` (names and docstrings) or
 `pp.functions()` (table of all of them); the documentation has the same inventory with a filter box
-(*Function inventory*, in the API reference) and full-text search.
+(*Function inventory*, in the Reference section) and full-text search.
 
 The full documentation (this README split by topic, the executed tutorial and assessment notebooks, and the API
 reference generated from the docstrings) is built with Sphinx from `docs/` and published on Read the Docs
