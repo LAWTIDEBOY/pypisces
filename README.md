@@ -472,6 +472,7 @@ Every plot function draws on the native ORCA grid or on regular grids, alone or 
 | time series | `plot_timeseries(ts)` | `volume_mean`, `horizontal_mean`... |
 | regions (categorical map) | `plot_regions(mask)`, `RegionMask.plot()` | any `RegionMask` |
 | current arrows | `plot_currents(uv, polar=, key=)` | `geo_currents`, altimetry |
+| U / V / F point fields | `plot_map(da, grid=, point="U")` | `open_nemo` U/V files, raw arrays |
 
 ```python
 pp.plot_map(clim.isel(depth=0), cmap="viridis", title="Surface NO3")
@@ -486,6 +487,21 @@ pp.plot_timeseries(pp.volume_mean(no3, grid, zmax=100))
 
 Map details (land from Natural Earth or the model mask, "no data" in white, seams, resolution of the coastlines) are
 in *Notes and caveats*; figure sizes, fonts and grids in *Figure style*.
+
+### U, V and F points
+
+Velocities and other fields of the C-grid are drawn at their own positions (`glamu`/`gphiu`, `glamv`/`gphiv`...),
+with their own land mask (`umask`, `vmask`):
+
+```python
+U = pp.open_nemo("*_grid_U.nc", grid=grid)                 # U point detected: lon/lat of U points, umask
+pp.plot_map(U.vozocrtx.isel(time=0, depth=0))              # drawn at the U points
+pp.plot_map(u_array, grid=grid, point="U")                 # raw (y, x) array: positions and mask from the grid
+pp.plot_map(v_array, grid=grid, point="V", polar="north")
+```
+
+`point` defaults to the `grid_point` attribute set by `open_nemo` (`point=` forces it there too). For east/north
+components on T points use `pp.geo_currents` (*Altimetry and currents*).
 
 ### Polar maps
 
@@ -935,7 +951,7 @@ saves the figure, every pair (CSV) and the statistics.
   fit, and the statistics box. It works as its own figure or in an existing
   `ax`.
 
-## POC flux database
+## Export flux
 
 The **global POC flux database** of the pypisces data repository (`Global_POC_Database_2026-08-14.csv`, group `poc`,
 12 MB, downloaded by `pp.download_observations(**pp.download_settings())`) gathers sediment-trap and 234Th-derived
@@ -1167,7 +1183,7 @@ units attributes are swapped in the file; `open_dfe` goes by the dimension names
 `pp.convert_units(da, "nmol/L")` converts any concentration (per volume, or per
 mass with the seawater density).
 
-## Satellite NPP and chlorophyll, MAREDAT
+## Productivity & plankton biomass (satellites & MAREDAT)
 
 Products of the pypisces data repository (see *Data and downloads*):
 

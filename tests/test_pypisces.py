@@ -2691,3 +2691,17 @@ def test_plot_style():
     with pytest.raises(ValueError):
         pp.set_style("seaborn")
     pp.set_style()
+
+
+def test_plot_map_uv_points(grid):
+    import matplotlib.pyplot as plt
+    raw = (grid.lon * 0 + 1.0).drop_vars(list((grid.lon * 0).coords))
+    for pt, mask in (("U", grid.umask), ("V", grid.vmask), ("T", grid.mask)):
+        fig, ax, *_ = pp.plot_map(raw, grid=grid, point=pt)
+        on = pp.plotting._on_point(raw, grid, pt)
+        assert on.attrs["grid_point"] == pt
+        np.testing.assert_allclose(on.lon, grid.lonlat(pt)[0])
+        assert int(on.notnull().sum()) == int(mask.isel(depth=0).sum())
+        plt.close(fig)
+    with pytest.raises(ValueError):
+        pp.plotting._on_point(raw, grid, "W")

@@ -304,9 +304,17 @@ def _far_cells(lon, lat, factor=10.0, dilate=True):
 def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap="viridis", vmin=None, vmax=None,
              levels=None, extend="both", robust=True, coastlines=None, land=None, gridlines=True,
              extent=None, colorbar=True, cbar_label=None, title=None, figsize=(10, 5), polar=None, lat_limit=None,
-             circular=None, land_mask=None, background=None, seam=None, scale=None, **kwargs):
+             circular=None, land_mask=None, background=None, seam=None, scale=None, grid=None, point=None,
+             **kwargs):
     """Map of a 2-D field on the native ORCA grid (2-D lon/lat) or on a
     regular grid (1-D lon/lat).
+
+    ``point`` ("T", "U", "V" or "F") with ``grid``: draw the field at the
+    positions of that point type of the C-grid (``glamu``/``gphiu``...), masked
+    with its own mask (``umask``, ``vmask``). Default: the ``grid_point``
+    attribute set by :func:`open_nemo` (U and V files are detected), else T.
+    Fields read with ``open_nemo(..., grid=grid)`` already carry the U/V
+    positions, so ``grid`` is only needed for raw arrays.
 
     Cells without value that are not land ("no data": sea ice, polar night,
     regions an atlas does not cover...) are drawn in ``background`` (default
@@ -355,6 +363,10 @@ def plot_map(da, ax=None, fig=None, projection=None, central_longitude=0.0, cmap
     da = da.squeeze()
     if da.ndim != 2:
         raise ValueError(f"plot_map needs a 2-D field, got dims {da.dims}")
+    if grid is not None or point is not None:
+        da = _on_point(da, grid, point)
+        if land_mask is None and grid is not None:
+            land_mask = grid
     if polar is not None:
         proj_p, extent_p, lat_limit = _polar_setup(polar, lat_limit, central_longitude)
         projection = projection or proj_p
@@ -504,6 +516,22 @@ def _below_surface(da):
     return False
 
 
+def _on_point(da, grid, point=None):
+    """``da`` with the lon/lat and mask of its C-grid point type (T, U, V, F)."""
+    point = (point or da.attrs.get("grid_point", "T")).upper()
+    if point not in ("T", "U", "V", "F"):
+        raise ValueError(f"point must be T, U, V or F, got {point!r}")
+    if grid is not None:
+        if da.dims != ("y", "x"):
+            da = da.rename(dict(zip(da.dims, ("y", "x"))))
+        lo, la = grid.lonlat(point)
+        drop = [c for c in ("lon", "lat", "nav_lon", "nav_lat") if c in da.coords]
+        da = da.drop_vars(drop).assign_coords(lon=(("y", "x"), np.asarray(lo)), lat=(("y", "x"), np.asarray(la)))
+        if point in ("T", "U", "V"):
+            da = grid.wet(da, point)
+    return da.assign_attrs(grid_point=point)
+
+
 def _land_mask_values(land_mask, da, lon=None, lat=None):
     """Boolean land array matching the 2-D field ``da`` (None if it cannot
     be matched). The land is always the land at the surface (sea level), not
@@ -512,8 +540,10 @@ def _land_mask_values(land_mask, da, lon=None, lat=None):
     (e.g. a regular 1° grid), each point takes the surface land/sea of the
     nearest model cell."""
     m = land_mask
-    if hasattr(m, "mask2d"):                       # ORCAGrid: surface land
-        land = ~m.mask2d.values.astype(bool)
+    if hasattr(m, "mask2d"):                       # ORCAGrid: surface land (of the field's point type)
+        pt = str(da.attrs.get("grid_point", "T")).upper()
+        land = ~(m.point_mask(pt, surface=True).values.astype(bool) if pt in ("U", "V") else
+                 m.mask2d.values.astype(bool))
         if land.shape == da.shape:
             return land
         if lon is None or lat is None or np.shape(lon) != da.shape:

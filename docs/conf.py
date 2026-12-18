@@ -58,7 +58,7 @@ GROUPS = [
                                    "WWF Arctic marine ecoregions"]),
     ("Comparison to observational atlases", ["Time periods", "World Ocean Atlas", "PHC3.0", "SOCAT",
                                              "GLODAP", "CO₂ fluxes",
-                                             "POC flux database", "Satellite NPP", "MLD:", "Dissolved iron",
+                                             "Export flux", "Productivity", "MLD:", "Dissolved iron",
                                              "Sea ice", "AMOC and RAPID",
                                              "Altimetry and currents"]),
     ("Reference", ["Documentation", "Module layout", "Notes and caveats", "Demo and tests"]),
