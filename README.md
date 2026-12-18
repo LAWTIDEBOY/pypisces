@@ -153,7 +153,7 @@ conda activate pypisces
 python -m ipykernel install --user --name pypisces --display-name "Python (pypisces)"
 ```
 
-## Data folder
+## Data and downloads
 
 Everything pypisces downloads or generates goes into one data folder, by
 default `data/` at the root of the repository (next to `examples/`,
@@ -199,6 +199,90 @@ the official masks and the observations are downloaded (sources and citations
 in `data/masks/README.md`). Every location is defined once in
 `pypisces/paths.py` (`pp.obs_path(name)`, `pp.mask_path(name)`); functions
 that need a missing mask download it on first use.
+
+### Downloading atlases
+
+```python
+obs = pp.download_observations(                               # -> data/obs/
+        woa_variables=("t", "s", "o", "n", "p", "i"),     # WOA23 temperature, salinity, O2, NO3, PO4, Si
+        woa_periods=("annual", "monthly"), woa_resolution="1.00",
+        socat=("yearly", "monthly"),                        # SOCAT v2026 gridded fCO2
+        glodap=True, glodap_mapped=True,                    # GLODAPv3 bottles (+ GLODAPv2.2016b mapped)
+        nsidc=True,                                         # NSIDC sea-ice extent/area (Arctic, Antarctic)
+        mld=True,                                           # MLD atlases (de Boyer Montégut, Sallée et al.)
+        phc=True, dfe=True,                                 # PHC3.0 T/S (annual, seasonal); dissolved iron (Huang et al. 2022)
+        nsidc0051=True,                                     # NSIDC-0051 monthly sea-ice maps (data repository)
+        pypisces_data=("npp", "chl", "arctic_npp", "amoc", "co2"),   # data repository (CO2 fluxes: Chau, Takahashi)
+        poc=True,                                           # global POC flux database (data repository, 12 MB)
+        cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # optional Copernicus Marine (after pp.cmems_login())
+woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or obs["woa23_n00_01"]
+```
+
+| source | URL / access | content |
+|---|---|---|
+| WOA23 | `ncei.noaa.gov/data/oceans/woa/WOA23/DATA/<var>/netcdf/<decade>/<res>/woa23_<decade>_<v><period>_<grid>.nc` | T, S (`decav`), O2, O2sat, AOU, NO3, PO4, Si (`all`); annual `00`, monthly `01–12`, seasonal `13–16`; 5°, 1°, 0.25° |
+| SOCAT v2026 | `socat.info/gridded_{yearly,monthly,decadal}_nc_ncei_v26` (NCEI 0315110) | gridded surface fCO2, 1° |
+| GLODAPv3 | `ncei.noaa.gov/data/oceans/ncei/ocads/data/0315582/GLODAPv3_Merged_Master_File.nc` | merged bottle data product (~1.5 M samples, 1972–2023) |
+| GLODAPv2.2016b mapped | NOAA NCEI archive `0162565/.../GLODAPv2.2016b_MappedClimatologies.tar.gz`, GEOMAR mirror (`glodap_mapped_source="erddap"`: EMODnet ERDDAP) | 1° climatology, 33 depth surfaces, all variables (optional) |
+| Chau et al. (2022) | pypisces data repository (`dataset_CO2_Chauetal2020.nc`, pre-processed); optionally the original Copernicus Marine `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008` (doi:10.48670/moi-00047) | surface pCO2 and air-sea CO2 flux from 1985 |
+| Takahashi et al. (2009) | pypisces data repository (`CO2flux2018Takahashi2009.txt`, LDEO) | annual air-sea CO2 flux, reference year 2000, 4° × 5° |
+| MLD de Boyer Montégut | SEANOE `seanoe.org/data/00806/91774` (v2023, v2022) | monthly MLD, 0.03 kg/m³ from 10 m, 1° |
+| MLD Sallée et al. (2021) | Zenodo record 5776180: `GlobalML_Climato_1970_2018.mat` and `GlobalML_Trend_1970_2018.mat` (both by default) | MLD climatology 1970–2018 (`MLClimato.ML_depth`, 0.5°) and trends (`MLtrend.ML_depth_trend`), MATLAB |
+| NSIDC Sea Ice Index v4 | `noaadata.apps.nsidc.org/NOAA/G02135/{north,south}/{daily,monthly}/data/` | daily extent, monthly extent and area (CSV) |
+| PHC3.0 | `psc.apl.washington.edu/nonwp_projects/PHC/Data3/phc3.0_{annual,seasonal}.nc` | T and S with a high-quality Arctic, 1°, 33 WOA levels; annual, winter (MAM) and summer (JAS) |
+| Dissolved iron, Huang et al. (2022) | Zenodo record 6994318, `Monthly_dFe_V2.nc` (version 2) | monthly dFe (random forest), 31 depths, nmol/L, + annual mean |
+| Copernicus Marine (optional) | `copernicusmarine` toolbox | any dataset, e.g. DUACS altimetry (`pp.cmems.ALTIMETRY_MONTHLY`); not needed by any diagnostic |
+
+* Files go into one directory with `manifest.json` (URL, bytes, SHA-256, date, citation).
+  **Every file is checked first and downloaded only if it is not already there**
+  (`overwrite=True` to download again). Interrupted transfers resume (HTTP
+  Range), and zip/gzip/tar archives are unpacked. A web page served instead of
+  data (moved URL, login) is detected and reported. Failures don't stop the
+  other downloads and are listed in `obs["_failed"]`; run again to retry.
+* **Certificates are not checked** (like `wget --no-check-certificate`).
+  On HPC machines, institutional proxies and incomplete certificate stores
+  otherwise make downloads fail or fill the output with warnings. To check
+  them, use `download_observations(..., check_certificate=True)`,
+  `pp.observations.CHECK_CERTIFICATE = True`, the environment variable
+  `PYPISCES_CHECK_CERTIFICATE=1`, or `--check-certificate` in the example
+  scripts; a download that then fails is retried once without the check, with
+  a warning (HTTP 401/403/404 are not retried). This applies to every download
+  made by pypisces (observations, masks, Natural Earth); the Copernicus Marine
+  and NASA clients use their own settings.
+* `pp.observation_catalog(...)` lists the files without downloading.
+  `dry_run=True` prints the plan. `sources=[pp.ObsSource(name, url, filename)]`
+  adds any other file.
+* **Copernicus Marine** and **NASA Earthdata** (optional, accounts needed): see *Copernicus Marine and Earthdata*.
+* Cite the data sources (the citation strings are in the manifest).
+
+### Data repository (pre-processed atlases)
+
+Some observational products are used after a pre-processing (averaging many
+satellite images, regridding...). These files were deposited once in a public
+folder of the French government drive (`pp.datarepo.REPO_FOLDER_URL`,
+https://fichiers.numerique.gouv.fr/explorer/items/8c5bd6de-162e-42df-b644-779671e1f47b)
+and `pp.download_observations(**pp.download_settings())` fetches them from
+there (not from the original providers) into `<data>/obs/pypisces_data/`
+(`npp/`, `chl/`, `amoc/`, `co2/`, `maredat/`, `poc/`). The NSIDC-0051 monthly sea-ice maps are a separate folder of the
+repository (https://fichiers.numerique.gouv.fr/explorer/items/71a8192c-3f37-4d84-8b15-5795d0b194f2,
+`north/monthly`, `south/monthly`), downloaded into `<data>/obs/nsidc0051/` by `pp.download_nsidc0051()`; whole
+folders are listed at download time (`pp.datarepo.list_repo_folder`, `download_repo_folder`). If the server answers with a web page (bot
+protection on some networks), the error message gives the folder link and the
+local path where to put the file by hand.
+
+| catalogue name | file | content | period | grid | units |
+|---|---|---|---|---|---|
+| `npp_cbpm_clim` | `CBPM_CLIM.mat` | NPP, Carbon-based Production Model (Westberry et al. 2008), Oregon State Ocean Productivity, MODIS | monthly climatology 2002–2024 | 1° | mg C m⁻² d⁻¹ |
+| `npp_vgpm_clim` | `VGPM_CLIM.mat` | NPP, Vertically Generalized Production Model (Behrenfeld and Falkowski 1997), MODIS | monthly climatology 2002–2024 | 1° | mg C m⁻² d⁻¹ |
+| `chl_johnson2013_1x1`, `chl_johnson2013` | `Johnson2013_*.npy` | SeaWiFS chlorophyll a, Southern Ocean algorithm of Johnson et al. (2013, JGR Oceans, doi:10.1002/jgrc.20270), south of 30°S | mean of 157 months, 1997-09 – 2010-09 | 1° and 1/12° | mg m⁻³ |
+| `chl_occci_arctic` | `OCCCI_CLIMATOLOGY_2000_2019_May_Sept_Mean_CHL_025deg.nc` | Arctic chlorophyll a, OC-CCI (Copernicus Marine OCEANCOLOUR_ARC_BGC_L4_MY_009_124) | May–September mean, 2000–2019 | 0.25° | mg m⁻³ |
+| `npp_arctic_lewis2020` | `NPP_ARRIGO_2003_2018_reg.npy` | Arctic NPP, Lewis et al. (2020a, JGR Oceans, doi:10.1029/2019JC015706; 2020b, Science, doi:10.1126/science.aay8380) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ |
+| `npp_arctic_cmems` | `NPP_CMEMS_2003_2018_reg.npy` | Arctic NPP, Copernicus Marine OC-CCI global product (OCEANCOLOUR_GLO_BGC_L4_MY_009_104) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ |
+| `maredat_<group>` | `MarEDat*.nc` | MAREDAT plankton carbon biomass and abundance (Buitenhuis et al. 2013, ESSD, doi:10.5194/essd-5-227-2013) | climatological months | 1°, 33 depths | µg C L⁻¹ |
+| `co2flux_chau2022` | `dataset_CO2_Chauetal2020.nc` | Chau et al. (2022) CMEMS-LSCE-FFNN surface pCO2 and air-sea CO2 flux, pre-processed | 1985– | | µatm, mol C m⁻² yr⁻¹ |
+| `co2flux_takahashi2009` | `CO2flux2018Takahashi2009.txt` | Takahashi et al. (2009, Deep-Sea Res. II, doi:10.1016/j.dsr2.2008.12.009) air-sea CO2 flux, LDEO (sea-to-air positive in the file) | annual climatology, reference year 2000 | 4° × 5° | mol C m⁻² yr⁻¹ |
+| `rapid_transports` | `RAPID_transports_v2024-2.nc` | RAPID-MOCHA 26.5°N transports, monthly AMOC in depth space `amoc_depth_1m` (Moat et al., rapid.ac.uk) | 2004– (v2024.2) | 26.5°N | Sv |
+| `poc_database` | `Global_POC_Database_2026-08-14.csv` | global POC flux database: sediment traps and 234Th (`pp.open_poc_flux`) | dated measurements | points | mg C m⁻² d⁻¹ |
 
 ### Input files: `datasets.yaml`
 
@@ -413,7 +497,7 @@ pp.map_comparison(clim, woa, grid, depth=100)             # model, WOA and diffe
 ```
 
 WOA23 annual (`00`), seasonal (`13`–`16`) and monthly (`01`–`12`) fields of temperature, salinity, O2, AOU, NO3, PO4
-and Si are downloaded once (*Downloading atlases*). Compare in the model units (volume
+and Si are downloaded once (*Data and downloads*). Compare in the model units (volume
 concentrations): `to_model_units` multiplies by the seawater density of each cell. The assessment notebooks add
 Taylor diagrams, basin profiles and transects (*Assessment notebooks*).
 
@@ -440,7 +524,7 @@ unless the file says "in situ" (`temp.attrs["temp_kind"]`, used by
 ## Copernicus Marine and Earthdata
 
 No diagnostic needs these two services: every atlas the notebooks use is downloaded from public servers or from the
-pypisces data repository (*Downloading atlases*, *Data repository*). Use them for the original files, other periods, daily maps or any other dataset they hold. Both need a
+pypisces data repository (*Data and downloads*). Use them for the original files, other periods, daily maps or any other dataset they hold. Both need a
 free account and a machine that can reach them (some HPC networks block them: download on a machine with access, then
 copy the files into the data folder).
 
@@ -650,61 +734,6 @@ Land, NaN and zero-weight cells (outside the region or depth layer) are
 ignored. Partial cells at `zmin`/`zmax` count with their overlap thickness (for
 min/max/quantiles a cell is in if it overlaps the layer). Quantiles loop over
 time steps and levels: about 1 s per ORCA025 level for 180 latitude bins.
-
-## Downloading atlases
-
-```python
-obs = pp.download_observations(                               # -> data/obs/
-        woa_variables=("t", "s", "o", "n", "p", "i"),     # WOA23 temperature, salinity, O2, NO3, PO4, Si
-        woa_periods=("annual", "monthly"), woa_resolution="1.00",
-        socat=("yearly", "monthly"),                        # SOCAT v2026 gridded fCO2
-        glodap=True, glodap_mapped=True,                    # GLODAPv3 bottles (+ GLODAPv2.2016b mapped)
-        nsidc=True,                                         # NSIDC sea-ice extent/area (Arctic, Antarctic)
-        mld=True,                                           # MLD atlases (de Boyer Montégut, Sallée et al.)
-        phc=True, dfe=True,                                 # PHC3.0 T/S (annual, seasonal); dissolved iron (Huang et al. 2022)
-        nsidc0051=True,                                     # NSIDC-0051 monthly sea-ice maps (data repository)
-        pypisces_data=("npp", "chl", "arctic_npp", "amoc", "co2"),   # data repository (CO2 fluxes: Chau, Takahashi)
-        poc=True,                                           # global POC flux database (data repository, 12 MB)
-        cmems=[pp.cmems.ALTIMETRY_MONTHLY_REQUEST])         # optional Copernicus Marine (after pp.cmems_login())
-woa_no3 = pp.open_woa("woa23_n00_01", "n")                 # catalogue name, or obs["woa23_n00_01"]
-```
-
-| source | URL / access | content |
-|---|---|---|
-| WOA23 | `ncei.noaa.gov/data/oceans/woa/WOA23/DATA/<var>/netcdf/<decade>/<res>/woa23_<decade>_<v><period>_<grid>.nc` | T, S (`decav`), O2, O2sat, AOU, NO3, PO4, Si (`all`); annual `00`, monthly `01–12`, seasonal `13–16`; 5°, 1°, 0.25° |
-| SOCAT v2026 | `socat.info/gridded_{yearly,monthly,decadal}_nc_ncei_v26` (NCEI 0315110) | gridded surface fCO2, 1° |
-| GLODAPv3 | `ncei.noaa.gov/data/oceans/ncei/ocads/data/0315582/GLODAPv3_Merged_Master_File.nc` | merged bottle data product (~1.5 M samples, 1972–2023) |
-| GLODAPv2.2016b mapped | NOAA NCEI archive `0162565/.../GLODAPv2.2016b_MappedClimatologies.tar.gz`, GEOMAR mirror (`glodap_mapped_source="erddap"`: EMODnet ERDDAP) | 1° climatology, 33 depth surfaces, all variables (optional) |
-| Chau et al. (2022) | pypisces data repository (`dataset_CO2_Chauetal2020.nc`, pre-processed); optionally the original Copernicus Marine `MULTIOBS_GLO_BGC_CARBON_SURFACE_MYNRT_015_008` (doi:10.48670/moi-00047) | surface pCO2 and air-sea CO2 flux from 1985 |
-| Takahashi et al. (2009) | pypisces data repository (`CO2flux2018Takahashi2009.txt`, LDEO) | annual air-sea CO2 flux, reference year 2000, 4° × 5° |
-| MLD de Boyer Montégut | SEANOE `seanoe.org/data/00806/91774` (v2023, v2022) | monthly MLD, 0.03 kg/m³ from 10 m, 1° |
-| MLD Sallée et al. (2021) | Zenodo record 5776180: `GlobalML_Climato_1970_2018.mat` and `GlobalML_Trend_1970_2018.mat` (both by default) | MLD climatology 1970–2018 (`MLClimato.ML_depth`, 0.5°) and trends (`MLtrend.ML_depth_trend`), MATLAB |
-| NSIDC Sea Ice Index v4 | `noaadata.apps.nsidc.org/NOAA/G02135/{north,south}/{daily,monthly}/data/` | daily extent, monthly extent and area (CSV) |
-| PHC3.0 | `psc.apl.washington.edu/nonwp_projects/PHC/Data3/phc3.0_{annual,seasonal}.nc` | T and S with a high-quality Arctic, 1°, 33 WOA levels; annual, winter (MAM) and summer (JAS) |
-| Dissolved iron, Huang et al. (2022) | Zenodo record 6994318, `Monthly_dFe_V2.nc` (version 2) | monthly dFe (random forest), 31 depths, nmol/L, + annual mean |
-| Copernicus Marine (optional) | `copernicusmarine` toolbox | any dataset, e.g. DUACS altimetry (`pp.cmems.ALTIMETRY_MONTHLY`); not needed by any diagnostic |
-
-* Files go into one directory with `manifest.json` (URL, bytes, SHA-256, date, citation).
-  **Every file is checked first and downloaded only if it is not already there**
-  (`overwrite=True` to download again). Interrupted transfers resume (HTTP
-  Range), and zip/gzip/tar archives are unpacked. A web page served instead of
-  data (moved URL, login) is detected and reported. Failures don't stop the
-  other downloads and are listed in `obs["_failed"]`; run again to retry.
-* **Certificates are not checked** (like `wget --no-check-certificate`).
-  On HPC machines, institutional proxies and incomplete certificate stores
-  otherwise make downloads fail or fill the output with warnings. To check
-  them, use `download_observations(..., check_certificate=True)`,
-  `pp.observations.CHECK_CERTIFICATE = True`, the environment variable
-  `PYPISCES_CHECK_CERTIFICATE=1`, or `--check-certificate` in the example
-  scripts; a download that then fails is retried once without the check, with
-  a warning (HTTP 401/403/404 are not retried). This applies to every download
-  made by pypisces (observations, masks, Natural Earth); the Copernicus Marine
-  and NASA clients use their own settings.
-* `pp.observation_catalog(...)` lists the files without downloading.
-  `dry_run=True` prints the plan. `sources=[pp.ObsSource(name, url, filename)]`
-  adds any other file.
-* **Copernicus Marine** and **NASA Earthdata** (optional, accounts needed): see *Copernicus Marine and Earthdata*.
-* Cite the data sources (the citation strings are in the manifest).
 
 ## SOCAT
 
@@ -1130,38 +1159,9 @@ units attributes are swapped in the file; `open_dfe` goes by the dimension names
 `pp.convert_units(da, "nmol/L")` converts any concentration (per volume, or per
 mass with the seawater density).
 
-## Data repository
-
-Some observational products are used after a pre-processing (averaging many
-satellite images, regridding...). These files were deposited once in a public
-folder of the French government drive (`pp.datarepo.REPO_FOLDER_URL`,
-https://fichiers.numerique.gouv.fr/explorer/items/8c5bd6de-162e-42df-b644-779671e1f47b)
-and `pp.download_observations(**pp.download_settings())` fetches them from
-there (not from the original providers) into `<data>/obs/pypisces_data/`
-(`npp/`, `chl/`, `amoc/`, `co2/`, `maredat/`, `poc/`). The NSIDC-0051 monthly sea-ice maps are a separate folder of the
-repository (https://fichiers.numerique.gouv.fr/explorer/items/71a8192c-3f37-4d84-8b15-5795d0b194f2,
-`north/monthly`, `south/monthly`), downloaded into `<data>/obs/nsidc0051/` by `pp.download_nsidc0051()`; whole
-folders are listed at download time (`pp.datarepo.list_repo_folder`, `download_repo_folder`). If the server answers with a web page (bot
-protection on some networks), the error message gives the folder link and the
-local path where to put the file by hand.
-
-| catalogue name | file | content | period | grid | units |
-|---|---|---|---|---|---|
-| `npp_cbpm_clim` | `CBPM_CLIM.mat` | NPP, Carbon-based Production Model (Westberry et al. 2008), Oregon State Ocean Productivity, MODIS | monthly climatology 2002–2024 | 1° | mg C m⁻² d⁻¹ |
-| `npp_vgpm_clim` | `VGPM_CLIM.mat` | NPP, Vertically Generalized Production Model (Behrenfeld and Falkowski 1997), MODIS | monthly climatology 2002–2024 | 1° | mg C m⁻² d⁻¹ |
-| `chl_johnson2013_1x1`, `chl_johnson2013` | `Johnson2013_*.npy` | SeaWiFS chlorophyll a, Southern Ocean algorithm of Johnson et al. (2013, JGR Oceans, doi:10.1002/jgrc.20270), south of 30°S | mean of 157 months, 1997-09 – 2010-09 | 1° and 1/12° | mg m⁻³ |
-| `chl_occci_arctic` | `OCCCI_CLIMATOLOGY_2000_2019_May_Sept_Mean_CHL_025deg.nc` | Arctic chlorophyll a, OC-CCI (Copernicus Marine OCEANCOLOUR_ARC_BGC_L4_MY_009_124) | May–September mean, 2000–2019 | 0.25° | mg m⁻³ |
-| `npp_arctic_lewis2020` | `NPP_ARRIGO_2003_2018_reg.npy` | Arctic NPP, Lewis et al. (2020a, JGR Oceans, doi:10.1029/2019JC015706; 2020b, Science, doi:10.1126/science.aay8380) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ |
-| `npp_arctic_cmems` | `NPP_CMEMS_2003_2018_reg.npy` | Arctic NPP, Copernicus Marine OC-CCI global product (OCEANCOLOUR_GLO_BGC_L4_MY_009_104) | mean 2003–2018 | 0.25°, north of 50°N | mg C m⁻² d⁻¹ |
-| `maredat_<group>` | `MarEDat*.nc` | MAREDAT plankton carbon biomass and abundance (Buitenhuis et al. 2013, ESSD, doi:10.5194/essd-5-227-2013) | climatological months | 1°, 33 depths | µg C L⁻¹ |
-| `co2flux_chau2022` | `dataset_CO2_Chauetal2020.nc` | Chau et al. (2022) CMEMS-LSCE-FFNN surface pCO2 and air-sea CO2 flux, pre-processed | 1985– | | µatm, mol C m⁻² yr⁻¹ |
-| `co2flux_takahashi2009` | `CO2flux2018Takahashi2009.txt` | Takahashi et al. (2009, Deep-Sea Res. II, doi:10.1016/j.dsr2.2008.12.009) air-sea CO2 flux, LDEO (sea-to-air positive in the file) | annual climatology, reference year 2000 | 4° × 5° | mol C m⁻² yr⁻¹ |
-| `rapid_transports` | `RAPID_transports_v2024-2.nc` | RAPID-MOCHA 26.5°N transports, monthly AMOC in depth space `amoc_depth_1m` (Moat et al., rapid.ac.uk) | 2004– (v2024.2) | 26.5°N | Sv |
-| `poc_database` | `Global_POC_Database_2026-08-14.csv` | global POC flux database: sediment traps and 234Th (`pp.open_poc_flux`) | dated measurements | points | mg C m⁻² d⁻¹ |
-
 ## Satellite NPP and chlorophyll, MAREDAT
 
-Products of the pypisces data repository (see *Data repository*):
+Products of the pypisces data repository (see *Data and downloads*):
 
 ```python
 cbpm = pp.open_npp_satellite("cbpm")              # (month, lat, lon), mg C m-2 d-1
