@@ -93,6 +93,6 @@ download:
   # pre-processed atlases of the pypisces data repository (pp.datarepo)
   pypisces_data: [npp, chl, arctic_npp, amoc, co2]  # CbPM/VGPM NPP, Johnson 2013 + OC-CCI chlorophyll, Arctic NPP,
                                          # RAPID, CO2 fluxes (Chau et al. 2022, Takahashi et al. 2009)
-  maredat: [Diatoms, Microzooplankton, Mesozooplankton]   # 0.8 GB each; add Coccolithophores, Phaeocystis,
+  maredat: [Diatoms, Microzooplankton, Mesozooplankton]   # 0.8 GB each; add Coccolithophores (no PISCES counterpart),
                                          # Foraminifers, Macrozooplankton (1.4-2 GB each) if needed
   poc: true                              # Global POC flux database (CSV, 12 MB, pypisces data repository)

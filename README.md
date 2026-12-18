@@ -13,8 +13,8 @@ numpy / scipy / xarray / matplotlib / cartopy.
   RMSE, correlation, std ratio; match-ups with scattered data; Taylor diagrams; multi-model benchmark heat maps;
   vector statistics for currents.
 * **Regions**: RECCAP2, MEOW/PPOW, WWF Arctic, or any gridded mask or polygon file; any diagnostic per region.
-* **Observational atlases**: WOA23, PHC3.0, SOCAT, GLODAP, CO2 fluxes, POC fluxes, satellite NPP and chlorophyll,
-  MAREDAT, MLD, dissolved iron, sea ice, RAPID, altimetry; downloaded once.
+* **Observational atlases**: physics (WOA23, PHC3.0, MLD, sea ice, RAPID, altimetry), then biogeochemistry (SOCAT,
+  GLODAP, CO2 fluxes, dissolved iron, satellite NPP and chlorophyll, MAREDAT, POC fluxes); downloaded once.
 * **Large runs**: lazy multi-file loading with dask, cached time means.
 
 ## Documentation
@@ -1252,9 +1252,9 @@ Notes:
   `lat=`, `units=` override it).
 * MAREDAT: one file per group (0.8–2 GB). By default only the three groups with
   a PISCES counterpart are downloaded: diatoms (`PHY2`), microzooplankton
-  (`ZOO`), mesozooplankton (`ZOO2`); add `Coccolithophores`, `Phaeocystis`
-  (both part of the PISCES nanophytoplankton `PHY`), `Foraminifers`,
-  `Macrozooplankton` (no counterpart) to `maredat:` in `datasets.yaml`, or
+  (`ZOO`), mesozooplankton (`ZOO2`); add `Coccolithophores`, `Foraminifers`,
+  `Macrozooplankton` (no PISCES counterpart: observations only; the PISCES nanophytoplankton `PHY` is not comparable
+  with coccolithophores) to `maredat:` in `datasets.yaml`, or
   `maredat=True` for all. Most cells are empty: compare by match-ups.
 * Biomass by depth layer (`maredat_layer_stats`): the model monthly climatology
   is matched with every MAREDAT cell (same calendar month, nearest wet cell,
@@ -1263,8 +1263,7 @@ Notes:
   0–5, 5–25, 25–100 m and 100 m–bottom; top included, bottom excluded). It
   returns mean, median and quartiles of each side, `n` pairs and `n_cells`.
   `model` is the dataset (the PISCES counterpart of the group is taken) or any
-  DataArray (e.g. a sum of tracers). For coccolithophores and *Phaeocystis*
-  the model `PHY` holds all nanophytoplankton: an upper bound.
+  DataArray (e.g. a sum of tracers).
 
 ## AMOC and RAPID
 

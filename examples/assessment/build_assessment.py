@@ -723,8 +723,8 @@ MAREDAT (Buitenhuis et al. 2013) gridded measurements are mostly empty: each non
 monthly climatology (same calendar month, nearest wet cell, model interpolated to the sample depth), so model and
 observations are averaged over the same places, months and depths. The pairs are grouped by depth layer (0–5, 5–25,
 25–100 m and 100 m–bottom): medians with the 25th–75th percentiles (log axis) and the number of pairs per layer, for
-each group with a PISCES counterpart (diatoms `PHY2`, microzooplankton `ZOO`, mesozooplankton `ZOO2`; coccolithophores
-and *Phaeocystis* against `PHY`, an upper bound).
+each group with a PISCES counterpart (diatoms `PHY2`, microzooplankton `ZOO`, mesozooplankton `ZOO2`; coccolithophores have no
+PISCES counterpart).
 """)
 b.code(r"""
 groups = pp.available_maredat(obs_files["maredat"]) if have(obs_files["maredat"]) else []

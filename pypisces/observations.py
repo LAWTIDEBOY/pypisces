@@ -140,8 +140,8 @@ def observation_catalog(woa_variables=("t", "s", "o", "n", "p", "i"), woa_period
     NPP climatologies), ``"chl"`` (Johnson et al. 2013 Southern Ocean and
     OC-CCI Arctic chlorophyll), ``"arctic_npp"`` (Lewis et al. 2020 and
     CMEMS Arctic NPP); ``maredat``: MAREDAT plankton groups (default: the
-    three with a PISCES counterpart, 0.8 GB each; ``True`` for all seven,
-    ~8.8 GB; ``()`` for none); ``poc``: the POC database (CSV)."""
+    three with a PISCES counterpart, 0.8 GB each; ``True`` for all six,
+    ~6.8 GB; ``()`` for none); ``poc``: the POC database (CSV)."""
     src = woa23_sources(woa_variables, woa_periods, woa_resolution) if woa_variables else []
     for kind in (socat or ()):
         src.append(ObsSource(

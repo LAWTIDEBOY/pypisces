@@ -1423,8 +1423,7 @@ levels interpolated to the observation depth). The files come from the pypisces 
 | Diatoms | `PHY2` | equivalent |
 | Microzooplankton | `ZOO` | equivalent |
 | Mesozooplankton | `ZOO2` | equivalent |
-| Coccolithophores, *Phaeocystis* | `PHY` | part of the nanophytoplankton (`PHY` is an upper bound) |
-| Foraminifers, Macrozooplankton | — | no counterpart (observations only) |
+| Coccolithophores, Foraminifers, Macrozooplankton | — | no counterpart (observations only; `PHY`, all nanophytoplankton, is not comparable with coccolithophores) |
 
 Biomass is converted from µg C L⁻¹ to mmol C m⁻³ (÷ 12.011) with `pp.maredat_to_model_units`. The measurements span
 several decades: the model climatology is compared by calendar month only.
@@ -1460,11 +1459,9 @@ every MAREDAT cell of the group (same calendar month, nearest wet cell, model in
 model and observations are averaged over the same places, months and depths; the pairs are then grouped into layers
 (default 0–5, 5–25, 25–100 m and 100 m–bottom; `layers=` to change them). `pp.plot_maredat_layers` draws the bars:
 medians with the 25th–75th percentiles (`stat="mean"` for means, `log=True` for a log axis), and the number of pairs.
-For coccolithophores and *Phaeocystis*, the PISCES counterpart `PHY` holds all nanophytoplankton: the model bar is an
-upper bound.
 """)
 code(r"""
-SPECIES = ["Diatoms", "Coccolithophores"]          # any MAREDAT group with a PISCES counterpart and a file present
+SPECIES = ["Diatoms", "Microzooplankton", "Mesozooplankton"]          # any MAREDAT group with a PISCES counterpart and a file present
 species = [g for g in SPECIES if g in groups and pp.maredat.MAREDAT_GROUPS[g]["pisces"] in ds]
 if species:
     fig, axes = plt.subplots(1, len(species), figsize=(6.8 * len(species), 4.8), squeeze=False)

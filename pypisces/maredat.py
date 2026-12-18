@@ -16,11 +16,11 @@ by match-ups (:func:`maredat_points`, :func:`pypisces.matchup`) or as
 broad averages.
 
 PISCES counterparts (:data:`MAREDAT_GROUPS`): diatoms -> ``PHY2``,
-microzooplankton -> ``ZOO``, mesozooplankton -> ``ZOO2``; coccolithophores
-and *Phaeocystis* are part of the PISCES nanophytoplankton (``PHY``),
-which also holds every other small phytoplankton, so ``PHY`` is an upper
-bound for them; foraminifers and macrozooplankton have no PISCES
-counterpart.
+microzooplankton -> ``ZOO``, mesozooplankton -> ``ZOO2``. Coccolithophores,
+foraminifers and macrozooplankton have no PISCES counterpart: the PISCES
+nanophytoplankton (``PHY``) is a different, much broader group, not
+comparable with coccolithophores (observations only, or give your own model
+field as a DataArray).
 """
 import os
 
@@ -39,10 +39,8 @@ C_MOLAR_MASS = 12.011
 MAREDAT_GROUPS = {
     "Diatoms": {"pisces": "PHY2", "kind": "phytoplankton", "relation": "equivalent",
                 "citation": "Leblanc, K. et al. (2012), ESSD 4, 149-165, doi:10.5194/essd-4-149-2012"},
-    "Coccolithophores": {"pisces": "PHY", "kind": "phytoplankton", "relation": "part of",
+    "Coccolithophores": {"pisces": None, "kind": "phytoplankton", "relation": "none",
                          "citation": "O'Brien, C. J. et al. (2013), ESSD 5, 259-276, doi:10.5194/essd-5-259-2013"},
-    "Phaeocystis": {"pisces": "PHY", "kind": "phytoplankton", "relation": "part of",
-                    "citation": "Vogt, M. et al. (2012), ESSD 4, 107-120, doi:10.5194/essd-4-107-2012"},
     "Microzooplankton": {"pisces": "ZOO", "kind": "zooplankton", "relation": "equivalent",
                          "citation": "Buitenhuis, E. T. et al., MAREDAT microzooplankton database, PANGAEA, "
                                      "doi:10.1594/PANGAEA.779970"},
@@ -222,16 +220,15 @@ def maredat_layer_stats(model, grid, group, path=None, layers=MAREDAT_LAYERS, la
     included, bottom excluded).
 
     ``model``: Dataset holding the PISCES counterpart of ``group``
-    (:data:`MAREDAT_GROUPS`: Diatoms -> ``PHY2``, Coccolithophores and
-    *Phaeocystis* -> ``PHY``, Microzooplankton -> ``ZOO``, Mesozooplankton
-    -> ``ZOO2``), or a DataArray (any model field, e.g. a sum of tracers),
+    (:data:`MAREDAT_GROUPS`: Diatoms -> ``PHY2``, Microzooplankton -> ``ZOO``,
+    Mesozooplankton -> ``ZOO2``), or a DataArray (any model field, e.g. a sum of tracers),
     with ``time`` (a climatology is computed) or ``month``. Converted to
     mmol C m-3 from its ``units``. ``path``: the MAREDAT file or folder.
 
     Returns a DataFrame indexed by layer with, for observations (``obs_``)
     and model (``model_``): mean, median, 25th and 75th percentiles; ``n``
     (pairs) and ``n_cells`` (distinct grid cells). Units mmol C m-3. The
-    group, tracer and relation ("equivalent", "part of") are in
+    group, tracer and relation ("equivalent") are in
     ``df.attrs``."""
     from .diagnostics import climatology
     from .matchup import matchup
@@ -275,7 +272,7 @@ def plot_maredat_layers(df, stat="median", ax=None, log=False, title=None, color
     fig, ax = get_fig_ax(ax, figsize=(6.5, 4.5))
     x = np.arange(len(df))
     w = 0.38
-    g, tracer, rel = df.attrs.get("group", ""), df.attrs.get("tracer", "model"), df.attrs.get("relation", "")
+    g, tracer = df.attrs.get("group", ""), df.attrs.get("tracer", "model")
     for k, (side, lab, col) in enumerate((("obs", f"MAREDAT {g}", colors[0]),
                                           ("model", f"model {tracer}", colors[1]))):
         val = df[f"{side}_{stat}"].to_numpy(float)
@@ -302,8 +299,7 @@ def plot_maredat_layers(df, stat="median", ax=None, log=False, title=None, color
         ax.set_ylim(max(lo, top * 1e-4) / 2, top * 5)
     else:
         ax.set_ylim(0, top * 1.12)
-    note = f"\n({tracer} holds all nanophytoplankton: upper bound)" if rel == "part of" else ""
-    ax.set_title(title or f"{g}: model vs MAREDAT{note}", fontsize="medium")
+    ax.set_title(title or f"{g}: model vs MAREDAT", fontsize="medium")
     ax.legend(fontsize="small", loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=2, frameon=False)
     ax.grid(axis="y", alpha=0.3)
     return fig, ax

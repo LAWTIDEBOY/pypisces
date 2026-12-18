@@ -1276,7 +1276,7 @@ def make_maredat_like(path, group="Diatoms", n=2500, seed=25, bias=1.4):
     k = np.minimum(rng.geometric(0.25, n) - 1, 32)
     m = rng.integers(0, 12, n)
     key = {"Diatoms": "PHY2", "Microzooplankton": "ZOO", "Mesozooplankton": "ZOO2"}.get(group, "PHY")
-    scale = {"Coccolithophores": 0.15, "Phaeocystis": 0.3}.get(group, 1.0)
+    scale = {"Coccolithophores": 0.15}.get(group, 1.0)
     val = np.array([analytic_plankton(lon[a], lat[b], depth[c], d + 0.5)[key] for a, b, c, d in zip(i, j, k, m)])
     val = val * 12.011 * bias * scale * np.exp(0.6 * rng.standard_normal(n))
     fill = np.float32(1e35)
