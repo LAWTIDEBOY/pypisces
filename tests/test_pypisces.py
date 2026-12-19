@@ -2817,3 +2817,53 @@ def test_check_limitation(grid):
     tab = pp.check_limitation(terms, grid, plot=False, depth=0)
     row = tab.iloc[0]
     assert row["rmse"] < 1e-6 and row["r"] > 0.999
+
+
+def test_phenology():
+    import numpy as np
+    import xarray as xr
+    month = np.arange(1, 13)
+    peaks = np.array([4.0, 11.6, 1.0])                         # April, late November, January (wraps)
+    x = np.stack([np.maximum(np.cos(2 * np.pi * (month - p) / 12), 0) ** 2 + 0.1 for p in peaks])
+    flat = np.full(12, 2.0)
+    data = np.vstack([x, flat, np.r_[x[0][:5], [np.nan] * 7]])  # flat cycle; only 5 valid months
+    da = xr.DataArray(data, dims=("pt", "month"), coords={"month": month}, attrs={"units": "mg/m3"})
+    ph = pp.phenology(da)
+    np.testing.assert_allclose(ph.peak.values[:3], peaks, atol=0.15)
+    assert np.isnan(ph.peak.values[3]) and np.isnan(ph.peak.values[4])        # no cycle; too few months
+    # symmetric bloom: start and end equally far from the peak, duration = end - start
+    s, e, p = ph.start.values[0], ph.end.values[0], ph.peak.values[0]
+    np.testing.assert_allclose(p - s, e - p, atol=0.2)
+    np.testing.assert_allclose(ph.duration.values[0], (e - s) % 12, atol=1e-6)
+    assert abs(pp.circular_diff(12.5, 0.5)) == 0 or abs(pp.circular_diff(12.0, 1.0)) == 1
+    assert pp.circular_diff(1.0, 12.0) == 1.0 and pp.circular_diff(12.0, 1.0) == -1.0
+    # wrap across the year end for the January bloom
+    assert ph.start.values[2] > 9 and ph.end.values[2] < 4
+
+
+def test_phenology_comparison_and_pft(grid):
+    import numpy as np
+    import pandas as pd
+    import xarray as xr
+    t = pd.date_range("2000-01-15", periods=24, freq="MS")
+    lat = grid.lat.values
+    mo = t.month.values[:, None, None]
+    shift = np.where(lat >= 0, 5.0, 11.0)[None]
+    npp_n = (100 + 50 * np.cos(2 * np.pi * (mo - shift) / 12)) * np.ones((24,) + lat.shape)
+    npp_d = (50 + 40 * np.cos(2 * np.pi * (mo - shift + 1) / 12)) * np.ones((24,) + lat.shape)
+    f = 1 / (12011.0 * 86400)                                   # mg C m-2 d-1 -> mol m-2 s-1
+    diad = xr.Dataset({"INTPPPHYN": (("time", "y", "x"), npp_n * f, {"units": "mol/m2/s"}),
+                       "INTPPPHYD": (("time", "y", "x"), npp_d * f, {"units": "mol/m2/s"})},
+                      coords={"time": t, "lon": (("y", "x"), grid.lon.values), "lat": (("y", "x"), grid.lat.values)})
+    npp = pp.pft_npp(diad, grid=grid)
+    assert list(npp.data_vars) == ["total", "nano", "diatoms"]
+    np.testing.assert_allclose(npp.total.values, (npp_n + npp_d), rtol=1e-5)
+    clim = pp.climatology(npp).compute()
+    ph = pp.phenology(clim.diatoms)
+    lag = pp.circular_diff(ph.peak, pp.phenology(clim.nano).peak)
+    assert float(abs(lag + 1).max()) < 0.2                      # diatoms one month earlier
+    obs = pp.regrid_to_regular(clim.total.assign_coords(lon=grid.lon, lat=grid.lat), grid, dlon=5, dlat=5)
+    cmp = pp.phenology_comparison(clim.total, obs, grid)
+    assert cmp["stats"].loc["peak", "mean |diff|"] < 0.3
+    cyc = pp.seasonal_cycles({"total": clim.total}, grid)
+    assert cyc.total.dims == ("band", "month") and cyc.total.notnull().sum() > 12

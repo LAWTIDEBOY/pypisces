@@ -60,7 +60,7 @@ synthetic case):
 | `1_physics.ipynb` | potential temperature, salinity (global; Arctic on north-polar maps), mixed-layer depth, sea ice, AMOC at 26.5°N | WOA23, PHC3.0 (Arctic), de Boyer Montégut (2023), Sallée et al. (2021), NSIDC Sea Ice Index, NSIDC-0051, RAPID |
 | `2_nutrients_oxygen.ipynb` | O2, AOU, NO3, PO4, Si, NH4 (model only), dFe | WOA23, Huang et al. (2022) |
 | `3_carbonate.ipynb` | DIC, alkalinity, surface pCO2, air–sea CO2 fluxes | GLODAPv2.2016b mapped, Chau et al. (2022), Takahashi et al. (2009) |
-| `4_ecosystem.ipynb` | surface chlorophyll a, NPP, most limiting factor of each phytoplankton group, plankton biomass, vertical POC fluxes (online `EXPC` and offline from POC/GOC) | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT, global POC flux database (match-ups in space and time) |
+| `4_ecosystem.ipynb` | surface chlorophyll a, NPP, seasonality and bloom timing (total and per phytoplankton group), most limiting factor of each phytoplankton group, plankton biomass, vertical POC fluxes (online `EXPC` and offline from POC/GOC) | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT, global POC flux database (match-ups in space and time) |
 
 For every variable (module `assessment.py`):
 
@@ -1314,6 +1314,30 @@ Notes:
   `model` is the dataset (the PISCES counterpart of the group is taken) or any
   DataArray (e.g. a sum of tracers).
 
+### Seasonality and bloom timing (phenology)
+
+```python
+npp = pp.climatology(pp.pft_npp(diad, grid=grid))       # total, nano, diatoms (, pico), mg C m-2 d-1, (month, y, x)
+chl = pp.climatology(pp.pft_surface_chl(ptrc))          # total, nano (NCHL), diatoms (DCHL) (, pico), mg m-3
+ph = pp.phenology(npp.diatoms)                          # peak, start, end, duration, amplitude per cell
+cmp = pp.phenology_comparison(npp.total, pp.open_npp_satellite("cbpm"), grid)   # on the satellite points and months
+pp.plot_phenology_comparison(cmp)                       # model / satellite / model − satellite; cmp["stats"]
+pp.plot_phenology({k: pp.phenology(npp[k]) for k in npp.data_vars}, "peak", grid)   # one map per group
+pp.plot_seasonal_cycles(npp, {"CbPM": cbpm, "VGPM": vgpm}, grid, normalize=True)  # cycles per latitude band
+```
+
+* **Groups**: production `INTPPPHYN`, `INTPPPHYD`, `INTPPPHYP` (NEMO 3.6 `INTPPPHY`, `INTPPPHY2`), or the 3-D
+  `PPPHYN`... integrated over depth; total `INTPP` (or `TPP`, or the sum). Surface chlorophyll `NCHL`, `DCHL`, `PCHL`,
+  total = their sum (`CHL` otherwise).
+* **Metrics** (`phenology`): peak month (parabola through the three months around the maximum: fractional, 1.0 =
+  mid-January); bloom start and end, first and last crossing of the median + 5 % around the peak (`threshold=`,
+  Siegel et al. 2002), linear between months; duration (12 when above all year); amplitude (max − min) / mean.
+* **Cyclic months**: differences between −6 and +6 months (`pp.circular_diff`); maps use a cyclic colour map.
+* **Missing months** (polar night, sea ice, clouds) count as no bloom when at least `min_valid` (6) months have data;
+  `phenology_comparison` gives the model the same missing months (`mask_like_obs=True`).
+* **Observations**: the CbPM and VGPM monthly NPP climatologies; for chlorophyll, any monthly climatology (e.g. OC-CCI
+  from Copernicus Marine) with dims (month or time, lat, lon).
+
 ### Growth limitation (most limiting factor)
 
 ```python
@@ -1729,6 +1753,7 @@ the same behaviour to your own plotting functions.
 | `inventory.py` | `functions` (table of the public functions), `search` (keyword search in names and docstrings) |
 | `limitation.py` | growth limitation of the phytoplankton groups: `limitation_terms`, `limitation_layer`, `most_limiting`, `plot_limitation`, `plot_most_limiting`, `check_limitation`, `PISCES_LIM` |
 | `namelist.py` | Fortran namelists: `read_namelist` (ref + cfg merged), `pisces_settings` (limitation constants, sinking speeds, equation of state) |
+| `phenology.py` | seasonality of chlorophyll and NPP: `pft_npp`, `pft_surface_chl` (total and per group), `phenology`, `phenology_comparison`, `circular_diff`, `seasonal_cycles`, `plot_phenology`, `plot_phenology_comparison`, `plot_seasonal_cycles` |
 | `synthetic.py` | synthetic test cases: simple or tripolar ORCA2-like grids (real coastlines from a sea mask), ptrc_T/grid_T, annual and monthly WOA-like files |
 
 ## Notes and caveats

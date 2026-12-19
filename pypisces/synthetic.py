@@ -9,6 +9,7 @@ Fields are analytic, so results can be checked.
 """
 from __future__ import annotations
 
+import os
 import warnings
 
 import numpy as np
@@ -1618,6 +1619,38 @@ def synthetic_limitation(lon, lat, times, tmask):
     return out
 
 
+def add_pft_to_diad(diad_path, ptrc_path):
+    """Add the phytoplankton groups of the synthetic case to ``diad_T``:
+    surface chlorophyll ``NCHL`` / ``DCHL`` (the surface ``CHL`` of
+    ``ptrc_T`` split between the groups) and integrated production
+    ``INTPPPHYN`` / ``INTPPPHYD`` (``INTPP`` split; ``INTPP`` is their sum).
+    Diatoms dominate the spring bloom at mid and high latitudes and peak
+    about one month before the nanophytoplankton."""
+    with xr.open_dataset(diad_path) as d, xr.open_dataset(ptrc_path) as pt:
+        d = d.load()
+        c = pt["CHL"].isel({[k for k in pt["CHL"].dims if "depth" in k][0]: 0})
+        tname = [k for k in c.dims if "time" in k][0]
+        cm = c.groupby(f"{tname}.month").mean().load()                  # ptrc may hold fewer years
+    lat = d.nav_lat.values
+    month = pd.DatetimeIndex(d.time_counter.values).month.values
+    chl = cm.sel(month=month).values
+    hl = np.clip((np.abs(lat) - 20) / 40, 0, 1)                        # 0 in the tropics, 1 poleward of 60°
+    peak = np.where(lat >= 0, 4.5, 10.5)                               # diatom spring peak (month)
+    phase = np.cos(2 * np.pi * (month[:, None, None] - peak[None]) / 12)
+    fd = np.clip(0.15 + 0.55 * hl[None] * (0.5 + 0.5 * phase), 0.05, 0.85)   # diatom fraction
+    d3 = ("time_counter", "y", "x")
+    pp_ = d["INTPP"].values
+    d["NCHL"] = (d3, ((1 - fd) * chl).astype("f4"), {"units": "mg/m3", "long_name": "Nanophytoplankton chlorophyll"})
+    d["DCHL"] = (d3, (fd * chl).astype("f4"), {"units": "mg/m3", "long_name": "Diatoms chlorophyll"})
+    d["INTPPPHYN"] = (d3, ((1 - fd) * pp_).astype("f4"), {"units": "mol/m2/s",
+                                                          "long_name": "Vertically integrated production of nanophy"})
+    d["INTPPPHYD"] = (d3, (fd * pp_).astype("f4"), {"units": "mol/m2/s",
+                                                     "long_name": "Vertically integrated production of diatoms"})
+    tmp = diad_path + ".tmp"
+    d.to_netcdf(tmp)
+    os.replace(tmp, diad_path)
+
+
 def make_diad_co2(mesh, start="1995-01-01", nyears=10, seed=15):
     """Synthetic PISCES ``diad_T``-like Dataset with ``Cflx`` (air-sea CO2
     flux, mol m-2 s-1, positive into the ocean) and ``pCO2sea`` (µatm) on
@@ -1799,6 +1832,10 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
             make_woa(v, seamask=seamask).to_netcdf(p(f"woa_{v}00.nc"))
             make_woa(v, seamask=seamask, monthly=True).to_netcdf(p(f"woa_{v}_monthly.nc"))
         open(stamp, "w").write("synthetic tutorial files complete\n")
+    pft_stamp = p(".pft_diad_v1")                       # NCHL/DCHL and INTPPPHYN/D in diad_T
+    if overwrite or not os.path.exists(pft_stamp):
+        add_pft_to_diad(p("ORCA2_1m_diad_T.nc"), p("ORCA2_1m_ptrc_T.nc"))
+        open(pft_stamp, "w").write("phytoplankton groups in diad_T\n")
     poc_stamp = p(".poc_flux_v2")                      # v2: every kind of the database (traps, 234Th, cores...)
     if overwrite or not os.path.exists(poc_stamp):
         make_poc_flux_like(p("pypisces_data", "poc", "Global_POC_Database_2026-08-14.csv"),

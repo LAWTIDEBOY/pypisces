@@ -649,7 +649,8 @@ b.md(r"""
 # General assessment 4: ecosystem
 
 Surface chlorophyll a (Johnson et al. 2013 in the Southern Ocean, OC-CCI in the Arctic), net primary production
-(CbPM and VGPM satellite climatologies, global), the most limiting factor of each phytoplankton group (light,
+(CbPM and VGPM satellite climatologies, global), the seasonality and bloom timing of NPP and chlorophyll (total and per
+phytoplankton group), the most limiting factor of each phytoplankton group (light,
 nitrogen, phosphate, silicate, iron), plankton carbon biomass (MAREDAT match-ups) and vertical POC fluxes
 (global POC flux database: sediment traps and 234Th, match-ups in space and time).
 """ + INTRO + r"""
@@ -718,7 +719,91 @@ else:
     print("OC-CCI Arctic chlorophyll not downloaded: skipped")
 """)
 b.md(r"""
-## 3. Growth limitation of the phytoplankton groups
+## 3. Seasonality of NPP and chlorophyll (phenology)
+
+Seasonal cycles and bloom timing of the model, **total and per phytoplankton group** (nanophytoplankton, diatoms,
+picophytoplankton with PISCES-QUOTA): production `INTPPPHYN`, `INTPPPHYD` (or the 3-D `PPPHYN`, `PPPHYD` integrated),
+surface chlorophyll `NCHL`, `DCHL`. From each monthly climatology: **peak** month, bloom **start** and **end** (first and
+last crossing of the median + 5 %, Siegel et al. 2002) and **duration**. Months are cyclic: a December and a January
+peak are one month apart. Months without satellite data (polar night, sea ice) count as no bloom, for the model too
+(same months).
+""")
+b.code(r"""
+npp_pft = pp.pft_npp(diad, grid=grid)                                   # total, nano, diatoms (, pico)
+chl_pft = pp.pft_surface_chl(ds, diad)
+if YEARS:
+    npp_pft, chl_pft = (v.sel(time=slice(str(YEARS[0]), str(YEARS[1]))) for v in (npp_pft, chl_pft))
+npp_pft_clim = pp.climatology(npp_pft).compute()
+chl_pft_clim = pp.climatology(chl_pft).compute()
+print("NPP:", list(npp_pft.data_vars), "| chlorophyll:", list(chl_pft.data_vars))
+npp_sat = {lab: pp.open_npp_satellite(a, obs_files[f"npp_{a}"]) for a, lab in (("cbpm", "CbPM"), ("vgpm", "VGPM"))
+           if have(obs_files[f"npp_{a}"])}
+""")
+b.md(r"""
+**NPP seasonal cycles per latitude band**: model total (black) and groups (colours) on the satellite points and
+months, CbPM and VGPM dashed; then the same divided by the annual mean (timing and shape only).
+""")
+b.code(r"""
+for norm in (False, True):
+    pp.plot_seasonal_cycles(npp_pft_clim, npp_sat, grid, normalize=norm, units="mg C m-2 d-1",
+                            title="Net primary production" + (", normalised" if norm else ""))
+    plt.show()
+""")
+b.code(r"""
+# bloom timing of the model total vs each satellite product
+phen_stats = {}
+for lab, sat in npp_sat.items():
+    cmp = pp.phenology_comparison(npp_pft_clim["total"], sat, grid)
+    pp.plot_phenology_comparison(cmp, metrics=("peak", "start", "duration"), model_label=MODEL_LABEL, obs_label=lab,
+                                 suptitle=f"NPP phenology: {MODEL_LABEL} vs {lab}")
+    plt.show()
+    phen_stats[lab] = cmp["stats"]
+if phen_stats:
+    display(pd.concat(phen_stats, names=["product", "metric"]).round(2))
+""")
+b.code(r"""
+# bloom timing of each phytoplankton group (model)
+phen_npp = {k: pp.phenology(npp_pft_clim[k]) for k in npp_pft_clim.data_vars}
+for metric in ("peak", "start", "duration"):
+    pp.plot_phenology(phen_npp, metric, grid, suptitle=f"NPP {metric}, per phytoplankton group")
+    plt.show()
+if {"nano", "diatoms"} <= set(phen_npp):
+    lag = pp.circular_diff(phen_npp["diatoms"].peak, phen_npp["nano"].peak)
+    pp.plot_map(lag, cmap="RdBu_r", vmin=-4, vmax=4, land_mask=grid, robust=False,
+                title="NPP peak, diatoms − nanophytoplankton (months; < 0: diatoms first)", cbar_label="months")
+    plt.show()
+""")
+b.md(r"""
+**Surface chlorophyll.** No monthly chlorophyll climatology is in the data repository: the model is shown alone,
+total and per group. To compare, set `CHL_MONTHLY` to a monthly satellite climatology (e.g. OC-CCI or GlobColour from
+Copernicus Marine, `pp.cmems_subset`), with dims (month or time, lat, lon) in mg m-3.
+""")
+b.code(r"""
+CHL_MONTHLY = None                    # path of a monthly chlorophyll climatology (lat, lon, month or time), mg m-3
+chl_obs = {}
+if CHL_MONTHLY and os.path.exists(CHL_MONTHLY):
+    c = xr.open_dataset(CHL_MONTHLY)
+    c = c[[v for v in c.data_vars if "chl" in v.lower()][0]]
+    c = pp.climatology(c) if "time" in c.dims else c
+    chl_obs = {"satellite": c.assign_attrs(units="mg/m3")}
+pp.plot_seasonal_cycles(chl_pft_clim, chl_obs, grid, normalize=True, log=False,
+                        title="Surface chlorophyll, normalised by the annual mean")
+plt.show()
+pp.plot_seasonal_cycles(chl_pft_clim, chl_obs, grid, units="mg m-3", title="Surface chlorophyll")
+plt.show()
+phen_chl = {k: pp.phenology(chl_pft_clim[k]) for k in chl_pft_clim.data_vars}
+for metric in ("peak", "duration"):
+    pp.plot_phenology(phen_chl, metric, grid, suptitle=f"Surface chlorophyll {metric}, per phytoplankton group")
+    plt.show()
+if chl_obs:
+    cmp = pp.phenology_comparison(chl_pft_clim["total"], chl_obs["satellite"], grid)
+    pp.plot_phenology_comparison(cmp, model_label=MODEL_LABEL, obs_label="satellite",
+                                 suptitle="Surface chlorophyll phenology")
+    plt.show()
+    display(cmp["stats"].round(2))
+""")
+b.md(r"""
+## 4. Growth limitation of the phytoplankton groups
 
 Which factor limits the growth of each PISCES group most, from the online diagnostics (`diad_T`): light (`LNlight`,
 `LDlight`), iron (`LNFe`, `LDFe`) and `Mumax` (temperature). PISCES writes the nutrient terms only as their minimum
@@ -793,7 +878,7 @@ for g in lim_layers:
     display(table.round(3))
 """)
 b.md(r"""
-## 4. Plankton carbon biomass vs MAREDAT
+## 5. Plankton carbon biomass vs MAREDAT
 
 MAREDAT (Buitenhuis et al. 2013) gridded measurements are mostly empty: each non-empty cell is matched with the model
 monthly climatology (same calendar month, nearest wet cell, model interpolated to the sample depth), so model and
@@ -819,7 +904,7 @@ else:
     print("no MAREDAT file with a model counterpart (download_observations, section 1b of the tutorial)")
 """)
 b.md(r"""
-## 5. Vertical POC fluxes vs the global POC flux database
+## 6. Vertical POC fluxes vs the global POC flux database
 
 Sediment-trap and 234Th fluxes of particulate organic carbon (pypisces data repository,
 `Global_POC_Database_2026-08-14.csv`, mg C m⁻² d⁻¹). Each measurement is matched with the model **in space and in
