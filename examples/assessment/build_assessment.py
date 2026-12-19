@@ -2,9 +2,10 @@
 (run: python build_assessment.py, then execute them with jupyter nbconvert).
 
 1_physics.ipynb            temperature, salinity, mixed-layer depth, sea ice
-2_nutrients_oxygen.ipynb   O2, AOU, NO3, PO4, Si, NH4, dFe
+2_nutrients_oxygen.ipynb   O2, AOU, NO3, PO4, Si, OMZ, nutricline, NH4, dFe
 3_carbonate.ipynb          DIC, alkalinity, surface pCO2, air-sea CO2 fluxes
 4_ecosystem.ipynb          chlorophyll a, net primary production, growth limitation, plankton biomass (MAREDAT), POC fluxes
+5_cmip6_benchmark.ipynb    the run among the CMIP6 models: Taylor diagrams, benchmark heat maps, global budgets
 
 For each variable: one 3-panel map figure per depth (model, observations,
 model - observations: ``pp.map_comparison``), a Taylor diagram (global and per
@@ -1112,3 +1113,182 @@ else:
 b.md("## Summary")
 b.code(SUMMARY)
 b.write("4_ecosystem.ipynb")
+
+# ====================================================================== 5. CMIP6 benchmark
+b = Book()
+b.md(r"""
+# General assessment 5: the run among the CMIP6 models
+
+The NEMO-PISCES run next to the CMIP6 Earth system models with ocean biogeochemistry (`historical`, 1995–2014, first
+member of each model), against the same observations: temperature, salinity, nitrate, phosphate, silicate and oxygen
+(WOA23), net primary production (CbPM), mixed-layer depth (de Boyer Montégut) and air-sea CO2 flux (Takahashi et al.
+2009); Taylor diagrams, benchmark heat maps, and global budgets with the published estimates.
+""" + INTRO + r"""
+**CMIP6 data.** The models are read from a CMIP6 archive in its directory layout (e.g. the IPSL ESPRI mirror):
+`pp.set_cmip6_root(path)`, `$PYPISCES_CMIP6_ROOT` or `cmip6: root:` in `datasets.yaml`. Only their monthly
+climatologies on the observation grids are kept (`pp.cmip6_climatology`, cached in `data/derived`): run
+`examples/cmip6_preprocess.py` once (batch job) to compute them; this notebook then reads them in seconds. With the
+synthetic case, two fake models stand in for the archive.
+""")
+b.code(SETUP)
+b.code(r"""
+CMIP6_MODELS = list(pp.CMIP6_MODELS)             # or a subset, e.g. ["CNRM-ESM2-1", "IPSL-CM6A-LR"]
+CMIP6_YEARS = pp.CMIP6_PERIOD                     # (1995, 2014)
+if USE_SYNTHETIC:
+    pp.set_cmip6_root(synthetic.make_cmip6_like(os.path.join(pp.data_dir("synthetic"), "cmip6"), model_files["mesh"]))
+    CMIP6_MODELS, CMIP6_YEARS = ["FAKE-ORCA", "FAKE-REG"], (2000, 2001)
+# else: pp.set_cmip6_root("/bdd/CMIP6")          # IPSL ESPRI mirror (to confirm), or cmip6: root: in datasets.yaml
+CMIP6_ROOT = pp.cmip6_root()
+if CMIP6_ROOT is None:
+    print("no CMIP6 archive set: the CMIP6 models are left out (pp.set_cmip6_root(path))")
+    CMIP6_MODELS = []
+else:
+    print("CMIP6 archive:", CMIP6_ROOT, "| period", CMIP6_YEARS)
+    display(pp.cmip6_inventory(models=CMIP6_MODELS))
+""")
+b.md(r"""
+## Model run and observations
+
+The run is averaged over `YEARS` (monthly climatology for the surface fields) and put on each observation grid
+(`pp.on_obs_grid`); the CMIP6 models are read from the cache (computed on first use).
+""")
+b.code(r"""
+T = pp.open_nemo(model_files["gridT"], grid=grid)
+TEMP, SAL = pp.find_model_ts(T)
+ds = pp.open_nemo(model_files["ptrc"], grid=grid)
+diad = pp.open_nemo(model_files["diad"], grid=grid)
+T_mean = pp.cached_model(T[[TEMP, SAL]], "mean", years=YEARS, cache=CACHE)
+TRACERS = [v for v in ("NO3", "PO4", "Si", "O2") if v in ds]
+ptrc_mean = pp.cached_model(ds[TRACERS], "mean", years=YEARS, cache=CACHE)
+sel_years = (lambda v: v.sel(time=slice(str(YEARS[0]), str(YEARS[1])))) if YEARS else (lambda v: v)
+t_an, s_an = pp.open_woa(obs_files["woa_t"], "t"), pp.open_woa(obs_files["woa_s"], "s")
+
+# variable: (run field, observations, CMIP6 climatology kind, label of the observations)
+VARIABLES = {
+    "thetao": (T_mean[TEMP], pp.potential_temperature(t_an, s_an), "mean", "WOA23"),
+    "so": (T_mean[SAL], s_an, "mean", "WOA23"),
+}
+for cmip, run_var, w in (("no3", "NO3", "n"), ("po4", "PO4", "p"), ("si", "Si", "i"), ("o2", "O2", "o")):
+    if run_var in ptrc_mean and have(obs_files.get(f"woa_{w}")):
+        VARIABLES[cmip] = (ptrc_mean[run_var], pp.to_model_units(pp.open_woa(obs_files[f"woa_{w}"], w), temp=t_an, sal=s_an),
+                           "mean", "WOA23")
+if have(obs_files["npp_cbpm"]):
+    VARIABLES["intpp"] = (pp.climatology(sel_years(pp.model_npp(diad, grid))).compute(),
+                          pp.open_npp_satellite("cbpm", obs_files["npp_cbpm"]), "month", "CbPM")
+if have(obs_files["mld_deboyer"]) and (mv := pp.find_model_mld(T)):
+    VARIABLES["mlotst"] = (pp.climatology(sel_years(T[mv])).compute(), pp.open_mld_deboyer(obs_files["mld_deboyer"]).mld,
+                           "month", "de Boyer Montégut")
+if have(obs_files["takahashi2009"]) and (cv := pp.find_model_carbon(diad, "fgco2")):
+    VARIABLES["fgco2"] = (sel_years(pp.to_chau_units(diad[cv], "fgco2")).mean("time").compute(),
+                          pp.open_takahashi2009(obs_files["takahashi2009"]).fgco2, "mean", "Takahashi et al. (2009)")
+print("variables:", list(VARIABLES))
+
+fields, obs_fields = {MODEL_LABEL: {}}, {}
+for var, (run, obs, kind, lab) in VARIABLES.items():
+    obs_fields[var] = obs
+    fields[MODEL_LABEL][var] = pp.on_obs_grid(run, grid, obs).compute()
+    for m in CMIP6_MODELS:
+        try:
+            fields.setdefault(m, {})[var] = pp.cmip6_climatology(var, m, obs, years=CMIP6_YEARS, kind=kind, verbose=False)
+        except (FileNotFoundError, ValueError) as err:
+            print(f"{m} {var}: {err}")
+availability = pd.DataFrame({m: {v: "x" if v in f else "" for v in VARIABLES} for m, f in fields.items()}).T
+display(availability)
+""")
+b.md(r"""
+## Taylor diagrams
+
+Normalised Taylor diagrams of the time-mean fields: 3-D tracers volume-weighted, surface fields area-weighted. Colours
+are variables, markers models; the run is the first model.
+""")
+b.code(r"""
+three_d = [v for v in ("thetao", "so", "no3", "po4", "si", "o2") if v in VARIABLES]
+surface = [v for v in ("intpp", "mlotst", "fgco2") if v in VARIABLES]
+tmean = lambda da: da.mean("month") if "month" in da.dims else da
+for group, weights in ((three_d, "volume"), (surface, "area")):
+    if not group:
+        continue
+    mods = {m: {v: tmean(f[v]) for v in group if v in f} for m, f in fields.items()}
+    pp.taylor_diagram({m: d for m, d in mods.items() if d}, {v: tmean(obs_fields[v]) for v in group}, weights=weights,
+                      title=("3-D fields" if weights == "volume" else "surface fields") + " vs observations")
+    plt.show()
+""")
+b.md(r"""
+## Benchmark heat maps
+
+Normalised errors of every model and variable (`pp.benchmark`): colours are the error relative to the multi-model
+median of each row (blue = better), as in Gleckler et al. (2008). The surface fields with a seasonal cycle add the
+temporal modes.
+""")
+b.code(r"""
+for group, modes, weights in ((three_d, ("space",), "volume"), ([v for v in surface if v != "fgco2"], ("space", "time", "time_local"), "area")):
+    if not group:
+        continue
+    mods = {m: {v: f[v] for v in group if v in f} for m, f in fields.items()}
+    mods = {m: d for m, d in mods.items() if len(d) == len(group)}
+    if len(mods) < 2:
+        print("fewer than two models with", group, ": no heat map")
+        continue
+    score = pp.benchmark(mods, {v: obs_fields[v] for v in group}, modes=modes, weights=weights)
+    pp.plot_benchmark(score)
+    plt.show()
+""")
+b.md(r"""
+## Global budgets
+
+Run and CMIP6 models (time means; CMIP6 integrals with the model cell areas and volumes), observation-based values
+computed from the files of this notebook (dashed lines) and published ranges (shaded): NPP (48.5–60 Pg C/yr: Field
+et al. 1998, Westberry et al. 2008, Henson et al. 2024), POC export (~5–12 Pg C/yr: Henson et al. 2011, Siegel et al.
+2014, DeVries and Weber 2017), CaCO3 export (0.4–1.8 Pg C/yr, Berelson et al. 2007; 0.90 (0.72–1.05), Battaglia et al.
+2016); see `pp.literature_table()`.
+""")
+b.code(r"""
+run_glob = {}
+npp_run = sel_years(pp.model_npp(diad, grid)).mean("time").compute()
+run_glob["NPP (Pg C/yr)"] = float(pp.npp_total(npp_run, area=grid.area))
+try:
+    pocf = sel_years(pp.model_poc_flux(ds, diad)).mean("time").compute()
+    run_glob["POC export 100 m (Pg C/yr)"] = float(pp.area_integral(pp.flux_at_depth(pocf, 100) if "depth" in pocf.dims else pocf, grid))
+except KeyError as err:
+    print(err)
+for mineral, col, fac in (("caco3", "CaCO3 export 100 m (Pg C/yr)", 12.011), ("opal", "opal export 100 m (Tmol Si/yr)", None)):
+    try:
+        mf_ = sel_years(pp.model_mineral_flux(ds, diad, mineral=mineral)).mean("time").compute()
+        f100 = pp.flux_at_depth(mf_, 100) if "depth" in mf_.dims else mf_
+        run_glob[col] = float(pp.area_integral(f100 * fac, grid)) if fac else float((f100.fillna(0) * grid.area).sum()) * 365.25e-15
+    except KeyError as err:
+        print(err)
+if "fgco2" in VARIABLES:
+    run_glob["air-sea CO2 flux (Pg C/yr, into the ocean)"] = float((VARIABLES["fgco2"][0].fillna(0) * grid.area).sum()) * 12.011e-15
+if "O2" in ptrc_mean:
+    o2_umolkg = pp.to_obs_units(ptrc_mean["O2"], temp=T_mean[TEMP], sal=T_mean[SAL])
+    for thr in (60, 20):
+        run_glob[f"O2 < {thr} µmol/kg (10^6 km3)"] = float(pp.volume_below(o2_umolkg, thr, grid)) * 1e-15
+if glob.glob(model_files["gridV"]):
+    V = sel_years(pp.open_nemo(model_files["gridV"], grid=grid))
+    psi = pp.moc_offline(V, grid, basin=pp.atlantic_mask(grid))
+    run_glob["AMOC 26.5°N (Sv)"] = float(pp.amoc_strength(psi.mean("time").expand_dims(time=1), lat=26.5)["max"].mean())
+table = pp.cmip6_global_table(CMIP6_MODELS, years=CMIP6_YEARS, verbose=False, extra={MODEL_LABEL: run_glob}) \
+    if CMIP6_MODELS else pd.DataFrame({MODEL_LABEL: run_glob}).T
+table = table.loc[[MODEL_LABEL] + [m for m in table.index if m != MODEL_LABEL]]
+
+obs_glob = {}
+if have(obs_files["npp_cbpm"]):
+    obs_glob["NPP (Pg C/yr)"] = float(pp.npp_total(pp.open_npp_satellite("cbpm", obs_files["npp_cbpm"]).mean("month")))
+if have(obs_files["takahashi2009"]):
+    obs_glob["air-sea CO2 flux (Pg C/yr, into the ocean)"] = pp.open_takahashi2009(obs_files["takahashi2009"]).attrs["global_flux_PgC_yr"]
+if have(obs_files.get("woa_o")):
+    o2w = pp.open_woa(obs_files["woa_o"], "o")
+    for thr in (60, 20):
+        obs_glob[f"O2 < {thr} µmol/kg (10^6 km3)"] = float(pp.volume_below(o2w, thr)) * 1e-15
+try:
+    obs_glob["AMOC 26.5°N (Sv)"] = float(pp.open_rapid(obs_files["rapid"])["moc"].mean())
+except (FileNotFoundError, KeyError):
+    pass
+display(table.round(2))
+display(pd.Series(obs_glob, name="observations").round(2).to_frame())
+pp.plot_cmip6_global(table, highlight=MODEL_LABEL, obs=obs_glob, title="Global budgets: run, CMIP6 models, observations")
+plt.show()
+display(pp.literature_table())
+""")
+b.write("5_cmip6_benchmark.ipynb")

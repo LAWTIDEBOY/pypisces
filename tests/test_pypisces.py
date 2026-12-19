@@ -2911,3 +2911,38 @@ def test_budgets_export_omz_nutricline(grid):
     obs = pp.regrid_to_regular(o2, grid, dlon=4, dlat=4)
     r = pp.omz_comparison(obs, obs, None, thresholds=(60,))
     np.testing.assert_allclose(r["table"].iloc[0]["model / obs"], 1.0)
+
+
+def test_cmip6_synthetic(tmp_path, files):
+    import numpy as np
+    from pypisces import synthetic
+    root = synthetic.make_cmip6_like(str(tmp_path / "cmip6"), files["mesh"])
+    pp.set_cmip6_root(root)
+    try:
+        inv = pp.cmip6_inventory(models=["FAKE-ORCA", "FAKE-REG"])
+        assert inv.loc["FAKE-ORCA", "no3"] == "r1i1p1f1 gn" and inv.loc["FAKE-REG", "no3"] == "r1i1p1f2 gr"
+        assert inv.loc["FAKE-REG", "msftmz"] == ""
+        reg = pp.open_cmip6("no3", "FAKE-REG", years=(2000, 2001))
+        assert reg.dims == ("time", "depth", "y", "x") and reg.sizes["time"] == 24
+        assert reg.attrs["units"] == "mmol/m3" and float(reg.depth[-1]) == 5000.0        # cm -> m, mol -> mmol
+        assert 10 < float(reg.max()) < 60
+        chl = pp.open_cmip6("chlos", "FAKE-REG", years=(2000, 2001))
+        assert chl.attrs["units"] == "mg m-3" and 0.01 < float(chl.mean()) < 5
+        orca = pp.open_cmip6("intpp", "FAKE-ORCA", years=(2000, 2001))
+        assert orca.lon.ndim == 2 and orca.attrs["units"] == "mg C m-2 d-1" and 50 < float(orca.mean()) < 2000
+        woa = pp.to_model_units(pp.open_woa(files["woa_n"], "n"))
+        c = pp.cmip6_climatology("no3", "FAKE-ORCA", woa, years=(2000, 2001), kind="mean", cache=False,
+                                 verbose=False)
+        assert c.dims == ("depth", "lat", "lon") and c.sizes["depth"] == woa.sizes["depth"]
+        ok = c.notnull() & woa.notnull()
+        assert float(ok.sum()) > 0.8 * float(woa.notnull().sum())
+        assert abs(float(c.where(ok).mean()) / float(woa.where(ok).mean()) - 1) < 0.35
+        g = pp.cmip6_global("FAKE-ORCA", years=(2000, 2001), cache=False, verbose=False)
+        assert 20 < g["npp"] < 120 and 1 < g["export"] < 30 and 10 < g["amoc"] < 20 and g["omz60"] >= 0
+        assert np.isnan(pp.cmip6_global("FAKE-REG", metrics=("amoc",), years=(2000, 2001), cache=False,
+                                        verbose=False)["amoc"])
+        tab = pp.cmip6_global_table(["FAKE-ORCA"], years=(2000, 2001), cache=False, verbose=False,
+                                    extra={"run": {"NPP (Pg C/yr)": 40.0}})
+        assert tab.loc["run", "NPP (Pg C/yr)"] == 40.0 and tab.columns.is_unique
+    finally:
+        pp.set_cmip6_root(None)

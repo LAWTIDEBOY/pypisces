@@ -18,6 +18,7 @@ numpy / scipy / xarray / matplotlib / cartopy.
 * **Regions**: RECCAP2, MEOW/PPOW, WWF Arctic, or any gridded mask or polygon file; any diagnostic per region.
 * **Observational atlases**: physics (WOA23, PHC3.0, MLD, sea ice, RAPID, altimetry), then biogeochemistry (SOCAT,
   GLODAP, CO2 fluxes, dissolved iron, satellite NPP and chlorophyll, MAREDAT, POC fluxes); downloaded once.
+* **CMIP6**: the run among the CMIP6 Earth system models (any model grid), same observations, global budgets.
 * **Large runs**: lazy multi-file loading with dask, cached time means.
 
 ## Documentation
@@ -60,6 +61,7 @@ synthetic case):
 | `1_physics.ipynb` | potential temperature, salinity (global; Arctic on north-polar maps), mixed-layer depth, sea ice, AMOC at 26.5°N | WOA23, PHC3.0 (Arctic), de Boyer Montégut (2023), Sallée et al. (2021), NSIDC Sea Ice Index, NSIDC-0051, RAPID |
 | `2_nutrients_oxygen.ipynb` | O2, AOU, NO3, PO4, Si, oxygen minimum zones, nutricline depth, NH4 (model only), dFe | WOA23, Huang et al. (2022) |
 | `3_carbonate.ipynb` | DIC, alkalinity, surface pCO2, air–sea CO2 fluxes | GLODAPv2.2016b mapped, Chau et al. (2022), Takahashi et al. (2009) |
+| `5_cmip6_benchmark.ipynb` | the run among the CMIP6 models: T, S, NO3, PO4, Si, O2, NPP, MLD, CO2 flux; Taylor diagrams, benchmark heat maps, global budgets | WOA23, CbPM, de Boyer Montégut, Takahashi et al. (2009), RAPID, published estimates |
 | `4_ecosystem.ipynb` | surface chlorophyll a, NPP, seasonality and bloom timing (total and per phytoplankton group), most limiting factor of each phytoplankton group, plankton biomass, vertical POC fluxes (online `EXPC` and offline from POC/GOC), carbon export budget with CaCO3 and opal | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT, global POC flux database (match-ups in space and time) |
 
 For every variable (module `assessment.py`):
@@ -1730,6 +1732,49 @@ the multi-model median of each row (Gleckler et al. 2008; blue = better), the ra
 (ties share a rank), or values normalised per row. Points without temporal
 variability in the observations are left out of `time_local`.
 
+## CMIP6 models
+
+The run next to the CMIP6 Earth system models with ocean biogeochemistry, on the same observations (notebook
+`examples/assessment/5_cmip6_benchmark.ipynb`). Default: 11 models (`pp.CMIP6_MODELS`: CNRM-ESM2-1, IPSL-CM6A-LR,
+UKESM1-0-LL, GFDL-ESM4, CESM2, MPI-ESM1-2-LR, NorESM2-LM, CanESM5, ACCESS-ESM1-5, MIROC-ES2L, EC-Earth3-CC),
+`historical` 1995–2014 (`pp.CMIP6_PERIOD`), first member of each model.
+
+```python
+pp.set_cmip6_root("/bdd/CMIP6")                     # or $PYPISCES_CMIP6_ROOT, or cmip6: root: in datasets.yaml
+pp.cmip6_inventory()                                # model x variable: member and grid found
+no3 = pp.open_cmip6("no3", "IPSL-CM6A-LR")          # lazy, (time, depth, y, x), mmol/m3, 1995-2014
+woa = pp.woa_in_model_units("n", "00", "01")
+c = pp.cmip6_climatology("no3", "CESM2", woa, kind="mean")      # on the WOA grid and levels, cached in data/derived
+models = {"run": {"no3": pp.on_obs_grid(ptrc_mean.NO3, grid, woa)},
+          **{m: {"no3": pp.cmip6_climatology("no3", m, woa, kind="mean")} for m in pp.CMIP6_MODELS}}
+pp.taylor_diagram(models, {"no3": woa}); pp.plot_benchmark(pp.benchmark(models, {"no3": woa}, modes=("space",)))
+tab = pp.cmip6_global_table(extra={"run": {"npp": 41.0}})     # NPP, export, CO2 flux, CaCO3, opal, OMZ, AMOC
+pp.plot_cmip6_global(tab, highlight="run", obs={"NPP (Pg C/yr)": 52})
+```
+
+* **Archive**: the CMIP6 directory layout (`<root>/<activity>/<institution>/<model>/<experiment>/<member>/<table>/
+  <variable>/<grid>/<version>/*.nc`) or a flat folder of CMIP6 files. The root is set once (`datasets.yaml`:
+  `cmip6: root:`, or `cmip6: archives:` found from the host name; the IPSL ESPRI entry, `/bdd/CMIP6` on Spirit /
+  Climserv, is still to be confirmed).
+* **Homogenisation** (`open_cmip6`): dims `time, depth, y, x` (regular `gr` grids too, with 2-D `lon, lat`), depth in m
+  (CESM: cm), noleap / 360-day calendars to dates, longitudes in [−180, 180), units of pypisces: concentrations
+  mmol/m3, chlorophyll mg/m3, NPP and export mg C m-2 d-1, CaCO3 / opal export mmol m-2 d-1, `fgco2` mol C m-2 yr-1
+  into the ocean, `spco2` µatm, stream functions Sv.
+* **Processing**: a monthly 3-D variable of one model over 20 years is 10–30 GB, so only its climatology on the
+  observation grid is kept (`cmip6_climatology`: monthly or time mean, interpolation from any model grid with the
+  4 nearest wet cells, vertical interpolation to the observed levels, observation mask). Cached in `data/derived`,
+  recomputed only when the files or options change. Compute them once in a batch job on the machine that sees the
+  archive:
+
+  ```bash
+  python examples/cmip6_preprocess.py --root /bdd/CMIP6 --cluster      # 11 models x 9 variables + global budgets
+  python examples/cmip6_preprocess.py --synthetic                     # fake archive (FAKE-ORCA, FAKE-REG)
+  ```
+
+* **Global budgets** (`cmip6_global`): NPP, POC export at 100 m, air-sea CO2 flux, CaCO3 and opal export (`intpp`,
+  `epc100`, `fgco2`, `epcalc100`, `epsi100` with `areacello`), volume of O2 < 60 and < 20 µmol/kg (`volcello`, or
+  `thkcello` × `areacello`, or the levels), AMOC at 26.5°N (`msftmz` / `msftyz`, Atlantic basin).
+
 ## Figure style
 
 pypisces sets readable defaults when it is imported (`pp.PLOT_STYLE`, matplotlib rcParams): 13 pt text (titles 14,
@@ -1813,6 +1858,7 @@ the same behaviour to your own plotting functions.
 | `namelist.py` | Fortran namelists: `read_namelist` (ref + cfg merged), `pisces_settings` (limitation constants, sinking speeds, equation of state) |
 | `phenology.py` | seasonality of chlorophyll and NPP: `pft_npp`, `pft_surface_chl` (total and per group), `phenology`, `phenology_comparison`, `circular_diff`, `seasonal_cycles`, `plot_phenology`, `plot_phenology_comparison`, `plot_seasonal_cycles` |
 | `budgets.py` | export budget (`export_budget`, `plot_export_budget`, `flux_at_depth`, `transfer_efficiency`, `export_ratio`, `area_integral`), published estimates (`LITERATURE`, `literature_table`), oxygen minimum zones (`omz_comparison`, `volume_below`, `thickness_below`, `regular_volume`), `nutricline_depth`, `depth_of_threshold` |
+| `cmip6.py` | CMIP6 models: `set_cmip6_root`, `cmip6_find`, `cmip6_inventory`, `open_cmip6`, `open_cmip6_fx`, `cmip6_climatology`, `cmip6_global`, `cmip6_global_table`, `plot_cmip6_global`, `CMIP6_MODELS`, `CMIP6_VARIABLES` |
 | `synthetic.py` | synthetic test cases: simple or tripolar ORCA2-like grids (real coastlines from a sea mask), ptrc_T/grid_T, annual and monthly WOA-like files |
 
 ## Notes and caveats

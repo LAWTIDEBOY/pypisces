@@ -52,7 +52,7 @@ GROUPS = [
                          "Assessment notebooks"]),
     ("Plotting features", ["Maps, sections and profiles", "Figure style", "Subplots"]),
     ("Statistical analysis and operators", ["ORCA grid operations", "Interpolations", "Statistics",
-                                            "Multi-model benchmark", "T–S diagrams",
+                                            "Multi-model benchmark", "CMIP6 models", "T–S diagrams",
                                             "Match-ups"]),
     ("Regionalization and masks", ["Regional masks", "RECCAP2 regions", "MEOW and PPOW",
                                    "WWF Arctic marine ecoregions"]),

@@ -16,6 +16,16 @@ machines:
     config: ""
     freq: ""
 
+# CMIP6 archive in the CMIP6 directory layout (<root>/<activity>/<institution>/<model>/<experiment>/<member>/
+# <table>/<variable>/<grid>/<version>/*.nc), for pypisces.cmip6. root: used everywhere when set (or
+# $PYPISCES_CMIP6_ROOT, or pp.set_cmip6_root(path) in a session); archives: found from the host name.
+cmip6:
+  root: null
+  archives:
+    ipsl_espri:                      # IPSL ESPRI mirror (Spirit / Climserv): path to confirm on the servers
+      hosts: [spirit, climserv, ciclad]
+      root: /bdd/CMIP6
+
 # NEMO / XIOS output files of one run. {run}: folder of the run, {config}: configuration (ORCA2, ORCA1,
 # ORCA025...), {freq}: output frequency (1m monthly, 1d daily, 5d, 1y). File names are
 # <config>_<freq>_<start>_<end>_<type>.nc: the * matches the dates, so a pattern covers every year.
