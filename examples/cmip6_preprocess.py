@@ -22,18 +22,7 @@ import pypisces as pp
 
 
 def observations(obs_files):
-    t_an, s_an = pp.open_woa(obs_files["woa_t"], "t"), pp.open_woa(obs_files["woa_s"], "s")
-    obs = {"thetao": (pp.potential_temperature(t_an, s_an), "mean"), "so": (s_an, "mean")}
-    for v, w in (("no3", "n"), ("po4", "p"), ("si", "i"), ("o2", "o")):
-        if os.path.exists(obs_files.get(f"woa_{w}", "")):
-            obs[v] = (pp.to_model_units(pp.open_woa(obs_files[f"woa_{w}"], w), temp=t_an, sal=s_an), "mean")
-    if os.path.exists(obs_files["npp_cbpm"]):
-        obs["intpp"] = (pp.open_npp_satellite("cbpm", obs_files["npp_cbpm"]), "month")
-    if os.path.exists(obs_files["mld_deboyer"]):
-        obs["mlotst"] = (pp.open_mld_deboyer(obs_files["mld_deboyer"]).mld, "month")
-    if os.path.exists(obs_files["takahashi2009"]):
-        obs["fgco2"] = (pp.open_takahashi2009(obs_files["takahashi2009"]).fgco2, "mean")
-    return obs
+    return {v: (o, kind) for v, (o, kind, lab) in pp.reference_observations(obs_files).items()}
 
 
 def main():

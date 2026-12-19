@@ -6,6 +6,7 @@
 3_carbonate.ipynb          DIC, alkalinity, surface pCO2, air-sea CO2 fluxes
 4_ecosystem.ipynb          chlorophyll a, net primary production, growth limitation, plankton biomass (MAREDAT), POC fluxes
 5_cmip6_benchmark.ipynb    the run among the CMIP6 models: Taylor diagrams, benchmark heat maps, global budgets
+6_compare_runs.ipynb       two runs: maps of differences, scores side by side, Taylor diagrams, global budgets
 
 For each variable: one 3-panel map figure per depth (model, observations,
 model - observations: ``pp.map_comparison``), a Taylor diagram (global and per
@@ -88,6 +89,19 @@ SECTIONS = None                 # sections of 3-D fields: None = pp.assessment.T
                                 # Pacific 150°W, Indian 60°E), or e.g. {"Drake Passage": [(-65, -65), (-65, -55)]}
 MODEL_LABEL = "Model"
 
+# parameters given by pypisces-report (environment variables), when set
+if os.environ.get("PYPISCES_REPORT_SYNTHETIC") == "1":
+    USE_SYNTHETIC = True
+elif os.environ.get("PYPISCES_RUN"):
+    USE_SYNTHETIC = False
+    RUN = os.environ["PYPISCES_RUN"]
+    MESH = os.environ.get("PYPISCES_MESH") or None        # None: <run>/mesh_mask.nc
+    CONFIG, FREQ = os.environ.get("PYPISCES_CONFIG", CONFIG), os.environ.get("PYPISCES_FREQ", FREQ)
+if os.environ.get("PYPISCES_YEARS"):
+    YEARS = tuple(int(y) for y in os.environ["PYPISCES_YEARS"].split("-"))
+MODEL_LABEL = os.environ.get("PYPISCES_LABEL", MODEL_LABEL)
+REPORT_DIR = os.environ.get("PYPISCES_REPORT_DIR")   # set by pypisces-report: tables saved there
+
 model_files = pp.model_files(RUN, CONFIG, FREQ, mesh=MESH)
 obs_files = pp.obs_files()
 mask_files = pp.download_masks()
@@ -114,6 +128,8 @@ with pd.option_context("display.max_colwidth", None):          # model files, fu
 
 SUMMARY = r"""
 summary = pp.summary_table(results)
+if REPORT_DIR:                                    # pypisces-report: table of this notebook for the report page
+    summary.to_csv(os.path.join(REPORT_DIR, f"summary_{os.environ.get('PYPISCES_REPORT_NOTEBOOK', 'notebook')}.csv"))
 summary.round(3)
 """
 
@@ -1153,40 +1169,20 @@ The run is averaged over `YEARS` (monthly climatology for the surface fields) an
 (`pp.on_obs_grid`); the CMIP6 models are read from the cache (computed on first use).
 """)
 b.code(r"""
-T = pp.open_nemo(model_files["gridT"], grid=grid)
-TEMP, SAL = pp.find_model_ts(T)
-ds = pp.open_nemo(model_files["ptrc"], grid=grid)
-diad = pp.open_nemo(model_files["diad"], grid=grid)
-T_mean = pp.cached_model(T[[TEMP, SAL]], "mean", years=YEARS, cache=CACHE)
-TRACERS = [v for v in ("NO3", "PO4", "Si", "O2") if v in ds]
-ptrc_mean = pp.cached_model(ds[TRACERS], "mean", years=YEARS, cache=CACHE)
-sel_years = (lambda v: v.sel(time=slice(str(YEARS[0]), str(YEARS[1])))) if YEARS else (lambda v: v)
-t_an, s_an = pp.open_woa(obs_files["woa_t"], "t"), pp.open_woa(obs_files["woa_s"], "s")
-
-# variable: (run field, observations, CMIP6 climatology kind, label of the observations)
-VARIABLES = {
-    "thetao": (T_mean[TEMP], pp.potential_temperature(t_an, s_an), "mean", "WOA23"),
-    "so": (T_mean[SAL], s_an, "mean", "WOA23"),
-}
-for cmip, run_var, w in (("no3", "NO3", "n"), ("po4", "PO4", "p"), ("si", "Si", "i"), ("o2", "O2", "o")):
-    if run_var in ptrc_mean and have(obs_files.get(f"woa_{w}")):
-        VARIABLES[cmip] = (ptrc_mean[run_var], pp.to_model_units(pp.open_woa(obs_files[f"woa_{w}"], w), temp=t_an, sal=s_an),
-                           "mean", "WOA23")
-if have(obs_files["npp_cbpm"]):
-    VARIABLES["intpp"] = (pp.climatology(sel_years(pp.model_npp(diad, grid))).compute(),
-                          pp.open_npp_satellite("cbpm", obs_files["npp_cbpm"]), "month", "CbPM")
-if have(obs_files["mld_deboyer"]) and (mv := pp.find_model_mld(T)):
-    VARIABLES["mlotst"] = (pp.climatology(sel_years(T[mv])).compute(), pp.open_mld_deboyer(obs_files["mld_deboyer"]).mld,
-                           "month", "de Boyer Montégut")
-if have(obs_files["takahashi2009"]) and (cv := pp.find_model_carbon(diad, "fgco2")):
-    VARIABLES["fgco2"] = (sel_years(pp.to_chau_units(diad[cv], "fgco2")).mean("time").compute(),
-                          pp.open_takahashi2009(obs_files["takahashi2009"]).fgco2, "mean", "Takahashi et al. (2009)")
+run = pp.Run(files=model_files, grid=grid, label=MODEL_LABEL, years=YEARS, cache=CACHE)
+OBS = pp.reference_observations(obs_files)      # {variable: (observations, "mean" / "month", label)}
+VARIABLES = {}
+for var, (obs, kind, lab) in OBS.items():
+    try:
+        VARIABLES[var] = (run.field(var, kind), obs, kind, lab)
+    except (KeyError, FileNotFoundError) as err:
+        print(f"{MODEL_LABEL} {var}: {err}")
 print("variables:", list(VARIABLES))
 
 fields, obs_fields = {MODEL_LABEL: {}}, {}
-for var, (run, obs, kind, lab) in VARIABLES.items():
+for var, (run_field, obs, kind, lab) in VARIABLES.items():
     obs_fields[var] = obs
-    fields[MODEL_LABEL][var] = pp.on_obs_grid(run, grid, obs).compute()
+    fields[MODEL_LABEL][var] = pp.on_obs_grid(run_field, grid, obs).compute()
     for m in CMIP6_MODELS:
         try:
             fields.setdefault(m, {})[var] = pp.cmip6_climatology(var, m, obs, years=CMIP6_YEARS, kind=kind, verbose=False)
@@ -1243,31 +1239,7 @@ et al. 1998, Westberry et al. 2008, Henson et al. 2024), POC export (~5–12 Pg 
 2016); see `pp.literature_table()`.
 """)
 b.code(r"""
-run_glob = {}
-npp_run = sel_years(pp.model_npp(diad, grid)).mean("time").compute()
-run_glob["NPP (Pg C/yr)"] = float(pp.npp_total(npp_run, area=grid.area))
-try:
-    pocf = sel_years(pp.model_poc_flux(ds, diad)).mean("time").compute()
-    run_glob["POC export 100 m (Pg C/yr)"] = float(pp.area_integral(pp.flux_at_depth(pocf, 100) if "depth" in pocf.dims else pocf, grid))
-except KeyError as err:
-    print(err)
-for mineral, col, fac in (("caco3", "CaCO3 export 100 m (Pg C/yr)", 12.011), ("opal", "opal export 100 m (Tmol Si/yr)", None)):
-    try:
-        mf_ = sel_years(pp.model_mineral_flux(ds, diad, mineral=mineral)).mean("time").compute()
-        f100 = pp.flux_at_depth(mf_, 100) if "depth" in mf_.dims else mf_
-        run_glob[col] = float(pp.area_integral(f100 * fac, grid)) if fac else float((f100.fillna(0) * grid.area).sum()) * 365.25e-15
-    except KeyError as err:
-        print(err)
-if "fgco2" in VARIABLES:
-    run_glob["air-sea CO2 flux (Pg C/yr, into the ocean)"] = float((VARIABLES["fgco2"][0].fillna(0) * grid.area).sum()) * 12.011e-15
-if "O2" in ptrc_mean:
-    o2_umolkg = pp.to_obs_units(ptrc_mean["O2"], temp=T_mean[TEMP], sal=T_mean[SAL])
-    for thr in (60, 20):
-        run_glob[f"O2 < {thr} µmol/kg (10^6 km3)"] = float(pp.volume_below(o2_umolkg, thr, grid)) * 1e-15
-if glob.glob(model_files["gridV"]):
-    V = sel_years(pp.open_nemo(model_files["gridV"], grid=grid))
-    psi = pp.moc_offline(V, grid, basin=pp.atlantic_mask(grid))
-    run_glob["AMOC 26.5°N (Sv)"] = float(pp.amoc_strength(psi.mean("time").expand_dims(time=1), lat=26.5)["max"].mean())
+run_glob = run.global_budgets()                  # NPP, export, CaCO3, opal, CO2 flux, OMZ volumes, AMOC
 table = pp.cmip6_global_table(CMIP6_MODELS, years=CMIP6_YEARS, verbose=False, extra={MODEL_LABEL: run_glob}) \
     if CMIP6_MODELS else pd.DataFrame({MODEL_LABEL: run_glob}).T
 table = table.loc[[MODEL_LABEL] + [m for m in table.index if m != MODEL_LABEL]]
@@ -1287,8 +1259,75 @@ except (FileNotFoundError, KeyError):
     pass
 display(table.round(2))
 display(pd.Series(obs_glob, name="observations").round(2).to_frame())
+if REPORT_DIR:
+    table.to_csv(os.path.join(REPORT_DIR, "budgets_cmip6.csv"))
+    pd.Series(obs_glob, name="observations").to_csv(os.path.join(REPORT_DIR, "budgets_observations.csv"))
 pp.plot_cmip6_global(table, highlight=MODEL_LABEL, obs=obs_glob, title="Global budgets: run, CMIP6 models, observations")
 plt.show()
 display(pp.literature_table())
 """)
 b.write("5_cmip6_benchmark.ipynb")
+
+# ====================================================================== 6. Comparison of two runs
+b = Book()
+b.md(r"""
+# General assessment 6: comparison of two runs
+
+Two NEMO-PISCES runs (the first is the reference) on the same observations: maps of the difference (second − first)
+for each variable, statistics of each run against the observations side by side (bias, RMSE, correlation, normalised
+standard deviation and centred RMSE; the best run of each row), normalised Taylor diagrams and global budgets (NPP,
+export, CaCO3, opal, CO2 flux, oxygen minimum zones, AMOC) with the published estimates.
+""" + INTRO + r"""
+**Second run.** Set `RUN_B` (and `MESH_B` when its grid differs; maps of differences need the same grid). With the
+synthetic case, a perturbed copy of the synthetic run stands in (warmer, less nitrate, lower export...).
+""")
+b.code(SETUP)
+b.code(r"""
+RUN_B = os.environ.get("PYPISCES_RUN_B", "/path/to/my_other_run/")   # outputs of the second run
+MESH_B = os.environ.get("PYPISCES_MESH_B") or None                     # None: same mesh mask as the first run
+LABEL_A, LABEL_B = MODEL_LABEL, os.environ.get("PYPISCES_LABEL_B", "Run B")
+YEARS_B = YEARS                                   # years averaged in the second run
+VARIABLES = None                                  # None: every variable with observations; or e.g. ["thetao", "no3", "o2"]
+if USE_SYNTHETIC:
+    files_b = synthetic.perturbed_run(source=model_files)
+    LABEL_A, LABEL_B, YEARS_B = "control", "experiment", YEARS
+else:
+    files_b = pp.model_files(RUN_B, CONFIG, FREQ, mesh=MESH_B or model_files["mesh"])
+run_a = pp.Run(files=model_files, grid=grid, label=LABEL_A, years=YEARS, cache=CACHE)
+run_b = pp.Run(files=files_b, grid=grid if MESH_B is None else None, label=LABEL_B, years=YEARS_B, cache=CACHE)
+OBS = pp.reference_observations(obs_files)
+print(run_a, run_b, "| observations:", list(OBS))
+""")
+b.md(r"""
+## Maps of differences, scores and Taylor diagrams
+
+For each variable: the second run, the first run and their difference (surface, 200 m and 1000 m for 3-D fields).
+""")
+b.code(r"""
+res = pp.compare_runs([run_a, run_b], OBS, variables=VARIABLES, depths=MAP_DEPTHS, budgets=False)
+""")
+b.md("## Scores against the observations")
+b.code(r"""
+if res["scores"] is not None:
+    sc = res["scores"]
+    display(sc.style.format({c: "{:.3f}" for c in sc.columns if c != "best"})
+              .apply(lambda r: ["font-weight: bold" if c == r["best"] else "" for c in r.index], axis=1))
+    if REPORT_DIR:
+        sc.to_csv(os.path.join(REPORT_DIR, "scores_runs.csv"))
+    wins = sc["best"].value_counts()
+    print("rows where each run is best:", wins.to_dict())
+""")
+b.md("## Global budgets")
+b.code(r"""
+budgets = pd.DataFrame({r.label: r.global_budgets() for r in (run_a, run_b)}).T
+display(budgets.round(3))
+if REPORT_DIR:
+    budgets.to_csv(os.path.join(REPORT_DIR, "budgets_runs.csv"))
+diff = (budgets.loc[LABEL_B] - budgets.loc[LABEL_A]).to_frame(f"{LABEL_B} − {LABEL_A}")
+diff["relative (%)"] = 100 * diff.iloc[:, 0] / budgets.loc[LABEL_A].abs()
+display(diff.round(2))
+pp.plot_cmip6_global(budgets, highlight=LABEL_B, title="Global budgets of the two runs")
+plt.show()
+display(pp.literature_table())
+""")
+b.write("6_compare_runs.ipynb")

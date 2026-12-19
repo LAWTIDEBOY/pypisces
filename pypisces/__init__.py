@@ -103,7 +103,7 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, pocflux, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.48.0"
+__version__ = "0.49.0"
 
 import os as _os
 from .plotting import set_style, STYLE as PLOT_STYLE
@@ -115,4 +115,6 @@ from .namelist import read_namelist, pisces_settings
 from .phenology import *  # noqa: F401,F403
 from .budgets import *  # noqa: F401,F403
 from .cmip6 import *  # noqa: F401,F403
+from .runs import *  # noqa: F401,F403
+from .report import make_report
 from .inventory import functions, search  # noqa: E402,F401

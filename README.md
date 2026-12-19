@@ -61,8 +61,9 @@ synthetic case):
 | `1_physics.ipynb` | potential temperature, salinity (global; Arctic on north-polar maps), mixed-layer depth, sea ice, AMOC at 26.5°N | WOA23, PHC3.0 (Arctic), de Boyer Montégut (2023), Sallée et al. (2021), NSIDC Sea Ice Index, NSIDC-0051, RAPID |
 | `2_nutrients_oxygen.ipynb` | O2, AOU, NO3, PO4, Si, oxygen minimum zones, nutricline depth, NH4 (model only), dFe | WOA23, Huang et al. (2022) |
 | `3_carbonate.ipynb` | DIC, alkalinity, surface pCO2, air–sea CO2 fluxes | GLODAPv2.2016b mapped, Chau et al. (2022), Takahashi et al. (2009) |
-| `5_cmip6_benchmark.ipynb` | the run among the CMIP6 models: T, S, NO3, PO4, Si, O2, NPP, MLD, CO2 flux; Taylor diagrams, benchmark heat maps, global budgets | WOA23, CbPM, de Boyer Montégut, Takahashi et al. (2009), RAPID, published estimates |
 | `4_ecosystem.ipynb` | surface chlorophyll a, NPP, seasonality and bloom timing (total and per phytoplankton group), most limiting factor of each phytoplankton group, plankton biomass, vertical POC fluxes (online `EXPC` and offline from POC/GOC), carbon export budget with CaCO3 and opal | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT, global POC flux database (match-ups in space and time) |
+| `5_cmip6_benchmark.ipynb` | the run among the CMIP6 models: T, S, NO3, PO4, Si, O2, NPP, MLD, CO2 flux; Taylor diagrams, benchmark heat maps, global budgets | WOA23, CbPM, de Boyer Montégut, Takahashi et al. (2009), RAPID, published estimates |
+| `6_compare_runs.ipynb` | two runs: maps of differences, scores against the observations side by side, Taylor diagrams, global budgets | the same observations, published estimates |
 
 For every variable (module `assessment.py`):
 
@@ -96,6 +97,28 @@ Gordon 1992, `gsw.O2sol`), `pp.aou` (in the units of the model O2, with the in-s
 cd examples/assessment && python build_assessment.py
 jupyter nbconvert --to notebook --execute --inplace 1_physics.ipynb   # and the three others
 ```
+
+## Automatic report
+
+`pypisces-report` executes the assessment notebooks for a run and writes a report folder: every executed notebook and
+its HTML page, and `index.html` with the status of each notebook, the statistics of every variable against the
+observations, the global budgets next to the CMIP6 models and the observations, and the scores of two runs.
+
+```bash
+pip install -e ".[report]"                      # nbclient, nbformat, nbconvert, ipykernel
+pypisces-report --run /scratch/me/run42 --mesh /scratch/me/mesh_mask.nc --years 2000 2009 --label run42
+pypisces-report --run run42/ --run-b run41/ --label-b run41 --out report_42_vs_41    # + comparison notebook
+pypisces-report --synthetic --notebooks 1 4 6   # synthetic case, three notebooks
+sbatch examples/report_job.sh                   # in a batch job (SLURM)
+```
+
+* Notebooks 1–5 by default, and 6 (comparison) with `--run-b`; `--notebooks 2 4` for some of them; `--cmip6-root` for
+  the CMIP6 archive; `--show-code` keeps the code in the HTML pages.
+* The notebooks of the repository clone are executed (`--notebooks-dir` for another copy); they read their parameters
+  from the environment (`PYPISCES_RUN`, `PYPISCES_MESH`, `PYPISCES_YEARS`, `PYPISCES_LABEL`, `PYPISCES_RUN_B`...), so
+  they also run by hand with the same settings. A notebook that fails is reported (error message) and the others go on;
+  `index.html` is updated after each notebook.
+* From Python: `pp.make_report(run, mesh=..., years=(2000, 2009), out="report")`.
 
 ## Install
 
@@ -151,7 +174,8 @@ pip install -e ".[cmems]"   # Copernicus Marine toolbox (copernicusmarine)
 pip install -e ".[nsidc]"   # optional NASA earthaccess client (NSIDC-0051 from NASA, daily maps)
 pip install -e ".[gis]"     # geopandas to read shapefiles (e.g. WWF MEOW) / GeoPackages; GeoJSON needs nothing
 pip install -e ".[esmf]"    # xESMF bilinear/patch regridding (install esmpy from conda-forge first)
-pip install -e ".[test]"    # pytest
+pip install -e ".[test]"    # pytest (and nbclient / ipykernel for the report test)
+pip install -e ".[report]"  # nbclient, nbformat, nbconvert, ipykernel: pypisces-report
 ```
 
 ### Jupyter kernel
@@ -1775,6 +1799,29 @@ pp.plot_cmip6_global(tab, highlight="run", obs={"NPP (Pg C/yr)": 52})
   `epc100`, `fgco2`, `epcalc100`, `epsi100` with `areacello`), volume of O2 < 60 and < 20 µmol/kg (`volcello`, or
   `thkcello` × `areacello`, or the levels), AMOC at 26.5°N (`msftmz` / `msftyz`, Atlantic basin).
 
+## Comparing runs
+
+```python
+a = pp.Run("/scratch/me/run42", mesh="mesh_mask.nc", label="run42", years=(2000, 2009))
+b = pp.Run("/scratch/me/run41", mesh="mesh_mask.nc", label="run41", years=(2000, 2009))
+a.field("no3"); a.field("intpp", "month")      # time mean / monthly climatology, CMIP6 variable names
+a.global_budgets()                              # NPP, export, CaCO3, opal, CO2 flux, OMZ volumes, AMOC
+obs = pp.reference_observations()               # WOA23, CbPM, de Boyer Montégut, Takahashi et al. (2009)
+res = pp.compare_runs([a, b], obs)              # maps (run41, run42, difference), Taylor diagrams, budget bars
+res["scores"]                                   # (variable, observations, metric) x run, and the best run per row
+res["budgets"]                                  # global budgets, one row per run
+pp.plot_run_differences([a, b], "o2", depths=(0, 300, 1000))
+```
+
+* `Run` gathers the files of a simulation (`pp.model_files`), its grid, a label and the years; fields are computed
+  once (time means cached in `data/derived`). Variables: `thetao`, `so`, `mlotst`, `no3`, `po4`, `si`, `o2`, `dfe`,
+  `nh4`, `dissic`, `talk`, `chlos`, `intpp`, `fgco2`, `spco2`, `epc100` (`pp.RUN_VARIABLES`), the names of the CMIP6
+  comparisons, so runs and CMIP6 models go in the same tables.
+* Scores: bias, RMSE, correlation, normalised standard deviation and centred RMSE (`pp.taylor_stats`, area- or
+  volume-weighted) of each run on the observation grid; `best` is the run closest to the observations (`tie` when
+  equal). Maps of differences need the same grid; the scores do not.
+* Notebook: `examples/assessment/6_compare_runs.ipynb` (`RUN_B`, `MESH_B`, `LABEL_B`).
+
 ## Figure style
 
 pypisces sets readable defaults when it is imported (`pp.PLOT_STYLE`, matplotlib rcParams): 13 pt text (titles 14,
@@ -1840,7 +1887,7 @@ the same behaviour to your own plotting functions.
 | `periods.py` | model/observation periods: `check_overlap`, `align_months`, `month_index`, `climatology_note` |
 | `derived.py` | cache of derived datasets in `data/derived`: `cached`, `cached_model` (model time means / climatologies), `clear_derived` |
 | `cluster.py` | `start_cluster`, `stop_cluster`, `job_resources` (dask cluster sized from SLURM/PBS) |
-| `regions.py` | `RegionMask`, RECCAP2 and MEOW/PPOW loaders, per-region diagnostics |
+| `regions/` | `RegionMask` and per-region diagnostics (`core`), polygon files (`polygons`), downloads (`download`), RECCAP2 (`reccap2`), MEOW/PPOW (`meow`), WWF Arctic (`wwf`) |
 | `teos10.py` | TEOS-10 conversions (`to_teos10`, `sigma`, `freezing_temperature`, `potential_temperature`, `oxygen_solubility`, `aou`), `find_model_ts`, `plot_ts` |
 | `taylor.py` | `taylor_stats`, `taylor_diagram`, `TaylorDiagram` |
 | `assessment.py` | general assessment: `map_comparison`, `on_obs_grid`, `plot_taylor`, `basin_profiles`, `plot_basin_profiles`, `zonal_comparison`, `plot_zonal_comparison`, `area_series`, `plot_series_comparison`, `transect_comparison`, `plot_transect_taylor`, `section_on_obs`, `assess_field`, `summary_table` |
@@ -1859,7 +1906,9 @@ the same behaviour to your own plotting functions.
 | `phenology.py` | seasonality of chlorophyll and NPP: `pft_npp`, `pft_surface_chl` (total and per group), `phenology`, `phenology_comparison`, `circular_diff`, `seasonal_cycles`, `plot_phenology`, `plot_phenology_comparison`, `plot_seasonal_cycles` |
 | `budgets.py` | export budget (`export_budget`, `plot_export_budget`, `flux_at_depth`, `transfer_efficiency`, `export_ratio`, `area_integral`), published estimates (`LITERATURE`, `literature_table`), oxygen minimum zones (`omz_comparison`, `volume_below`, `thickness_below`, `regular_volume`), `nutricline_depth`, `depth_of_threshold` |
 | `cmip6.py` | CMIP6 models: `set_cmip6_root`, `cmip6_find`, `cmip6_inventory`, `open_cmip6`, `open_cmip6_fx`, `cmip6_climatology`, `cmip6_global`, `cmip6_global_table`, `plot_cmip6_global`, `CMIP6_MODELS`, `CMIP6_VARIABLES` |
-| `synthetic.py` | synthetic test cases: simple or tripolar ORCA2-like grids (real coastlines from a sea mask), ptrc_T/grid_T, annual and monthly WOA-like files |
+| `synthetic/` | synthetic test cases: analytic fields (`analytic`), simple or tripolar ORCA2-like grids (`grids`), NEMO / PISCES outputs (`model`), observation-like files (`observations`), data repository files (`repository`), a fake CMIP6 archive (`cmip6_like`), every input of the notebooks and a perturbed second run (`tutorial`) |
+| `runs.py` | `Run` (one simulation: fields under CMIP6 names, global budgets), `reference_observations`, `compare_runs`, `plot_run_differences` |
+| `report.py` | `pypisces-report` / `make_report`: assessment notebooks executed for a run, HTML report |
 
 ## Notes and caveats
 

@@ -1667,8 +1667,8 @@ def test_meow_ppow_shapefile_checked_before_download(tmp_path, monkeypatch, grid
     from pypisces import observations, regions
     feats = json.load(open(_fake_meow_ppow(tmp_path / "fake.geojson")))["features"]
     calls = []
-    monkeypatch.setattr(regions, "_fetch_wcmc036", lambda *a, **k: calls.append(1) or feats)
-    monkeypatch.setattr(regions, "download_reccap2", lambda *a, **k: "reccap2.nc")
+    monkeypatch.setattr(regions.download, "_fetch_wcmc036", lambda *a, **k: calls.append(1) or feats)
+    monkeypatch.setattr(regions.download, "download_reccap2", lambda *a, **k: "reccap2.nc")
     old = pp.paths._override
     pp.set_data_dir(tmp_path / "data")
     masks = tmp_path / "data" / "masks"
@@ -1710,7 +1710,7 @@ def test_meow_ppow_shapefile_checked_before_download(tmp_path, monkeypatch, grid
 
         def down(*a, **k):
             raise OSError("unreachable")
-        monkeypatch.setattr(regions, "_fetch_wcmc036", down)
+        monkeypatch.setattr(regions.download, "_fetch_wcmc036", down)
         assert pp.download_masks()["meow_ppow"] is None
         with pytest.raises(observations.DownloadError, match="Copy the MEOW/PPOW shapefile"):
             pp.download_meow_ppow()
@@ -1741,7 +1741,7 @@ def test_wcmc036_paged_download_progress(tmp_path, monkeypatch, capsys):
             raise ConnectionResetError("reset")
         o, n = int(q["resultOffset"]), int(q["resultRecordCount"])
         return Resp(json.dumps({"type": "FeatureCollection", "features": feats[o:o + n]}).encode())
-    monkeypatch.setattr(regions.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(regions.download.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr("time.sleep", lambda s: None)
     out = regions._fetch_wcmc036(page_size=10)
     assert len(out) == 28
@@ -2946,3 +2946,63 @@ def test_cmip6_synthetic(tmp_path, files):
         assert tab.loc["run", "NPP (Pg C/yr)"] == 40.0 and tab.columns.is_unique
     finally:
         pp.set_cmip6_root(None)
+
+
+def test_compare_runs(files, grid, tmp_path):
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import xarray as xr
+    with xr.open_dataset(files["ptrc"]) as ds:                   # run B: half the nitrate of run A
+        b = ds.load()
+    b["NO3"] = b["NO3"] * 0.5
+    b.to_netcdf(tmp_path / "ptrc_B.nc")
+    fa = {k: files[k] for k in ("mesh", "ptrc", "gridT", "gridV")}
+    fb = dict(fa, ptrc=str(tmp_path / "ptrc_B.nc"))
+    ra = pp.Run(files=fa, grid=grid, label="A", cache=False)
+    rb = pp.Run(files=fb, grid=grid, label="B", cache=False)
+    assert ra.has("ptrc") and not ra.has("diad")
+    na, nb = ra.field("no3"), rb.field("no3")
+    np.testing.assert_allclose(nb.values, 0.5 * na.values, rtol=1e-5, equal_nan=True)
+    assert ra.field("thetao", "month").sizes["month"] == 12
+    obs = pp.reference_observations({k: files[k] for k in ("woa_t", "woa_s", "woa_n", "woa_o")})
+    assert {"thetao", "so", "no3", "o2"} <= set(obs)
+    res = pp.compare_runs([ra, rb], obs, variables=["no3", "thetao"], depths=(0,), show=False)
+    sc = res["scores"]
+    assert list(sc.columns) == ["A", "B", "best"]
+    assert sc.loc[("thetao", "WOA23", "rmse"), "best"] == "tie"              # same temperature
+    assert sc.loc[("no3", "WOA23", "bias"), "B"] < sc.loc[("no3", "WOA23", "bias"), "A"]
+    bud = res["budgets"]
+    assert set(bud.index) == {"A", "B"} and "AMOC 26.5°N (Sv)" in bud.columns
+    assert np.isfinite(bud.loc["A", "O2 < 60 µmol/kg (10^6 km3)"])
+    plt.close("all")
+
+
+def test_make_report(tmp_path):
+    pytest.importorskip("nbclient")
+    pytest.importorskip("ipykernel")
+    import nbformat
+    src = tmp_path / "notebooks"
+    src.mkdir()
+    nb = nbformat.v4.new_notebook()
+    nb.cells = [nbformat.v4.new_markdown_cell("# test"),
+                nbformat.v4.new_code_cell(
+                    "import os, pandas as pd\n"
+                    "assert os.environ['PYPISCES_REPORT_SYNTHETIC'] == '1' and os.environ['PYPISCES_YEARS'] == '2000-2001'\n"
+                    "label = os.environ['PYPISCES_LABEL']\n"
+                    "df = pd.DataFrame({'observations': ['WOA23'], 'bias': [0.1], 'rmse': [0.5], 'corr': [0.9]},"
+                    " index=pd.Index(['Temperature'], name='variable'))\n"
+                    "df.to_csv(os.path.join(os.environ['PYPISCES_REPORT_DIR'], "
+                    "'summary_' + os.environ['PYPISCES_REPORT_NOTEBOOK'] + '.csv'))\n"
+                    "print(label)")]
+    nbformat.write(nb, src / "1_physics.ipynb")
+    bad = nbformat.v4.new_notebook()
+    bad.cells = [nbformat.v4.new_code_cell("raise RuntimeError('boom')")]
+    nbformat.write(bad, src / "2_nutrients_oxygen.ipynb")
+    out = tmp_path / "report"
+    path = pp.make_report(synthetic=True, years=(2000, 2001), label="test run", notebooks=["1", "2"],
+                          notebooks_dir=str(src), out=str(out), timeout=120, verbose=False)
+    page = open(path).read()
+    assert "Assessment of test run" in page and "Statistics against the observations" in page
+    assert "Temperature" in page and "boom" in page and "error" in page
+    assert (out / "1_physics.html").exists() and (out / "2_nutrients_oxygen.ipynb").exists()
+    assert "PYPISCES_REPORT_DIR" not in os.environ

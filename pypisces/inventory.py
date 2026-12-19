@@ -32,7 +32,7 @@ def functions(module=None):
     ``name``, ``module``, ``kind`` and ``summary`` (first paragraph of the
     docstring). ``module="regrid"`` keeps one module."""
     import pandas as pd
-    rows = [r[:4] for r in _public() if module is None or r[1] == module]
+    rows = [r[:4] for r in _public() if module is None or r[1] == module or r[1].startswith(module + ".")]
     return pd.DataFrame(rows, columns=["name", "module", "kind", "summary"]).set_index("name")
 
 

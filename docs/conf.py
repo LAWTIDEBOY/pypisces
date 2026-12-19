@@ -49,10 +49,10 @@ GEN = os.path.join(HERE, "_generated")
 GROUPS = [
     ("Getting started", ["Install", "Data and downloads", "Quick start",
                          "Dask and large datasets", "Performance", "Tutorial",
-                         "Assessment notebooks"]),
+                         "Assessment notebooks", "Automatic report"]),
     ("Plotting features", ["Maps, sections and profiles", "Figure style", "Subplots"]),
     ("Statistical analysis and operators", ["ORCA grid operations", "Interpolations", "Statistics",
-                                            "Multi-model benchmark", "CMIP6 models", "T–S diagrams",
+                                            "Multi-model benchmark", "CMIP6 models", "Comparing runs", "T–S diagrams",
                                             "Match-ups"]),
     ("Regionalization and masks", ["Regional masks", "RECCAP2 regions", "MEOW and PPOW",
                                    "WWF Arctic marine ecoregions"]),
@@ -117,8 +117,12 @@ def generate():
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(p, dst)
     # API reference: one page per module
-    mods = sorted(f[:-3] for f in os.listdir(os.path.join(ROOT, "pypisces"))
-                  if f.endswith(".py") and not f.startswith("_"))
+    pkgdir = os.path.join(ROOT, "pypisces")
+    mods = sorted(f[:-3] for f in os.listdir(pkgdir) if f.endswith(".py") and not f.startswith("_"))
+    for sub in sorted(os.listdir(pkgdir)):                   # sub-packages (regions, synthetic): one page per part
+        if os.path.isfile(os.path.join(pkgdir, sub, "__init__.py")):
+            mods += [f"{sub}.{f[:-3]}" for f in sorted(os.listdir(os.path.join(pkgdir, sub)))
+                     if f.endswith(".py") and not f.startswith("_")]
     for m in mods:
         _write(os.path.join(GEN, "api", m + ".rst"),
                f"``pypisces.{m}``\n{'=' * (len(m) + 13)}\n\n.. automodule:: pypisces.{m}\n")
