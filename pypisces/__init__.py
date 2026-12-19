@@ -94,7 +94,7 @@ from .chau2022 import (
 )
 from .pocflux import (
     open_poc_flux, model_poc_flux, poc_flux_matchup, poc_flux_stats, martin_b, plot_poc_flux_matchup,
-    plot_poc_flux_map, pisces_goc_sinking, poc_flux_inventory,
+    plot_poc_flux_map, pisces_goc_sinking, poc_flux_inventory, model_mineral_flux,
 )
 from .mld import (
     open_mld_deboyer, open_mld_sallee, open_mld_sallee_trend, open_mld_atlases, mixed_layer_depth, find_model_mld, compare_mld,
@@ -103,7 +103,7 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, pocflux, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.46.0"
+__version__ = "0.47.0"
 
 import os as _os
 from .plotting import set_style, STYLE as PLOT_STYLE
@@ -113,4 +113,5 @@ if _os.environ.get("PYPISCES_STYLE", "pypisces").lower() not in ("matplotlib", "
 from .limitation import *  # noqa: F401,F403
 from .namelist import read_namelist, pisces_settings
 from .phenology import *  # noqa: F401,F403
+from .budgets import *  # noqa: F401,F403
 from .inventory import functions, search  # noqa: E402,F401

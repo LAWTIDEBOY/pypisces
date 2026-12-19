@@ -1704,7 +1704,7 @@ def add_poc_to_ptrc(path, scale=0.25, b=0.75, seed=41):
     land = ds["NO3"].isel(time_counter=0).values == 0
     rng = np.random.default_rng(seed)
     sh = ds["NO3"].shape
-    poc, goc, expc = (np.empty(sh, "f4") for _ in range(3))
+    poc, goc, expc, cal, gsi = (np.empty(sh, "f4") for _ in range(5))
     for t, ti in enumerate(pd.DatetimeIndex(ds.time_counter.values)):
         f = _poc_flux_truth(lat[None], ti.month + 0.5, z, scale, b) * np.exp(0.15 * rng.standard_normal(land.shape))
         small = 0.3 * f * np.exp(-z / 800)                       # small particles: remineralised faster
@@ -1712,7 +1712,12 @@ def add_poc_to_ptrc(path, scale=0.25, b=0.75, seed=41):
         poc[t] = small / 2.0 / 12.011 * (1 + 0.03 * rng.standard_normal(land.shape))
         goc[t] = big / 50.0 / 12.011 * (1 + 0.03 * rng.standard_normal(land.shape))
         expc[t] = f / (12.011e3 * 86400)
-    for k, v, u, n in (("POC", poc, "mmol/m3", "Small organic carbon Concentration"),
+        # minerals in the big particles (sinking with GOC): calcite in the subpolar belts, opal in the Southern Ocean
+        cal[t] = goc[t] * (0.04 + 0.08 * np.exp(-((np.abs(lat[None]) - 50) / 10) ** 2)) * np.exp(-z / 3000)
+        gsi[t] = goc[t] * (0.05 + 0.35 * np.exp(-((lat[None] + 58) / 8) ** 2)) * np.exp(-z / 1500)
+    for k, v, u, n in (("CAL", cal, "mmol/m3", "Calcite Concentration"),
+                       ("GSI", gsi, "mmol/m3", "Sinking biogenic Silicate Concentration"),
+                       ("POC", poc, "mmol/m3", "Small organic carbon Concentration"),
                        ("GOC", goc, "mmol/m3", "Big organic carbon Concentration"),
                        ("EXPC", expc, "mol/m2/s", "Export of carbon particles")):
         ds[k] = (ds["NO3"].dims, np.where(land[None], 0.0, v).astype("f4"), {"long_name": n, "units": u})
@@ -1836,6 +1841,13 @@ def tutorial_files(directory=None, seamask=None, overwrite=False):
     if overwrite or not os.path.exists(pft_stamp):
         add_pft_to_diad(p("ORCA2_1m_diad_T.nc"), p("ORCA2_1m_ptrc_T.nc"))
         open(pft_stamp, "w").write("phytoplankton groups in diad_T\n")
+    min_stamp = p(".minerals_v1")                       # CAL and GSI in ptrc_T
+    if overwrite or not os.path.exists(min_stamp):
+        with xr.open_dataset(p("ORCA2_1m_ptrc_T.nc")) as _pt:
+            has = "CAL" in _pt
+        if not has:
+            add_poc_to_ptrc(p("ORCA2_1m_ptrc_T.nc"))
+        open(min_stamp, "w").write("CAL and GSI in ptrc_T\n")
     poc_stamp = p(".poc_flux_v2")                      # v2: every kind of the database (traps, 234Th, cores...)
     if overwrite or not os.path.exists(poc_stamp):
         make_poc_flux_like(p("pypisces_data", "poc", "Global_POC_Database_2026-08-14.csv"),

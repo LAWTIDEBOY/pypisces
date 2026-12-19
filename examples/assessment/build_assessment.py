@@ -367,8 +367,8 @@ b = Book()
 b.md(r"""
 # General assessment 2: nutrients and oxygen
 
-O2, AOU, nitrate, phosphate and silicate vs the World Ocean Atlas 2023, ammonium (no global climatology: model only)
-and dissolved iron vs Huang et al. (2022).
+O2, AOU, nitrate, phosphate and silicate vs the World Ocean Atlas 2023, oxygen minimum zones and nutricline depth,
+ammonium (no global climatology: model only) and dissolved iron vs Huang et al. (2022).
 """ + INTRO + r"""
 **Units.** WOA concentrations are in µmol/kg; they are converted to the model units (mmol/m³) with the in-situ density
 of the WOA temperature and salinity (`pp.to_model_units`). The model AOU is computed with `pp.aou` from the model
@@ -442,6 +442,54 @@ if "O2" in ptrc_mean and (obs := woa("A")) is not None:
     aou_mod = pp.aou(ptrc_mean["O2"], T_mean[TEMP], T_mean[SAL])
     results["AOU"] = pp.assess_field(aou_mod, obs, grid, "AOU", units="mmol/m3", depths=MAP_DEPTHS, transects=SECTIONS, cmap="magma_r",
                                      obs_label="WOA23", model_label=MODEL_LABEL)
+""")
+        b.md(r"""
+## Oxygen minimum zones vs WOA23
+
+Volume and thickness of the waters with O2 below 20 and 60 µmol/kg, in µmol/kg as WOA (a typical threshold for
+hypoxia is ~60 µmol/kg, Gray et al. 2002; suboxic waters, where nitrate replaces O2 in respiration, are below
+~5 µmol/kg, the 4.5 µmol/kg of Karstensen et al. 2008; both as reviewed by Keeling et al. 2010):
+the model is converted with its own seawater density (`pp.to_obs_units`). Model and WOA are compared on their common
+points (model on the WOA grid); the whole-ocean model volume is printed too. Coarse models often have too large or
+misplaced OMZs: the thickness maps show where.
+""")
+        b.code(r"""
+OMZ_THRESHOLDS = (20, 60)                                   # µmol/kg
+if "O2" in ptrc_mean and have(obs_files.get("woa_o")):
+    o2_mod = pp.to_obs_units(ptrc_mean["O2"], temp=T_mean[TEMP], sal=T_mean[SAL])   # µmol/kg
+    o2_obs = pp.open_woa(obs_files["woa_o"], "o")                                    # µmol/kg
+    omz = pp.omz_comparison(o2_mod, o2_obs, grid, thresholds=OMZ_THRESHOLDS)
+    display(omz["table"].round(2))
+    print("whole-ocean model volume (10^6 km3):", {f"< {k}": round(v, 2) for k, v in omz["model_volume"].items()})
+    for thr in OMZ_THRESHOLDS:
+        if float(omz["obs_thickness"][thr].max()) == 0 and float(omz["model_thickness"][thr].max()) == 0:
+            print(f"no water below {thr} µmol/kg in the model or WOA (common points)")
+            continue
+        pp.map_comparison(omz["model_thickness"][thr], omz["obs_thickness"][thr], grid,
+                          name=f"Thickness of the waters with O2 < {thr} µmol/kg", units="m", cmap="YlOrRd",
+                          vmin=0, dmax=1000, obs_label="WOA23", model_label=MODEL_LABEL)
+        plt.show()
+else:
+    print("skipped: O2 not in the model output or WOA O2 missing")
+""")
+b.md(r"""
+## Nutricline depth vs WOA23
+
+Depth where nitrate first reaches 1 mmol/m3 (0 where the surface is above it), model and WOA23 (in model units), and
+the depth of the strongest nitrate gradient in the upper 500 m. A deep nutricline marks the oligotrophic gyres.
+""")
+b.code(r"""
+NUTRICLINE_THRESHOLD = 1.0                                  # mmol/m3 (model units)
+if "NO3" in ptrc_mean and (no3_obs := woa("n")) is not None:
+    for method in ("threshold", "gradient"):
+        nm = pp.nutricline_depth(ptrc_mean["NO3"], NUTRICLINE_THRESHOLD, method=method)
+        no = pp.nutricline_depth(no3_obs, NUTRICLINE_THRESHOLD, method=method)
+        label = (f"Nutricline depth (NO3 = {NUTRICLINE_THRESHOLD:g} mmol/m3)" if method == "threshold"
+                 else "Depth of the strongest NO3 gradient (0-500 m)")
+        results[label] = pp.assess_field(nm, no, grid, label, units="m", cmap="viridis_r", vmin=0, vmax=300,
+                                         obs_label="WOA23", model_label=MODEL_LABEL, transects=None)
+else:
+    print("skipped: NO3 not in the model output or WOA NO3 missing")
 """)
 b.md(r"""
 ## Ammonium (NH4)
@@ -651,8 +699,10 @@ b.md(r"""
 Surface chlorophyll a (Johnson et al. 2013 in the Southern Ocean, OC-CCI in the Arctic), net primary production
 (CbPM and VGPM satellite climatologies, global), the seasonality and bloom timing of NPP and chlorophyll (total and per
 phytoplankton group), the most limiting factor of each phytoplankton group (light,
-nitrogen, phosphate, silicate, iron), plankton carbon biomass (MAREDAT match-ups) and vertical POC fluxes
-(global POC flux database: sediment traps and 234Th, match-ups in space and time).
+nitrogen, phosphate, silicate, iron), plankton carbon biomass (MAREDAT match-ups), vertical POC fluxes
+(global POC flux database: sediment traps and 234Th, match-ups in space and time), and the carbon export budget
+(export at 100 m and below the mixed layer, e-ratio, transfer efficiency, CaCO3 and opal export, published global
+estimates).
 """ + INTRO + r"""
 Chlorophyll and NPP are log-normally distributed: the maps and Taylor diagrams use log10 values (`log=True`), the
 difference map is log10(model / observations).
@@ -691,6 +741,21 @@ for algo in ("cbpm", "vgpm"):
         pp.plot_series_comparison(ms, os_, name=f"NPP {label}", units="mg C m-2 d-1", obs_label=lab,
                                   model_label=MODEL_LABEL)
         plt.show()
+""")
+b.md(r"""
+**Global NPP.** Model total and per phytoplankton group (Pg C/yr), and the satellite products integrated over their
+own coverage (no data under sea ice and in the polar night: a slight underestimate). Published global estimates:
+48.5 Pg C/yr (Field et al. 1998, VGPM-based, including 1 Pg C/yr from macroalgae), ~52 Pg C/yr (Westberry et al. 2008,
+CbPM), ~50–60 Pg C/yr (as summarised by Henson et al. 2024).
+""")
+b.code(r"""
+npp_glob = {f"{MODEL_LABEL}, {pp.PFT_LABELS[k]}": float(pp.npp_total(v.mean("time"), area=grid.area))
+            for k, v in pp.pft_npp(diad, grid=grid).sel(**({"time": slice(str(YEARS[0]), str(YEARS[1]))} if YEARS else {})).data_vars.items()}
+for algo, lab in (("cbpm", "CbPM"), ("vgpm", "VGPM")):
+    if have(obs_files[f"npp_{algo}"]):
+        npp_glob[f"{lab} (satellite coverage)"] = float(pp.npp_total(pp.open_npp_satellite(algo, obs_files[f"npp_{algo}"]).mean("month")))
+display(pd.Series(npp_glob, name="global NPP (Pg C/yr)").round(1).to_frame())
+display(pp.literature_table().loc[["NPP"]])
 """)
 b.md(r"""
 ## 2. Surface chlorophyll a
@@ -955,6 +1020,94 @@ if have(obs_files.get("poc", "")):
         display(pd.concat(poc_tables).round(2))
 else:
     print("POC flux database not downloaded (download_observations, section 1b of the tutorial): skipped")
+""")
+b.md(r"""
+## 7. Carbon export and transfer efficiency
+
+Sinking POC flux at 100 m, at the base of the mixed layer (annual maximum of the monthly MLD climatology) and at
+1000 m, from the online `EXPC` (offline flux from POC and GOC otherwise); export ratio (e-ratio, export at 100 m / NPP)
+and transfer efficiency (flux at 1000 m / flux at 100 m). **CaCO3 and opal**: online `EXPCAL`, `EXPSI` (or `EPCAL100`,
+`EPSI100` at 100 m), otherwise the calcite `CAL` and biogenic silica `GSI` sinking at the GOC speed (`p4zsink`); molar
+CaCO3 : POC (rain ratio) and Si : C of the export. Budgets in Pg C/yr (opal in Tmol Si/yr), global and per RECCAP2
+basin; the published ranges of the global POC and CaCO3 export are shaded on the bar chart.
+
+**Published global estimates** (`pp.literature_table()`):
+
+| quantity | estimate | references |
+|---|---|---|
+| NPP | 48.5 Pg C/yr (VGPM-based); ~52 (CbPM); ~50–60 | Field et al. (1998); Westberry et al. (2008); Henson et al. (2024) |
+| POC export (base of the euphotic zone / 100 m) | ~5–12 Pg C/yr; ~6 | Boyd and Trull (2007); Henson et al. (2011); Siegel et al. (2014); DeVries and Weber (2017) |
+| POC sequestration flux | 0.33 Pg C/yr at 2000 m; 0.72 at the top of the permanent pycnocline | Guidi et al. (2015) |
+| transfer efficiency to 1000 m | ~0.25 at high latitudes, ~0.05 in the subtropical gyres; ~0.1 for the Martin curve (b = 0.86) | Weber et al. (2016); Martin et al. (1987) |
+| CaCO3 export | 0.90 (0.72–1.05) Pg C/yr; published 0.4–1.8; 0.6 at 100 m | Battaglia et al. (2016); Berelson et al. (2007); Buitenhuis et al. (2019) |
+| CaCO3 : POC export (rain ratio, 100 m) | 0.06 ± 0.03 (molar) | Sarmiento et al. (2002) |
+| biogenic silica production | 240 ± 40 Tmol Si/yr; 255 (update) | Nelson et al. (1995) in Tréguer and De La Rocha (2013); Tréguer et al. (2021) |
+
+The opal export is a fraction of the production that is not well constrained globally: compare the model production
+and export with the production estimates, and the Si : C ratio with the diatom-dominated regions.
+""")
+b.code(r"""
+exp_flux = None
+for method in ("online", "offline"):
+    try:
+        exp_flux = pp.model_poc_flux(ds, diad, method=method)
+        break
+    except KeyError as err:
+        print(f"{method} flux not available: {err}")
+if exp_flux is not None and "depth" in exp_flux.dims:
+    if YEARS:
+        exp_flux = exp_flux.sel(time=slice(str(YEARS[0]), str(YEARS[1])))
+    exp_mean = exp_flux.mean("time").compute()
+    mld_max = None
+    if have(model_files.get("gridT", "")):
+        Tg = pp.open_nemo(model_files["gridT"], grid=grid)
+        if (mv := pp.find_model_mld(Tg)):
+            m = Tg[mv].sel(time=slice(str(YEARS[0]), str(YEARS[1]))) if YEARS else Tg[mv]
+            mld_max = pp.climatology(m).max("month").compute()
+    basins = pp.reccap2_masks(target=grid)["open_ocean"] if have(mask_files.get("reccap2", "")) else None
+    minerals = {}
+    for mineral in ("caco3", "opal"):
+        try:
+            m = pp.model_mineral_flux(ds, diad, mineral=mineral)
+            if "depth" not in m.dims:
+                print(f"{mineral}: 100 m only ({m.attrs['method']}), left out of the budget")
+                continue
+            m = m.sel(time=slice(str(YEARS[0]), str(YEARS[1]))) if YEARS else m
+            minerals[mineral] = m.mean("time").compute()
+            print(f"{mineral}: {m.attrs['method']}")
+        except KeyError as err:
+            print(f"{mineral} flux not available: {err}")
+    budget = pp.export_budget(exp_mean, grid, npp=npp_mod.mean("time").compute(), mld=mld_max, regions=basins,
+                              caco3=minerals.get("caco3"), opal=minerals.get("opal"))
+    display(budget.round(3))
+    display(pp.literature_table())
+    pp.plot_export_budget(budget, title=f"Global carbon export, {MODEL_LABEL} ({exp_flux.attrs.get('method', '')})")
+    plt.show()
+    e100 = pp.flux_at_depth(exp_mean, 100)
+    maps = {"export at 100 m (mg C m-2 d-1)": (e100, dict(cmap="viridis", log=True)),
+            "e-ratio (export 100 m / NPP)": (pp.export_ratio(e100, npp_mod.mean("time").compute()),
+                                              dict(cmap="magma", vmin=0, vmax=0.5)),
+            "transfer efficiency F(1000 m) / F(100 m)": (pp.transfer_efficiency(exp_mean),
+                                                          dict(cmap="cividis", vmin=0, vmax=0.4))}
+    if "caco3" in minerals:
+        c100 = pp.flux_at_depth(minerals["caco3"], 100)
+        maps["CaCO3 export at 100 m (mmol C m-2 d-1)"] = (c100, dict(cmap="viridis", log=True))
+        maps["CaCO3 : POC export at 100 m (molar)"] = (c100 * 12.011 / e100.where(e100 > 0),
+                                                       dict(cmap="PuOr_r", vmin=0, vmax=0.12))
+    if "opal" in minerals:
+        o100 = pp.flux_at_depth(minerals["opal"], 100)
+        maps["opal export at 100 m (mmol Si m-2 d-1)"] = (o100, dict(cmap="viridis", log=True))
+        maps["Si : C export at 100 m (molar)"] = (o100 * 12.011 / e100.where(e100 > 0), dict(cmap="BrBG", vmin=0, vmax=0.3))
+    if mld_max is not None:
+        maps["export at the maximum MLD (mg C m-2 d-1)"] = (pp.flux_at_depth(exp_mean, mld_max),
+                                                            dict(cmap="viridis", log=True))
+    for title, (da, kw) in maps.items():
+        log = kw.pop("log", False)
+        pp.plot_map(np.log10(da.where(da > 0)) if log else da, land_mask=grid, title=("log10 " if log else "") + title,
+                    robust=not ("vmax" in kw), **kw)
+        plt.show()
+else:
+    print("no 3-D sinking flux (EXPC, or POC/GOC): export budget skipped")
 """)
 b.md("## Summary")
 b.code(SUMMARY)

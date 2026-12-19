@@ -2867,3 +2867,47 @@ def test_phenology_comparison_and_pft(grid):
     assert cmp["stats"].loc["peak", "mean |diff|"] < 0.3
     cyc = pp.seasonal_cycles({"total": clim.total}, grid)
     assert cyc.total.dims == ("band", "month") and cyc.total.notnull().sum() > 12
+
+
+def test_budgets_export_omz_nutricline(grid):
+    import numpy as np
+    import xarray as xr
+    z = grid.depth.values
+    ny, nx = grid.lon.shape
+    coords = {"depth": z, "lon": (("y", "x"), grid.lon.values), "lat": (("y", "x"), grid.lat.values)}
+    # Martin curve, F100 = 100 mg C m-2 d-1, b = 1: F(z) = 100 (z / 100)^-1
+    fz = 100.0 * (np.maximum(z, 1.0) / 100.0) ** -1.0
+    flux = xr.DataArray(np.broadcast_to(fz[:, None, None], (z.size, ny, nx)).copy(), dims=("depth", "y", "x"),
+                        coords=coords).where(grid.mask.values)
+    e100 = pp.flux_at_depth(flux, 100.0)
+    ok = e100.notnull().values
+    np.testing.assert_allclose(e100.values[ok], 100.0, rtol=0.05)
+    mld = xr.full_like(e100, 200.0)
+    np.testing.assert_allclose(pp.flux_at_depth(flux, mld).values[ok], 50.0, rtol=0.1)   # field of depths
+    te = pp.transfer_efficiency(flux)
+    assert abs(float(te.median()) - 0.1) < 0.02
+    npp = xr.full_like(e100, 500.0).where(grid.mask2d.values)
+    caco3 = flux / 12.011 * 0.06                                      # rain ratio 0.06 (molar)
+    tab = pp.export_budget(flux, grid, npp=npp, caco3=caco3, opal=caco3)
+    g = tab.loc["global"]
+    assert abs(g["e-ratio"] - 0.2) < 0.02 and abs(g["CaCO3:POC"] - 0.06) < 1e-3 and abs(g["Si:C"] - 0.06) < 1e-3
+    np.testing.assert_allclose(g["NPP"], float((npp.fillna(0) * grid.area).sum()) * 365.25e-18, rtol=1e-6)
+    assert "CaCO3 export" in pp.literature_table().index
+    # thresholds: O2 decreasing to 10 at 400 m then increasing; NO3 increasing with depth
+    o2p = np.interp(z, [0, 400, 1500, 6000], [250, 10, 150, 200])
+    o2 = xr.DataArray(np.broadcast_to(o2p[:, None, None], (z.size, ny, nx)).copy(), dims=("depth", "y", "x"),
+                      coords=coords).where(grid.mask.values)
+    top = pp.depth_of_threshold(o2, 60.0, "below")
+    assert abs(float(top.median()) - np.interp(60, [10, 250], [400, 0])) < 5
+    th = pp.thickness_below(o2, 60.0, grid)
+    assert 250 < float(th.where(grid.bathymetry > 2000).median()) < 900
+    no3p = np.interp(z, [0, 50, 150, 1000], [0.1, 0.5, 5, 30])
+    no3 = xr.DataArray(np.broadcast_to(no3p[:, None, None], (z.size, ny, nx)).copy(), dims=("depth", "y", "x"),
+                       coords=coords).where(grid.mask.values)
+    nc = pp.nutricline_depth(no3, 1.0)
+    assert abs(float(nc.median()) - (50 + 100 * 0.5 / 4.5)) < 3
+    assert 50 <= float(pp.nutricline_depth(no3, method="gradient").median()) <= 150
+    # OMZ comparison: identical model and obs -> ratio 1
+    obs = pp.regrid_to_regular(o2, grid, dlon=4, dlat=4)
+    r = pp.omz_comparison(obs, obs, None, thresholds=(60,))
+    np.testing.assert_allclose(r["table"].iloc[0]["model / obs"], 1.0)

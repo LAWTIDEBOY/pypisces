@@ -58,9 +58,9 @@ synthetic case):
 | notebook | variables | observations |
 |---|---|---|
 | `1_physics.ipynb` | potential temperature, salinity (global; Arctic on north-polar maps), mixed-layer depth, sea ice, AMOC at 26.5°N | WOA23, PHC3.0 (Arctic), de Boyer Montégut (2023), Sallée et al. (2021), NSIDC Sea Ice Index, NSIDC-0051, RAPID |
-| `2_nutrients_oxygen.ipynb` | O2, AOU, NO3, PO4, Si, NH4 (model only), dFe | WOA23, Huang et al. (2022) |
+| `2_nutrients_oxygen.ipynb` | O2, AOU, NO3, PO4, Si, oxygen minimum zones, nutricline depth, NH4 (model only), dFe | WOA23, Huang et al. (2022) |
 | `3_carbonate.ipynb` | DIC, alkalinity, surface pCO2, air–sea CO2 fluxes | GLODAPv2.2016b mapped, Chau et al. (2022), Takahashi et al. (2009) |
-| `4_ecosystem.ipynb` | surface chlorophyll a, NPP, seasonality and bloom timing (total and per phytoplankton group), most limiting factor of each phytoplankton group, plankton biomass, vertical POC fluxes (online `EXPC` and offline from POC/GOC) | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT, global POC flux database (match-ups in space and time) |
+| `4_ecosystem.ipynb` | surface chlorophyll a, NPP, seasonality and bloom timing (total and per phytoplankton group), most limiting factor of each phytoplankton group, plankton biomass, vertical POC fluxes (online `EXPC` and offline from POC/GOC), carbon export budget with CaCO3 and opal | Johnson et al. (2013), OC-CCI Arctic, CbPM, VGPM, MAREDAT, global POC flux database (match-ups in space and time) |
 
 For every variable (module `assessment.py`):
 
@@ -601,6 +601,23 @@ and Si are downloaded once (*Data and downloads*). Compare in the model units (v
 concentrations): `to_model_units` multiplies by the seawater density of each cell. The assessment notebooks add
 Taylor diagrams, basin profiles and transects (*Assessment notebooks*).
 
+### Oxygen minimum zones and nutricline
+
+```python
+o2 = pp.to_obs_units(ptrc_mean.O2, temp=T_mean[tn], sal=T_mean[sn])       # µmol/kg, as WOA
+omz = pp.omz_comparison(o2, pp.open_woa("woa23_o00_01", "o"), grid, thresholds=(20, 60))
+omz["table"]                                    # volume below each threshold (10^6 km3), model / WOA; mean O2
+pp.map_comparison(omz["model_thickness"][60], omz["obs_thickness"][60], grid, units="m")   # OMZ thickness
+pp.volume_below(o2, 60, grid); pp.thickness_below(o2, 60, grid)          # any field, native or regular grid
+nc = pp.nutricline_depth(ptrc_mean.NO3, threshold=1.0)                   # first depth where NO3 = 1 (0 at the surface)
+pp.nutricline_depth(ptrc_mean.NO3, method="gradient")                    # depth of the strongest NO3 gradient
+pp.depth_of_threshold(da, value, direction="above" / "below")            # generic, linear between levels
+```
+
+Model and WOA are compared on their common points (model on the WOA grid; regular cell volumes from the depth axis:
+`pp.regular_volume`). Thresholds: hypoxia ~60 µmol/kg (Gray et al. 2002), suboxia below ~5 µmol/kg (4.5 µmol/kg in
+Karstensen et al. 2008), both reviewed by Keeling et al. (2010).
+
 ## PHC3.0
 
 ```python
@@ -1089,6 +1106,36 @@ pp.martin_b(depth, flux)                                   # Martin et al. (1987
   `time` is the middle of the deployment window when both dates are given. Cite the original references (column
   `reference`) of the measurements you use.
 
+### Carbon export budget, CaCO3 and opal
+
+```python
+flux = pp.model_poc_flux(ptrc, diad).mean("time")                     # mg C m-2 d-1, (depth, y, x)
+caco3 = pp.model_mineral_flux(ptrc, diad, mineral="caco3").mean("time")   # mmol C m-2 d-1 (EXPCAL, or CAL x GOC speed)
+opal = pp.model_mineral_flux(ptrc, diad, mineral="opal").mean("time")     # mmol Si m-2 d-1 (EXPSI, or GSI x GOC speed)
+budget = pp.export_budget(flux, grid, npp=npp, mld=mld_max, regions=pp.reccap2_masks(target=grid)["open_ocean"],
+                          caco3=caco3, opal=opal)                     # Pg C/yr (opal Tmol Si/yr), global + basins
+pp.plot_export_budget(budget)                                         # bars, published ranges shaded
+pp.flux_at_depth(flux, 100); pp.flux_at_depth(flux, mld_max)          # export maps (any depth or depth field)
+pp.transfer_efficiency(flux, 100, 1000); pp.export_ratio(export, npp)
+pp.literature_table()                                                 # published global estimates with references
+```
+
+* Budget columns: NPP, export at 100 m, at the MLD (`mld`: e.g. the annual maximum of the monthly climatology) and
+  at 1000 m; e-ratio and transfer efficiency (ratios of the integrals); CaCO3 at 100 and 1000 m, opal at 100 and
+  1000 m, molar CaCO3 : POC (rain ratio) and Si : C of the export.
+* Minerals: online `EXPCAL`, `EXPSI` (3-D) or `EPCAL100`, `EPSI100` (100 m); offline, calcite `CAL` and biogenic
+  silica `GSI` sink with the big particles (GOC speed, `namelist=` for the `namp4zsink` values).
+
+| quantity | published estimate | references |
+|---|---|---|
+| NPP | 48.5 Pg C/yr (VGPM-based); ~52 (CbPM); ~50–60 | Field et al. (1998); Westberry et al. (2008); Henson et al. (2024) |
+| POC export (base of the euphotic zone / 100 m) | ~5–12 Pg C/yr; ~6 | Boyd and Trull (2007); Henson et al. (2011); Siegel et al. (2014); DeVries and Weber (2017) |
+| POC sequestration flux | 0.33 Pg C/yr at 2000 m; 0.72 at the top of the permanent pycnocline | Guidi et al. (2015) |
+| transfer efficiency to 1000 m | ~0.25 at high latitudes, ~0.05 in the subtropical gyres; ~0.1 (Martin curve, b = 0.86) | Weber et al. (2016); Martin et al. (1987) |
+| CaCO3 export | 0.90 (0.72–1.05) Pg C/yr; published 0.4–1.8; 0.6 at 100 m | Battaglia et al. (2016); Berelson et al. (2007); Buitenhuis et al. (2019) |
+| CaCO3 : POC export (100 m) | 0.06 ± 0.03 (molar) | Sarmiento et al. (2002) |
+| biogenic silica production | 240 ± 40 Tmol Si/yr; 255 (update) | Nelson et al. (1995) in Tréguer and De La Rocha (2013); Tréguer et al. (2021) |
+
 ## Sea ice
 
 Model sea-ice area and extent against the NSIDC Sea Ice Index, and concentration maps against NSIDC-0051.
@@ -1313,6 +1360,17 @@ Notes:
   returns mean, median and quartiles of each side, `n` pairs and `n_cells`.
   `model` is the dataset (the PISCES counterpart of the group is taken) or any
   DataArray (e.g. a sum of tracers).
+
+### Global NPP
+
+```python
+pp.npp_total(npp.mean("time"), area=grid.area)          # Pg C/yr (model); pp.npp_total(sat.mean("month")) for a product
+pp.literature_table().loc["NPP"]
+```
+
+Published global estimates: 48.5 Pg C/yr (Field et al. 1998, VGPM-based, including 1 Pg C/yr from macroalgae),
+~52 Pg C/yr (Westberry et al. 2008, CbPM), ~50–60 Pg C/yr (as summarised by Henson et al. 2024). The satellite products
+integrated over their own coverage miss the sea-ice areas and the polar night.
 
 ### Seasonality and bloom timing (phenology)
 
@@ -1732,7 +1790,7 @@ the same behaviour to your own plotting functions.
 | `maredat.py` | MAREDAT plankton biomass: `open_maredat`, `maredat_to_model_units`, `maredat_points`, `maredat_inventory`, `maredat_layer_stats`, `plot_maredat_layers` |
 | `amoc.py` | AMOC: `atlantic_mask`, `moc_offline`, `open_moc` (NEMO diaptr), `moc_at`, `amoc_strength`, `open_rapid`, `plot_moc`, `plot_moc_profile`, `plot_amoc_timeseries` |
 | `chau2022.py` | air-sea CO2 flux products: `open_chau2022` (Chau et al. 2022), `open_takahashi2009`, optional `download_chau2022` (Copernicus Marine), `to_chau_units`, `co2_flux_budget`, `co2_flux_budget_table`, `plot_co2_flux_budget_bars`, `compare_surface_carbon`, `plot_co2_flux_budget` |
-| `pocflux.py` | vertical POC fluxes: `open_poc_flux` (global POC flux database, `kinds=` selection), `poc_flux_inventory`, `model_poc_flux` (online `EXPC` / offline from POC, GOC), `pisces_goc_sinking`, `poc_flux_matchup` (space and time), `poc_flux_stats`, `martin_b`, `plot_poc_flux_matchup`, `plot_poc_flux_map` |
+| `pocflux.py` | vertical POC fluxes: `open_poc_flux` (global POC flux database, `kinds=` selection), `poc_flux_inventory`, `model_poc_flux` (online `EXPC` / offline from POC, GOC), `model_mineral_flux` (CaCO3, opal), `pisces_goc_sinking`, `poc_flux_matchup` (space and time), `poc_flux_stats`, `martin_b`, `plot_poc_flux_matchup`, `plot_poc_flux_map` |
 | `matchup.py` | `matchup` (observations vs gridded model), `matchup_stats`, `plot_matchup`, `points_from_grid` |
 | `periods.py` | model/observation periods: `check_overlap`, `align_months`, `month_index`, `climatology_note` |
 | `derived.py` | cache of derived datasets in `data/derived`: `cached`, `cached_model` (model time means / climatologies), `clear_derived` |
@@ -1754,6 +1812,7 @@ the same behaviour to your own plotting functions.
 | `limitation.py` | growth limitation of the phytoplankton groups: `limitation_terms`, `limitation_layer`, `most_limiting`, `plot_limitation`, `plot_most_limiting`, `check_limitation`, `PISCES_LIM` |
 | `namelist.py` | Fortran namelists: `read_namelist` (ref + cfg merged), `pisces_settings` (limitation constants, sinking speeds, equation of state) |
 | `phenology.py` | seasonality of chlorophyll and NPP: `pft_npp`, `pft_surface_chl` (total and per group), `phenology`, `phenology_comparison`, `circular_diff`, `seasonal_cycles`, `plot_phenology`, `plot_phenology_comparison`, `plot_seasonal_cycles` |
+| `budgets.py` | export budget (`export_budget`, `plot_export_budget`, `flux_at_depth`, `transfer_efficiency`, `export_ratio`, `area_integral`), published estimates (`LITERATURE`, `literature_table`), oxygen minimum zones (`omz_comparison`, `volume_below`, `thickness_below`, `regular_volume`), `nutricline_depth`, `depth_of_threshold` |
 | `synthetic.py` | synthetic test cases: simple or tripolar ORCA2-like grids (real coastlines from a sea mask), ptrc_T/grid_T, annual and monthly WOA-like files |
 
 ## Notes and caveats

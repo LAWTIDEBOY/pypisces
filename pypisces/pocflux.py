@@ -355,6 +355,64 @@ def model_poc_flux(*datasets, method="auto", ws_poc=None, ws_goc=None, ws_goc_ma
     return tot
 
 
+#: online flux names (3-D, then 100 m) and tracer of each mineral; CaCO3 in mol C, opal in mol Si
+MINERALS = {
+    "caco3": {"online": ("EXPCAL", "expcal", "expcalc"), "export_100": ("EPCAL100", "epcalc100", "epcal100"),
+              "tracer": ("CAL", "cal", "calc"), "label": "CaCO3", "element": "C"},
+    "opal": {"online": ("EXPSI", "expsi", "expsil"), "export_100": ("EPSI100", "epsi100"),
+             "tracer": ("GSI", "gsi", "bsi"), "label": "opal", "element": "Si"},
+}
+
+
+def model_mineral_flux(*datasets, mineral="caco3", method="auto", ws_goc=None, ws_goc_max=None,
+                       ws_goc_scale=None, mld=None, heup=None, units=None, namelist=None):
+    """Sinking flux of calcite (``mineral="caco3"``, mmol C m-2 d-1) or
+    biogenic silica (``"opal"``, mmol Si m-2 d-1), DataArray with ``depth``.
+
+    * **online**: PISCES ``EXPCAL`` / ``EXPSI`` (3-D, ``diad_T``), or
+      ``EPCAL100`` / ``EPSI100`` (100 m only: 2-D, ``attrs["export_depth"]``),
+      converted from their ``units`` (mol m-2 s-1 by default);
+    * **offline**: the big-particle tracer (``CAL``, ``GSI``, ``ptrc_T``)
+      times the GOC sinking speed, as in PISCES ``p4zsink``
+      (:func:`pisces_goc_sinking`; ``ws_goc``..., or ``namelist=``).
+
+    ``method="auto"``: online when written, offline otherwise."""
+    key = mineral.lower().replace("calcite", "caco3").replace("bsi", "opal").replace("silica", "opal")
+    if key not in MINERALS:
+        raise ValueError(f"mineral: {list(MINERALS)}")
+    spec = MINERALS[key]
+    if namelist is not None:
+        from .namelist import pisces_settings
+        sk = pisces_settings(namelist, verbose=False)["sinking"]
+        ws_goc = sk.get("ws_goc") if ws_goc is None else ws_goc
+        ws_goc_max = sk.get("ws_goc_max") if ws_goc_max is None else ws_goc_max
+        ws_goc_scale = sk.get("ws_goc_scale") if ws_goc_scale is None else ws_goc_scale
+    out_units = f"mmol {spec['element']} m-2 d-1"
+    name = f"{key}_flux"
+    if method in ("auto", "online"):
+        for names, depth100 in ((spec["online"], False), (spec["export_100"], True)):
+            da = _find(datasets, names)
+            if da is not None and (depth100 or "depth" in da.dims):
+                f = to_mgc_m2_d(da, units) * 1e3 / MGC_PER_MOL           # mol-based units -> mmol m-2 d-1
+                f = f.rename(name).assign_attrs(units=out_units, method=f"online ({da.name}"
+                                                + (", 100 m only)" if depth100 else ")"),
+                                                long_name=f"{spec['label']} sinking flux")
+                if depth100:
+                    f.attrs["export_depth"] = 100.0
+                return f
+        if method == "online":
+            raise KeyError(f"no online {spec['label']} flux among {spec['online'] + spec['export_100']}")
+    from .obs import convert_units
+    tr = _find(datasets, spec["tracer"])
+    if tr is None:
+        raise KeyError(f"offline {spec['label']} flux: needs {spec['tracer']} (ptrc_T) in the datasets")
+    c = convert_units(tr, "mmol/m3")
+    w = pisces_goc_sinking(c["depth"], ws_goc, ws_goc_max, ws_goc_scale, mld, heup)
+    return (c * w).rename(name).assign_attrs(
+        units=out_units, long_name=f"{spec['label']} sinking flux",
+        method=f"offline ({tr.name} x GOC sinking speed, {PISCES_SINKING['wsbio2'] if ws_goc is None else ws_goc:g} m/d)")
+
+
 # ---------------------------------------------------------------- match-ups
 def _month_weights(start, end):
     """Months (timestamps on the 15th) of the window [start, end] and the
