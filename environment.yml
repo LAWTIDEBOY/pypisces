@@ -19,6 +19,7 @@ dependencies:
   - pyproj
   - pyyaml
   - pyshp
+  - h5py
   - gsw
   # optional extras
   - dask

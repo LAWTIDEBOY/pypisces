@@ -143,7 +143,7 @@ pip install -e .
 ### Optional extras
 
 ```bash
-pip install -e .            # core: numpy pandas scipy xarray netCDF4 matplotlib cartopy shapely pyproj gsw
+pip install -e .            # core: numpy pandas scipy xarray netCDF4 matplotlib cartopy shapely pyproj gsw h5py
 pip install -e ".[dask]"    # dask + dask.distributed: lazy loading and parallel processing of large datasets
 pip install -e ".[cmems]"   # Copernicus Marine toolbox (copernicusmarine)
 pip install -e ".[nsidc]"   # optional NASA earthaccess client (NSIDC-0051 from NASA, daily maps)
