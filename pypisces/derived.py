@@ -41,13 +41,13 @@ def cached(name, compute, sources=(), params=None, overwrite=False, cache=True, 
         stale = any(os.path.exists(s) and os.path.getmtime(s) > os.path.getmtime(path) for s in sources)
         try:
             with xr.open_dataset(path) as d:
-                same = d.attrs.get("pypisces_params", key) == key
+                same = d.attrs.get("pypisces_params") == key
         except Exception:
             same = False
         if not stale and same:
             if verbose:
                 print(f"read from cache: {path}")
-            return _unwrap(xr.open_dataset(path))
+            return _unwrap(xr.load_dataset(path))           # in memory, file closed (no stale handle)
     out = compute()
     ds = out.to_dataset(name=out.name or "data").assign_attrs(_dataarray=out.name or "data") \
         if isinstance(out, xr.DataArray) else out
@@ -61,7 +61,7 @@ def cached(name, compute, sources=(), params=None, overwrite=False, cache=True, 
     os.replace(tmp, path)
     if verbose:
         print(f"computed and saved: {path}")
-    return _unwrap(xr.open_dataset(path))
+    return _unwrap(xr.load_dataset(path))
 
 
 def _unwrap(ds):

@@ -847,7 +847,7 @@ def test_carbon_formulas():
 
 
 def test_cmems_wrappers(monkeypatch, tmp_path):
-    import copernicusmarine
+    copernicusmarine = pytest.importorskip("copernicusmarine")
     calls = {}
 
     class R:

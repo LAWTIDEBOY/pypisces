@@ -757,7 +757,10 @@ def assess_field(model, obs, grid, name, units=None, depths=(0,), months=None, r
     (``on_obs``) and the global statistics (``stats``, for
     :func:`summary_table`)."""
     import matplotlib.pyplot as plt
-    from IPython.display import display
+    try:
+        from IPython.display import display
+    except ImportError:                          # outside Jupyter / IPython
+        display = print
     on = on_obs_grid(model, grid, obs).compute()
     obs = obs.compute()
     units = units if units is not None else model.attrs.get("units", "")
