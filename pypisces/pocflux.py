@@ -290,7 +290,7 @@ def pisces_goc_sinking(depth, ws_goc=None, ws_goc_max=None, scale=None, mld=None
 
 
 def model_poc_flux(*datasets, method="auto", ws_poc=None, ws_goc=None, ws_goc_max=None, ws_goc_scale=None,
-                   mld=None, heup=None, units=None, components=False):
+                   mld=None, heup=None, units=None, components=False, namelist=None):
     """Model sinking flux of POC in mg C m-2 d-1 (DataArray with ``depth``).
 
     ``datasets``: one or several model Datasets (``ptrc_T``, ``diad_T``...,
@@ -309,9 +309,18 @@ def model_poc_flux(*datasets, method="auto", ws_poc=None, ws_goc=None, ws_goc_ma
       concentrations).
     * ``"auto"``: online if found, otherwise offline.
 
+    ``namelist``: PISCES namelist path(s) or a dict from
+    :func:`pypisces.read_namelist`, for the ``namp4zsink`` speeds.
     ``components=True`` (offline) returns a Dataset with ``poc_flux``,
     ``flux_poc`` and ``flux_goc``.
     """
+    if namelist is not None:                     # namp4zsink speeds; explicit arguments win
+        from .namelist import pisces_settings
+        sk = pisces_settings(namelist, verbose=False)["sinking"]
+        ws_poc = sk.get("ws_poc") if ws_poc is None else ws_poc
+        ws_goc = sk.get("ws_goc") if ws_goc is None else ws_goc
+        ws_goc_max = sk.get("ws_goc_max") if ws_goc_max is None else ws_goc_max
+        ws_goc_scale = sk.get("ws_goc_scale") if ws_goc_scale is None else ws_goc_scale
     if method not in ("auto", "online", "offline"):
         raise ValueError("method must be 'auto', 'online' or 'offline'")
     if method in ("auto", "online"):

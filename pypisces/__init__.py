@@ -103,7 +103,7 @@ from .mld import (
 from . import cmems, carbon, observations, seaice, paths, nsidc0051, naturalearth, mld, derived, glodap_mapped, chau2022, pocflux, matchup as matchups
 from .benchmark import benchmark, benchmark_one, plot_benchmark, benchmark_table, relative_error, rank_models
 
-__version__ = "0.44.1"
+__version__ = "0.45.0"
 
 import os as _os
 from .plotting import set_style, STYLE as PLOT_STYLE
@@ -111,4 +111,5 @@ if _os.environ.get("PYPISCES_STYLE", "pypisces").lower() not in ("matplotlib", "
     set_style()
 
 from .limitation import *  # noqa: F401,F403
+from .namelist import read_namelist, pisces_settings
 from .inventory import functions, search  # noqa: E402,F401

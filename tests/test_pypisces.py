@@ -2766,3 +2766,54 @@ def test_limitation_terms(grid):
     assert "temperature" in pp.most_limiting(lay, include_temperature=True)[0].attrs["factors"]
     fig, axes = pp.plot_limitation(lay, grid)
     assert len(fig.axes) >= 7
+
+
+def test_read_namelist(tmp_path):
+    ref = tmp_path / "namelist_pisces_ref"
+    ref.write_text("""
+&namp4zlim     !   parameters for nutrient limitations
+   concnno3    =  1.e-6    ! Nitrate half saturation of nanophytoplankton
+   concdno3    =  3.E-6
+   concdnh4    =  3.d-7
+   xksi1       =  2.E-6
+   xsizerd     =  3.0
+/
+&namp4zsink
+   wsbio = 2., wsbio2 = 50.
+   wsbio2max   =  50.
+   ln_x = .true.
+   sn_tem = 'votemper', -1., 'votemper', .true., .false., 'yearly', '', '', ''
+   rn_vals = 3*0.5
+/
+""")
+    cfg = tmp_path / "namelist_pisces_cfg"
+    cfg.write_text("&namp4zsink\n  wsbio2max = 200.  ! faster\n/\n&nameos\n ln_teos10 = .true.\n/\n")
+    nml = pp.read_namelist(ref, cfg)
+    assert nml["namp4zsink"]["wsbio2max"] == 200.0 and nml["namp4zsink"]["wsbio2"] == 50.0
+    assert nml["namp4zsink"]["ln_x"] is True and nml["namp4zsink"]["rn_vals"] == [0.5, 0.5, 0.5]
+    assert nml["namp4zsink"]["sn_tem"][0] == "votemper" and nml["namp4zsink"]["sn_tem"][3] is True
+    st = pp.pisces_settings([ref, cfg], verbose=False)
+    d = st["limitation"]["diatoms"]
+    assert abs(d["no3"] - 3.0) < 1e-9 and abs(d["nh4"] - 0.3) < 1e-9 and abs(d["po4"] - 0.3) < 1e-9
+    assert d["si"] == 2.0 and d["xsizer"] == 3.0
+    assert st["sinking"] == {"ws_poc": 2.0, "ws_goc": 50.0, "ws_goc_max": 200.0}
+    assert st["eos"] == {"temp_kind": "conservative", "sal_kind": "absolute"}
+
+
+def test_check_limitation(grid):
+    import numpy as np
+    import pandas as pd
+    import xarray as xr
+    t = pd.date_range("2000-01-15", periods=2, freq="MS")
+    shape = (2, 3) + grid.lon.shape
+    rng = np.random.default_rng(1)
+    coords = {"time": t, "depth": grid.depth.values[:3], "lon": (("y", "x"), grid.lon.values),
+              "lat": (("y", "x"), grid.lat.values)}
+    ptrc = xr.Dataset({k: (("time", "depth", "y", "x"), rng.uniform(lo, hi, shape)) for k, lo, hi in
+                       (("NO3", 0.01, 10), ("PO4", 0.01, 1), ("PHY", 0.1, 2))}, coords=coords)
+    terms = pp.limitation_terms("nano", None, ptrc, verbose=False, factors=("nitrogen", "phosphate"))
+    online = np.minimum(terms.nitrogen, terms.phosphate)          # an online term that matches exactly
+    terms["online_nut"] = online
+    tab = pp.check_limitation(terms, grid, plot=False, depth=0)
+    row = tab.iloc[0]
+    assert row["rmse"] < 1e-6 and row["r"] > 0.999

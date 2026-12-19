@@ -730,11 +730,18 @@ for the upper 100 m weighted by the biomass of the group, annual mean, then wint
 increases with temperature without optimum, so its term is only relative to the warmest water.
 """)
 b.code(r"""
+# PISCES namelists of the run (half-saturation constants): namelist_pisces_ref then _cfg, next to the outputs or
+# set by hand, e.g. NAMELIST = ["/path/namelist_pisces_ref", "/path/namelist_pisces_cfg"]; None: pypisces defaults
+run_dir = os.path.dirname(model_files["ptrc"])
+NAMELIST = [f for f in (os.path.join(run_dir, "namelist_pisces_ref"), os.path.join(run_dir, "namelist_pisces_cfg"))
+            if os.path.exists(f)] or None
+if NAMELIST:
+    pp.pisces_settings(NAMELIST)                               # prints the parameters found
 LIM_GROUPS = [g for g in ("nano", "diatoms", "pico") if pp.PHYTO_GROUPS[g]["tracer"] in ds]
 lim_layers = {}
 for g in LIM_GROUPS:
     try:
-        terms = pp.limitation_terms(g, diad, ds)
+        terms = pp.limitation_terms(g, diad, ds, namelist=NAMELIST)
     except ValueError as err:                                  # no online diagnostic and no tracer
         print(err)
         continue
@@ -756,7 +763,7 @@ if lim_layers:
                              subplot_kw={"projection": ccrs.Robinson()})
     rows = []
     for i, g in enumerate(lim_layers):
-        terms = pp.limitation_terms(g, diad, ds, verbose=False)
+        terms = pp.limitation_terms(g, diad, ds, verbose=False, namelist=NAMELIST)
         biomass = ds[pp.PHYTO_GROUPS[g]["tracer"]]
         for j, (lab, months) in enumerate(seasons.items()):
             lay = pp.limitation_layer(terms, grid, zmax=100, biomass=biomass, months=months).compute()
@@ -767,6 +774,23 @@ if lim_layers:
             rows.append({"group": pp.PHYTO_GROUPS[g]["label"], "season": lab, **share})
     fig.tight_layout(); plt.show()
     display((pd.DataFrame(rows).set_index(["group", "season"]) * 100).round(1).rename(columns=lambda c: c + " (% area)"))
+""")
+b.md(r"""
+**Check of the offline nutrient terms.** PISCES writes the minimum of its nutrient terms (`LNnut`, `LDnut`), which
+holds iron too in some versions: both minima are compared with it. A poor match means other half-saturation constants
+(set `NAMELIST`) or nutrients not in the model's own units.
+""")
+b.code(r"""
+for g in lim_layers:
+    terms = pp.limitation_terms(g, diad, ds, verbose=False, namelist=NAMELIST)
+    if YEARS:
+        terms = terms.sel(time=slice(str(YEARS[0]), str(YEARS[1])))
+    if "online_nut" not in terms:
+        print(f"{pp.PHYTO_GROUPS[g]['label']}: no online nutrient term (LNnut / LDnut) to check against")
+        continue
+    table, fig = pp.check_limitation(terms, grid, biomass=ds[pp.PHYTO_GROUPS[g]["tracer"]])
+    plt.show()
+    display(table.round(3))
 """)
 b.md(r"""
 ## 4. Plankton carbon biomass vs MAREDAT

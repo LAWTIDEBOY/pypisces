@@ -37,7 +37,7 @@ import numpy as np
 import xarray as xr
 
 __all__ = ["PISCES_LIM", "PHYTO_GROUPS", "LIMITATION_COLORS", "limitation_terms", "limitation_layer",
-           "most_limiting", "plot_limitation", "plot_most_limiting"]
+           "most_limiting", "plot_limitation", "plot_most_limiting", "check_limitation"]
 
 #: PISCES phytoplankton groups: online diagnostic letter, biomass tracer, label
 PHYTO_GROUPS = {
@@ -82,7 +82,7 @@ def _get(dsets, *names):
 
 
 def limitation_terms(group="nano", diad=None, ptrc=None, temperature=None, t_ref=None, mu0=0.8, constants=None,
-                     scale_with_biomass=True, factors=None, verbose=True):
+                     scale_with_biomass=True, factors=None, verbose=True, namelist=None):
     """Growth-limitation terms (0–1, 1 = not limiting) of one PISCES
     phytoplankton group: light, nitrogen, phosphate, silicate (diatoms),
     iron and temperature (see the module documentation for the formulas).
@@ -95,13 +95,20 @@ def limitation_terms(group="nano", diad=None, ptrc=None, temperature=None, t_ref
     warmest model water; with ``Mumax``, ``mu0`` is the PISCES maximum growth
     rate at 0 °C in d-1, ``mumaxp`` of the namelist). ``constants``: overrides of :data:`PISCES_LIM` for
     this group (e.g. from your ``namelist_pisces_cfg``, in mmol/m3).
+    ``namelist``: PISCES namelist path(s) (``("namelist_pisces_ref",
+    "namelist_pisces_cfg")``) or a dict from :func:`pypisces.read_namelist`:
+    its ``namp4zlim`` constants are used (``constants`` still overrides).
     ``factors``: subset of the terms to compute. Terms whose inputs are
     missing are left out (printed). Returns a Dataset, one variable per
     term, with the online nutrient term (``L?nut``) as attribute variable
     ``online_nut`` when written (minimum of the nutrient terms in PISCES:
     a check of the offline terms)."""
     g = _group(group)
-    c = dict(PISCES_LIM[g], **(constants or {}))
+    nml_c = {}
+    if namelist is not None:
+        from .namelist import pisces_settings
+        nml_c = pisces_settings(namelist, verbose=False)["limitation"].get(g, {})
+    c = dict(PISCES_LIM[g], **nml_c, **(constants or {}))
     L = PHYTO_GROUPS[g]["letter"]
     want = set(factors or _ORDER)
     out, missing = {}, []
@@ -183,7 +190,8 @@ def limitation_terms(group="nano", diad=None, ptrc=None, temperature=None, t_ref
     online = _get((diad,), f"L{L}nut")
     if online is not None:
         ds["online_nut"] = online.astype("f4")
-        ds["online_nut"].attrs.update(units="1", long_name=f"online nutrient limitation L{L}nut (not a factor)")
+        ds["online_nut"].attrs.update(units="1", long_name=f"online nutrient limitation L{L}nut (not a factor)",
+                                      source=f"L{L}nut")
     ds.attrs.update(group=g, label=PHYTO_GROUPS[g]["label"], tracer=PHYTO_GROUPS[g]["tracer"])
     return ds
 
@@ -329,3 +337,74 @@ def plot_limitation(terms, grid=None, threshold=0.5, ncols=4, figsize=None, supt
                              f"({terms.attrs.get('layer', '')})", fontsize="large")
     fig.tight_layout()
     return fig, axes
+
+
+def check_limitation(terms, grid=None, plot=True, depth=None, zmax=100.0, biomass=None, tol=0.05):
+    """Check the offline nutrient terms against the online PISCES term.
+
+    PISCES writes the minimum of its nutrient terms (``LNnut``, ``LDnut``,
+    kept by :func:`limitation_terms` as ``online_nut``). Depending on the
+    PISCES version this minimum covers N, P (and Si) only, or iron too, so
+    both are compared with it: ``min(nitrogen, phosphate[, silicate])`` and
+    the same with ``iron``. Large differences point to other half-saturation
+    constants (read your namelist: ``namelist=``) or to nutrients not in the
+    model's own units (PISCES keeps NO3 and PO4 in carbon-equivalent units).
+
+    The fields are first reduced with :func:`limitation_layer` (``depth`` or
+    the 0–``zmax`` m layer, ``biomass``-weighted). Returns a DataFrame (one
+    row per variant: N, r, bias, RMSE, fraction within ``tol``) and, with
+    ``plot=True``, maps online / offline / difference of the better variant
+    and a scatter plot, as ``(table, fig)``."""
+    import pandas as pd
+    if "online_nut" not in terms:
+        raise ValueError("no online nutrient term (LNnut / LDnut) in the diagnostics: nothing to check")
+    macro = [k for k in ("nitrogen", "phosphate", "silicate") if k in terms]
+    if not macro:
+        raise ValueError("no offline nutrient term (NO3 / PO4 / Si missing)")
+    # minimum at each time step and level (as PISCES does), then the layer / time mean
+    mins = {"min(" + ", ".join(macro) + ")": terms[macro].to_array("f").min("f", skipna=False)}
+    if "iron" in terms:
+        mins["min(" + ", ".join(macro + ["iron"]) + ")"] = terms[macro + ["iron"]].to_array("f").min("f", skipna=False)
+    keys = {f"v{i}": k for i, k in enumerate(mins)}
+    sub = xr.Dataset({**{v: mins[k] for v, k in keys.items()}, "online_nut": terms["online_nut"]})
+    lay = limitation_layer(sub, grid, depth=depth, zmax=zmax, biomass=biomass).compute()
+    variants = {k: lay[v] for v, k in keys.items()}
+    on = lay["online_nut"]
+    w = grid.area if grid is not None and "y" in on.dims else (np.cos(np.deg2rad(on.lat)) if "lat" in on.coords
+                                                                else xr.ones_like(on))
+    rows = {}
+    for name, off in variants.items():
+        ok = (on.notnull() & off.notnull()).values
+        a, b, ww = off.values[ok], on.values[ok], np.broadcast_to(np.asarray(w), on.shape)[ok]
+        ww = ww / ww.sum()
+        d = a - b
+        r = np.corrcoef(a, b)[0, 1] if ok.sum() > 2 else np.nan
+        rows[name] = {"N": ok.sum(), "r": r, "bias": float((ww * d).sum()),
+                      "rmse": float(np.sqrt((ww * d ** 2).sum())), f"within {tol:g}": float(ww[np.abs(d) <= tol].sum())}
+    table = pd.DataFrame(rows).T.astype({"N": int})
+    table.index.name = f"offline vs online ({terms.attrs.get('label', '')}, {lay.attrs.get('layer', '')})"
+    if not plot:
+        return table
+    import matplotlib.pyplot as plt
+    import cartopy.crs as ccrs
+    from .plotting import plot_map
+    best = table["rmse"].idxmin()
+    off = variants[best]
+    fig = plt.figure(figsize=(18, 4.2))
+    src = terms["online_nut"].attrs.get("source", "L?nut")
+    for i, (da, ttl, kw) in enumerate(((on, f"online {src}", dict(cmap="YlGnBu_r", vmin=0, vmax=1)),
+                                       (off, f"offline {best}", dict(cmap="YlGnBu_r", vmin=0, vmax=1)),
+                                       (off - on, "offline − online", dict(cmap="RdBu_r", vmin=-0.5, vmax=0.5)))):
+        ax = fig.add_subplot(1, 4, i + 1, projection=ccrs.Robinson())
+        plot_map(da, ax=ax, extend="neither" if i < 2 else "both", robust=False, land_mask=grid, title=ttl,
+                 cbar_label="limitation term" if i < 2 else "difference", **kw)
+    ax = fig.add_subplot(1, 4, 4)
+    ok = (on.notnull() & off.notnull()).values
+    ax.hexbin(on.values[ok], off.values[ok], gridsize=40, extent=(0, 1, 0, 1), mincnt=1, cmap="viridis", bins="log")
+    ax.plot([0, 1], [0, 1], "k--", lw=1)
+    ax.set(xlabel="online", ylabel="offline", xlim=(0, 1), ylim=(0, 1),
+           title=f"r = {table.loc[best, 'r']:.2f}, RMSE = {table.loc[best, 'rmse']:.2f}")
+    fig.suptitle(f"Nutrient limitation of {terms.attrs.get('label', '')}: offline terms vs online PISCES diagnostic",
+                 fontsize="large")
+    fig.tight_layout()
+    return table, fig

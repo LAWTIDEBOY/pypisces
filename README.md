@@ -1,5 +1,8 @@
 # pypisces
 
+[![Documentation](https://readthedocs.org/projects/pypisces/badge/?version=latest)](https://pypisces.readthedocs.io/en/latest/)
+[![Tests](https://github.com/LAWTIDEBOY/pypisces/actions/workflows/tests.yml/badge.svg)](https://github.com/LAWTIDEBOY/pypisces/actions/workflows/tests.yml)
+
 Lightweight Python toolkit to post-process **NEMO-PISCES** outputs directly on the
 native curvilinear **ORCA** grid (ORCA2, ORCA1, ORCA025…), built on
 numpy / scipy / xarray / matplotlib / cartopy.
@@ -18,6 +21,8 @@ numpy / scipy / xarray / matplotlib / cartopy.
 * **Large runs**: lazy multi-file loading with dask, cached time means.
 
 ## Documentation
+
+**Online documentation: https://pypisces.readthedocs.io** (rebuilt at each push).
 
 Search the functions from Python with `pp.search("keyword")` (names and docstrings) or
 `pp.functions()` (table of all of them); the documentation has the same inventory with a filter box
@@ -379,6 +384,26 @@ model:
 download:
   woa_variables: [t, s, o, n]
 ```
+
+### NEMO / PISCES namelists
+
+The run parameters that some diagnostics need are read from the namelists, without any extra package:
+
+```python
+nml = pp.read_namelist("namelist_pisces_ref", "namelist_pisces_cfg")   # _cfg overrides _ref, as in NEMO
+nml["namp4zsink"]["wsbio2"]                                            # any parameter: {group: {name: value}}
+st = pp.pisces_settings(["namelist_pisces_ref", "namelist_pisces_cfg", "namelist_cfg"])
+st["limitation"]["diatoms"]       # namp4zlim half-saturation constants and size parameters, mmol/m3
+st["sinking"]                     # namp4zsink POC/GOC sinking speeds (ws_poc, ws_goc, ws_goc_max, ws_goc_scale)
+st["eos"]                         # nameos: temp_kind / sal_kind (TEOS-10 or EOS-80)
+pp.limitation_terms("diatoms", diad, ds, namelist=["namelist_pisces_ref", "namelist_pisces_cfg"])
+pp.model_poc_flux(ptrc, method="offline", namelist=["namelist_pisces_ref", "namelist_pisces_cfg"])
+pp.to_teos10(T[tn], T[sn], **st["eos"])
+```
+
+Parameters absent from the files keep the pypisces defaults (those of `namelist_pisces_ref`); explicit arguments
+(`constants=`, `ws_goc=`...) override the namelist. The ecosystem notebook reads `namelist_pisces_ref` and
+`namelist_pisces_cfg` next to the run outputs when they are there.
 
 ### Data on scratch (HPC)
 
@@ -1312,6 +1337,10 @@ code, smallest = pp.most_limiting(lay)                 # index in code.attrs["fa
   not ranked (`include_temperature=True` to rank it): PISCES growth increases with temperature without optimum.
 * The most limiting factor is the smallest term (law of the minimum, as in PISCES); **hatched where every term
   exceeds 0.5** (`threshold=`). Terms are averaged first (layer, months), then ranked.
+* **Constants of your run**: `namelist=["namelist_pisces_ref", "namelist_pisces_cfg"]` (*NEMO / PISCES namelists*).
+* **Check**: `table, fig = pp.check_limitation(terms, grid, biomass=ds.PHY2)` compares the offline nutrient terms with
+  the online `LNnut` / `LDnut` (minimum of N, P, Si, and of iron too in some PISCES versions: both are tried): maps,
+  scatter, r, bias, RMSE. A poor match means other constants or nutrients not in the model's own units.
 
 ## AMOC and RAPID
 
@@ -1698,7 +1727,8 @@ the same behaviour to your own plotting functions.
 | `naturalearth.py` | Natural Earth land/coastlines used when on disk; `download_natural_earth` |
 | `plotting.py` | all plots (incl. `plot_regions`); `set_style` / `STYLE` (figure style); `MAP_DEFAULTS` to configure coastlines/land/seam; `compute_once` |
 | `inventory.py` | `functions` (table of the public functions), `search` (keyword search in names and docstrings) |
-| `limitation.py` | growth limitation of the phytoplankton groups: `limitation_terms`, `limitation_layer`, `most_limiting`, `plot_limitation`, `plot_most_limiting`, `PISCES_LIM` |
+| `limitation.py` | growth limitation of the phytoplankton groups: `limitation_terms`, `limitation_layer`, `most_limiting`, `plot_limitation`, `plot_most_limiting`, `check_limitation`, `PISCES_LIM` |
+| `namelist.py` | Fortran namelists: `read_namelist` (ref + cfg merged), `pisces_settings` (limitation constants, sinking speeds, equation of state) |
 | `synthetic.py` | synthetic test cases: simple or tripolar ORCA2-like grids (real coastlines from a sea mask), ptrc_T/grid_T, annual and monthly WOA-like files |
 
 ## Notes and caveats

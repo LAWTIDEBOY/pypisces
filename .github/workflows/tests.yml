@@ -1,0 +1,64 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MPLBACKEND: Agg
+  PYTHONWARNINGS: ignore::DeprecationWarning
+
+jobs:
+  tests:
+    name: tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Cache downloaded masks and synthetic data
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/masks
+            data/synthetic
+            data/cartopy
+          key: data-${{ runner.os }}-${{ hashFiles('pypisces/synthetic.py') }}
+          restore-keys: data-${{ runner.os }}-
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dask,test]"
+      - name: Tests
+        run: python -m pytest tests -q -p no:cacheprovider -k "not tutorial" --durations=10
+
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[docs]"
+      - name: Build the documentation (as on Read the Docs)
+        run: sphinx-build -b html --keep-going docs docs/_build/html
