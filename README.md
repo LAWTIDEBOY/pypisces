@@ -127,6 +127,17 @@ Python environment is active (your base conda env, system Python…), where it c
 upgrade or downgrade packages used by other projects. Install pypisces in a
 dedicated environment.
 
+### From PyPI
+
+```bash
+conda create -n pypisces -c conda-forge python=3.12 cartopy netcdf4 h5py   # compiled libraries from conda-forge
+conda activate pypisces
+pip install pypisces                     # or: pip install "pypisces[dask,report]"
+```
+
+This installs the library and the `pypisces-data` and `pypisces-report` commands. The tutorial, the assessment
+notebooks (and so `pypisces-report`) and the example scripts are in the repository: clone it for them (below).
+
 ### Conda (recommended)
 
 cartopy, shapely, pyproj and netCDF4 rely on compiled libraries (GEOS, PROJ,
@@ -1993,3 +2004,9 @@ python examples/demo.py --mesh mesh_mask.nc --ptrc "ORCA2_1m_*_ptrc_T.nc" [--gri
                                               # observations from data/obs, masks from data/masks
 pytest tests
 ```
+
+## License
+
+pypisces is distributed under the CeCILL 2.1 free software license (`LICENSE`), compatible with the GNU GPL.
+Copyright © Laurent Oziel (CNRS). The observational datasets and region masks keep their own licenses and citations
+(`data/masks/README.md`, the `citation` of each file in `data/obs/manifest.json`).

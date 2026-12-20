@@ -59,7 +59,7 @@ GROUPS = [
     ("Comparison to observational atlases", ["Time periods", "World Ocean Atlas", "PHC3.0", "MLD:", "Sea ice", "AMOC and RAPID",
                                              "Ocean currents", "SOCAT", "GLODAP", "CO₂ fluxes", "Dissolved iron",
                                              "Productivity", "Export flux"]),
-    ("Reference", ["Documentation", "Module layout", "Notes and caveats", "Demo and tests"]),
+    ("Reference", ["Documentation", "Module layout", "Notes and caveats", "Demo and tests", "License"]),
 ]
 NOTEBOOKS = [("examples/pypisces_tutorial.ipynb", "Tutorial notebook"),
              ("examples/assessment/1_physics.ipynb", "Assessment 1: physics"),

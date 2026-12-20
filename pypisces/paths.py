@@ -306,6 +306,13 @@ def mask_path(name, create=True):
         root = repository_root()            # versioned copy, when the data folder is elsewhere
         if root is not None and (root / "data" / "masks" / rel).is_file():
             return str(root / "data" / "masks" / rel)
+        packaged = os.path.join(os.path.dirname(__file__), "resources", rel + ".gz")
+        if create and os.path.isfile(packaged):   # installed from PyPI: copy shipped with the package
+            import gzip
+            import shutil
+            with gzip.open(packaged, "rb") as fin, open(path + ".tmp", "wb") as fout:
+                shutil.copyfileobj(fin, fout)
+            os.replace(path + ".tmp", path)
     return path
 
 
